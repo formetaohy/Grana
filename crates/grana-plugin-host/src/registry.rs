@@ -523,7 +523,7 @@ impl PluginError {
                 "pass a non-empty plugin folder, manifest, archive or url as the channel source"
             }
             Self::ChannelMissing { .. } => {
-                "set the channel with grana plugin channel set or pass --source"
+                "add the channel with grana plugin channel add or pass --source"
             }
             Self::NoChannel { .. } => "list configured channels with `grana plugin channel list`",
             Self::Locks { .. } => "fix or remove the plugin lock file",
@@ -531,8 +531,8 @@ impl PluginError {
             Self::VersionMismatch { .. } => {
                 "point the channel source at the requested version or omit --version"
             }
-            Self::NotLocked { .. } => "list locked plugins with `grana plugin lock`",
-            Self::Locked { .. } => "run grana plugin unlock <name> or pass --version",
+            Self::NotLocked { .. } => "list locked plugins with `grana plugin lock list`",
+            Self::Locked { .. } => "run grana plugin lock remove <name> or pass --version",
             Self::NameMismatch { .. } => {
                 "point the channel source at the package of the named plugin"
             }

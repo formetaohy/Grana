@@ -3,19 +3,15 @@ exit=2
 err error usage the following required arguments were not provided: <INPUT>
 err hint grana inspect --help
 === usage gpu budget ===
-exit=1
+exit=2
 err error usage --gpu-budget must be a positive whole number of MiB
 err hint pass --gpu-budget 512
 === usage analyze jobs ===
-exit=1
-err error usage --jobs must be positive
-err hint omit --jobs or pass 1..16
-=== usage validate base ===
-exit=1
-err error usage --base only compares protocol files
-err hint pass a protocol toml with --base
+exit=2
+err error usage --jobs must be a positive whole number
+err hint pass --jobs 1..16
 === usage headers only ===
-exit=1
+exit=2
 err error usage --headers-only applies to raw microscopy files
 err hint pass --headers-only with a raw microscopy file
 === input missing ===
@@ -23,15 +19,15 @@ exit=1
 err error input missing.czi is not a protocol, store, project or raw microscopy file
 err hint target must be a protocol, OME-Zarr/SpatialData store, grana project or raw microscopy file
 === input channel ===
-exit=1
+exit=2
 err error usage channels available: 0,1; channel 7 requested
 err hint choose a listed channel or pass --channel all
 === usage optics ambiguous ===
-exit=1
+exit=2
 err error usage --na gives one value for 2 selected channels
 err hint map channels with CHANNEL=VALUE or repeat the option once per channel
 === usage optics missing channel ===
-exit=1
+exit=2
 err error usage no --na mapped to channel 1
 err hint map every selected channel with CHANNEL=VALUE
 === output target is file ===
@@ -41,13 +37,15 @@ err hint pass an output directory path that is absent or writable
 === conflict resume ===
 exit=1
 err error conflict no checkpoint for missing.grana matches this input and recipe
-err hint run grana project build without --resume to start from step 1
+err hint run grana project without --resume to start from step 1
 === check bench threshold ===
 exit=1
-out run    metric   value    limit
-out run-1  wall_ms  12.5000  <= 10
-out thresholds failed: 1 of 1 checked
+out failed check report.toml
+out   run    metric   value    limit
+out   run-1  wall_ms  12.5000  <= 10
+out   checked 1, failed 1
 err error check 1 threshold violations
+err hint adjust the benchmark or thresholds, then rerun grana bench check
 === check verify ===
 exit=1
 out failed synthesize out.ome.zarr
@@ -61,15 +59,15 @@ err error budget stitch failed: the stitch exceeded the memory budget: peak_memo
 err hint raise --memory-budget or shrink the extent, then rerun with --resume
 === render missing input ===
 exit=1
-err error failed missing.czi does not exist
+err error input missing.czi does not exist
 err hint check the input path; run grana inspect <input>
 === render output format ===
 exit=1
-err error failed a render writes PNG, OME-TIFF, SVG, PDF, MP4, MOV or a frame folder, not `.xyz`
+err error output a render writes PNG, OME-TIFF, SVG, PDF, MP4, MOV or a frame folder, not `.xyz`
 err hint choose .png, .tif, .svg, .pdf, .mp4 or .mov, or a folder for frames; plate overviews use .png, .svg or .pdf
 === render output size ===
-exit=1
-err error failed an export at 10 × 10 lies outside its supported size; keep both edges between 64 and 16384 pixels
+exit=2
+err error usage an export at 10 × 10 lies outside its supported size; keep both edges between 64 and 16384 pixels
 err hint keep --width and --height between 64 and 16384 pixels
 === deconvolve missing xml ===
 exit=1
@@ -81,10 +79,10 @@ err error output the target spec.toml is a file, but deconvolve writes a directo
 err hint choose an output folder path ending in .zarr or an .ozx archive
 === stitch missing tiles ===
 exit=1
-err error failed failed to read tiles: failed to read missing_tiles: 系统找不到指定的路径。 (os error 3)
+err error input failed to read tiles: failed to read missing_tiles: 系统找不到指定的路径。 (os error 3)
 err hint pass a folder of tile images or a reachable remote url
 === stitch grid mismatch ===
-exit=1
+exit=2
 err error usage grid 2x2 does not cover 2 tiles
 err hint match --grid to the tile count in the folder
 === project missing input ===
@@ -100,6 +98,6 @@ exit=1
 err error input failed to read datasets in missing_datasets: failed to read missing_datasets: 系统找不到指定的路径。 (os error 3)
 err hint check the protocol toml and dataset path; run grana inspect on the datasets
 === analyze plate filter misses ===
-exit=1
+exit=2
 err error usage no dataset in out.ome.zarr matches the plate filter
 err hint adjust --well or --field; grana inspect on the plate lists its wells and fields

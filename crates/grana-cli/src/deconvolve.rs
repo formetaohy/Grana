@@ -1,26 +1,27 @@
 mod optics;
 
-use grana_event::{Control as Input, Stage, Stream};
+use grana_event::{Control as Input, Event, Stage, Stream};
 
 use crate::command::DeconvolveArgs;
 use crate::{Code, Error};
 
 pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
     grana_log::memory::reset_peak();
-    let events = arguments.events;
-    let control = arguments.control;
+    let events = arguments.execution.events;
+    let control = arguments.execution.control;
     let gpu = crate::resources::mib_bytes(
-        arguments.gpu_budget,
+        arguments.resources.gpu_budget,
         "--gpu-budget",
         "pass --gpu-budget 512",
     )?;
     let gpu_budget = gpu.unwrap_or(grana_restore::DEFAULT_JOINT_BUDGET);
     let memory = crate::resources::mib_bytes(
-        arguments.memory_budget,
+        arguments.resources.memory_budget,
         "--memory-budget",
         "pass --memory-budget 2048",
     )?;
-    let jobs = crate::resources::job_limit(arguments.jobs, 8, "--jobs", "pass --jobs 1..8")?;
+    let jobs =
+        crate::resources::job_limit(arguments.resources.jobs, 16, "--jobs", "pass --jobs 1..16")?;
     if let Some(limit) = jobs {
         grana_exec::limit(limit);
     }
@@ -31,7 +32,7 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
     };
     let mut stream = Stream::new(events, control);
     let mut input = Input::new(control, grana_sync::Cancel::new());
-    stream.start(format!("deconvolve {}", arguments.xml.display()));
+    stream.start("deconvolve", arguments.xml.display());
     match execute(arguments, &mut stream, &mut input, gpu_budget, memory, jobs) {
         Ok(text) => {
             let over = crate::resources::report(&mut stream, limits, 0);
@@ -53,6 +54,9 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
                 let message = detail.clone();
                 return Err(Error::failed(detail)
                     .coded(Code::Budget)
+                    .with_hint(Some(
+                        "raise --gpu-budget/--memory-budget or lower --jobs, then rerun with --resume",
+                    ))
                     .streamed(message, output, streaming));
             }
             stream.done(false);
@@ -269,7 +273,7 @@ fn execute(
         .map(|channel| {
             psfs.get(channel)
                 .expect("every selected channel has a point spread function")
-                .summary(*channel, spacing, extent.z())
+                .fields(*channel, spacing, extent.z())
         })
         .collect::<Vec<_>>();
     let optics_steps = selected
@@ -376,11 +380,15 @@ fn execute(
             format!("chunks {}, iterations {}", chunks, iterations.unwrap_or(0)),
         );
     }
-    stream.emit("plan", crate::plan::event(&plan));
+    stream.emit(crate::plan::event(&plan));
     for summary in &optics_summaries {
-        stream.emit("optics", summary);
+        let mut event = Event::new("optics");
+        for (key, value) in summary {
+            event = event.field(key, value);
+        }
+        stream.emit(event);
     }
-    if arguments.dry_run {
+    if arguments.execution.dry_run {
         return Ok(crate::plan::dry_run(&plan));
     }
     if state == grana_plan::State::UpToDate {
@@ -438,7 +446,12 @@ fn execute(
                 grana_metric::retry();
                 crate::resources::evict_decode(stream, "deconvolve-retry");
                 monitor(stream, &cancel, &mut budget_failure);
-                stream.emit("retry", format!("ch={channel} attempt={attempt} {detail}"));
+                stream.emit(
+                    Event::new("retry")
+                        .field("ch", channel)
+                        .field("attempt", attempt)
+                        .field("detail", detail),
+                );
             }
             grana_stitch::DeconvolveUpdate::Plan {
                 channel,
@@ -454,20 +467,26 @@ fn execute(
                     && edge < previous
                 {
                     stream.emit(
-                        "budget",
-                        format!(
-                            "action=shrink ch={channel} edge={edge} prev={previous} bytes={bytes} total={total_bytes} budget={budget_bytes}"
-                        ),
+                        Event::new("budget")
+                            .field("action", "shrink")
+                            .field("ch", channel)
+                            .field("edge", edge)
+                            .field("prev", previous)
+                            .field("bytes", bytes)
+                            .field("total", total_bytes)
+                            .field("budget", budget_bytes),
                     );
                 }
                 if edge != 0 {
                     last_edge = Some((channel, edge));
                 }
                 stream.emit(
-                    "chunk",
-                    format!(
-                        "ch={channel} edge={edge} bytes={bytes} total={total_bytes} budget={budget_bytes}"
-                    ),
+                    Event::new("chunk")
+                        .field("ch", channel)
+                        .field("edge", edge)
+                        .field("bytes", bytes)
+                        .field("total", total_bytes)
+                        .field("budget", budget_bytes),
                 );
                 monitor(stream, &cancel, &mut budget_failure);
             }
@@ -492,13 +511,21 @@ fn execute(
     let outcome = grana_stitch::deconvolve_to(&request, &cancel, &mut notify);
     drop(notify);
     if let Some(detail) = budget_failure.take() {
-        return Err(Error::failed(detail).coded(Code::Budget));
+        return Err(Error::failed(detail).coded(Code::Budget).with_hint(Some(
+            "raise --gpu-budget/--memory-budget or lower --jobs, then rerun with --resume",
+        )));
     }
     let summary = outcome.map_err(|error| {
         if input.cancelled() {
             Error::failed("cancelled").coded(Code::Cancelled)
         } else {
-            Error::failed(format!("deconvolve failed: {error}"))
+            let detail = format!("deconvolve failed: {error}");
+            let code = crate::recovery::text_code(&detail);
+            Error::hinted(
+                detail,
+                "check the BDV files, --channel, --psf and optics flags",
+            )
+            .coded(code)
         }
     })?;
     grana_metric::observe_gpu(summary.peak_gpu_bytes());
@@ -508,7 +535,10 @@ fn execute(
             return Err(Error::failed(format!(
                 "deconvolve exceeded memory budget: mem_peak={peak} mem_budget={budget}; lower --jobs, raise --memory-budget or shrink the volume, then --resume"
             ))
-            .coded(Code::Budget));
+            .coded(Code::Budget)
+            .with_hint(Some(
+                "raise --memory-budget or lower --jobs, then rerun with --resume",
+            )));
         }
     }
     if summary.peak_gpu_bytes() > gpu_budget {
@@ -516,14 +546,17 @@ fn execute(
             "deconvolve exceeded gpu budget: gpu_peak={} gpu_budget={gpu_budget}; raise --gpu-budget, lower --jobs or shrink the timepoint, then --resume",
             summary.peak_gpu_bytes()
         ))
-        .coded(Code::Budget));
+        .coded(Code::Budget)
+        .with_hint(Some(
+            "raise --gpu-budget or lower --jobs, then rerun with --resume",
+        )));
     }
     input.poll_cancel(stream);
     if input.cancelled() {
         return Err(Error::failed("cancelled").coded(Code::Cancelled));
     }
     if summary.resumed() > 0 {
-        stream.emit("resumed", summary.resumed());
+        stream.emit(Event::new("resumed").field("count", summary.resumed()));
     }
     grana_log::info!(
         target: "grana::deconvolve",
@@ -535,15 +568,22 @@ fn execute(
         views,
         "the deconvolved volume was written"
     );
-    grana_artifact::record_path_with("deconvolve", &arguments.output, Some(&fingerprint))
-        .map_err(|error| Error::failed(format!("the deconvolution finished but {error}")))?;
+    grana_artifact::record_path_with("deconvolve", &arguments.output, Some(&fingerprint)).map_err(
+        |error| {
+            Error::hinted(
+                format!("the deconvolution finished but {error}"),
+                "check the output folder permissions",
+            )
+            .coded(Code::Output)
+        },
+    )?;
     Ok(format!(
-        "{}\n  {}x{}x{} voxels, channels {}, {}, {}, {}\n",
+        "{}\n  volume {}x{}x{} voxels, {}, {}, {}, {}\n",
         arguments.output.display(),
         summary.width(),
         summary.height(),
         summary.depth(),
-        channel_list,
+        crate::format::noun(selected.len(), "channel"),
         crate::format::noun(views, "view"),
         crate::format::noun(summary.levels(), "level"),
         crate::format::bytes(summary.bytes())

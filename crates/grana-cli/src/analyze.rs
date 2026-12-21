@@ -3,37 +3,21 @@ mod report;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_event::{Control as Input, Stream};
+use grana_event::{Control as Input, Event, Stream};
 use grana_pipeline::{Batch, BatchEvent, Control, Outcome, Plan, discover};
 use grana_protocol::Protocol;
 
-use crate::Error;
 use crate::command::AnalyzeArgs;
+use crate::{Code, Error};
 use report::{ComparisonRow, DatasetRow};
 
 pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
-    if arguments.jobs == Some(0) {
-        return Err(Error::invalid_hint(
-            "--jobs must be positive",
-            "omit --jobs or pass 1..16",
-        ));
-    }
-    let memory = match arguments.memory_budget {
-        Some(0) => {
-            return Err(Error::invalid_hint(
-                "--memory-budget must be positive MiB",
-                "pass --memory-budget 2048",
-            ));
-        }
-        Some(mib) if mib > (u64::MAX >> 20) => {
-            return Err(Error::invalid_hint(
-                "--memory-budget is too large",
-                "pass a smaller --memory-budget",
-            ));
-        }
-        Some(mib) => Some(mib << 20),
-        None => None,
-    };
+    let jobs = crate::resources::job_limit(arguments.jobs.jobs, 16, "--jobs", "pass --jobs 1..16")?;
+    let memory = crate::resources::mib_bytes(
+        arguments.memory.memory_budget,
+        "--memory-budget",
+        "pass --memory-budget 2048",
+    )?;
     let protocol = Protocol::read(&arguments.protocol)?;
     let filter = crate::plate::PlateFilter::new(&arguments.plate.well, arguments.plate.field)?;
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
@@ -45,7 +29,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             "failed to read datasets in {}: {error}",
             arguments.datasets.display()
         ))
-        .coded(crate::Code::Input)
+        .coded(Code::Input)
         .with_hint(hint)
     })?;
     if discovered.is_empty() {
@@ -73,17 +57,17 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     }
     grana_plan::validate_target("analyze", &arguments.output, grana_plan::Shape::Directory)
         .map_err(|error| {
-            Error::failed(error.to_string())
-                .coded(crate::Code::Output)
-                .with_hint(Some(
-                    "pass an output directory path that is absent or writable",
-                ))
+            Error::hinted(
+                error.to_string(),
+                "pass an output directory path that is absent or writable",
+            )
+            .coded(Code::Output)
         })?;
     let plan = Plan {
         protocol,
         datasets,
         output: arguments.output.clone(),
-        jobs: arguments.jobs.unwrap_or_else(grana_pipeline::default_jobs),
+        jobs: jobs.unwrap_or_else(grana_pipeline::default_jobs),
         memory,
         project: arguments.project,
         channels: arguments.channels,
@@ -93,7 +77,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     };
     let fingerprint = plan
         .fingerprint(&grana_sync::Cancel::new())
-        .map_err(|fault| Error::failed(fault.to_string()))?;
+        .map_err(|fault| Error::failed(fault.to_string()).coded(Code::Input))?;
     let state = grana_plan::State::of("analyze", &plan.output, &fingerprint);
     let mut preview = grana_plan::Plan::new("analyze", &plan.output, fingerprint.clone(), state)
         .step(
@@ -108,15 +92,18 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 crate::format::on_off(plan.channels)
             ),
         );
-    if let Some(mib) = arguments.memory_budget {
+    if let Some(mib) = arguments.memory.memory_budget {
         preview = preview.step("memory", format!("{mib} MiB"));
     }
     for (index, dataset) in plan.datasets.iter().enumerate() {
         preview = preview.step("dataset", format!("{index} {}", dataset.label()));
     }
-    let mut stream = Stream::new(arguments.events, arguments.control);
-    stream.emit("plan", crate::plan::event(&preview));
-    if arguments.dry_run {
+    let events = arguments.execution.events;
+    let control = arguments.execution.control;
+    let mut stream = Stream::new(events, control);
+    stream.start("analyze", arguments.protocol.display());
+    stream.emit(crate::plan::event(&preview));
+    if arguments.execution.dry_run {
         return Ok(crate::plan::dry_run(&preview));
     }
     if state == grana_plan::State::UpToDate {
@@ -125,7 +112,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     let dataset_count = plan.datasets.len();
     let running = Batch::start(plan);
     let control = running.control();
-    let mut input = Input::new(arguments.control, control.cancel_token());
+    let mut input = Input::new(arguments.execution.control, control.cancel_token());
     let mut names = Vec::new();
     let mut failures = 0usize;
     let mut over_budget = false;
@@ -143,10 +130,19 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                         names.resize(index + 1, String::new());
                     }
                     names[index] = name.clone();
-                    stream.emit("start", format!("{index} {name}"));
+                    stream.emit(
+                        Event::new("dataset")
+                            .field("index", index)
+                            .field("name", name)
+                            .field("status", "start"),
+                    );
                 }
                 BatchEvent::Step { index, label } => {
-                    stream.emit("step", format!("{index} {}", label.text().trim()));
+                    stream.emit(
+                        Event::new("step")
+                            .field("index", index)
+                            .field("detail", label.text().trim()),
+                    );
                 }
                 BatchEvent::Progress { index, done, total } => {
                     stream.progress(&index.to_string(), done, total);
@@ -156,7 +152,12 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                     stages,
                     steps,
                 } => {
-                    stream.emit("resumed", format!("{index} stages={stages} steps={steps}"));
+                    stream.emit(
+                        Event::new("resumed")
+                            .field("index", index)
+                            .field("stages", stages)
+                            .field("steps", steps),
+                    );
                 }
                 BatchEvent::Dataset { index, outcome } => {
                     let name = names
@@ -172,21 +173,20 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                             ..
                         } => {
                             let detail = detail.trim().to_string();
-                            if arguments.events {
+                            if events {
                                 let status = match resumed {
                                     true => "resumed",
                                     false => "ok",
                                 };
-                                match detail.is_empty() {
-                                    true => stream.emit(
-                                        "dataset",
-                                        format!("{index} {name} {status} {objects}"),
-                                    ),
-                                    false => stream.emit(
-                                        "dataset",
-                                        format!("{index} {name} {status} {objects} {detail}"),
-                                    ),
+                                let mut event = Event::new("dataset")
+                                    .field("index", index)
+                                    .field("name", name)
+                                    .field("status", status)
+                                    .field("objects", objects);
+                                if !detail.is_empty() {
+                                    event = event.field("detail", detail);
                                 }
+                                stream.emit(event);
                             } else {
                                 datasets.push(DatasetRow {
                                     name,
@@ -202,8 +202,14 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                         Outcome::Failed { detail } => {
                             failures += 1;
                             let detail = detail.text().trim().to_string();
-                            if arguments.events {
-                                stream.emit("dataset", format!("{index} {name} failed {detail}"));
+                            if events {
+                                stream.emit(
+                                    Event::new("dataset")
+                                        .field("index", index)
+                                        .field("name", name)
+                                        .field("status", "failed")
+                                        .field("detail", detail),
+                                );
                             } else {
                                 datasets.push(DatasetRow {
                                     name,
@@ -218,18 +224,17 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 BatchEvent::Comparison(report) => {
                     for row in &report.groups {
                         let kind = &row.kind;
-                        if arguments.events {
-                            let group = match row.group.is_empty() {
-                                true => String::new(),
-                                false => format!("group={} ", row.group),
-                            };
-                            stream.emit(
-                                "comparison",
-                                format!(
-                                    "{group}{} kind={kind} objects={} images={}",
-                                    row.name, row.objects, row.images
-                                ),
-                            );
+                        if events {
+                            let mut event = Event::new("comparison");
+                            if !row.group.is_empty() {
+                                event = event.field("group", &row.group);
+                            }
+                            event = event
+                                .field("name", &row.name)
+                                .field("kind", kind)
+                                .field("objects", row.objects)
+                                .field("images", row.images);
+                            stream.emit(event);
                         } else {
                             comparisons.push(ComparisonRow {
                                 group: row.group.clone(),
@@ -242,8 +247,8 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                     }
                     for test in report.tests.iter().filter(|test| test.significant()) {
                         let line = report::significance_line(&test.group_a, test);
-                        if arguments.events {
-                            stream.emit("significance", line.trim());
+                        if events {
+                            stream.emit(Event::new("significance").field("detail", line.trim()));
                         } else {
                             significance.push(line);
                         }
@@ -252,8 +257,8 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 BatchEvent::Failed(detail) => {
                     failures += 1;
                     let detail = detail.text().trim().to_string();
-                    if arguments.events {
-                        stream.emit("failed", &detail);
+                    if events {
+                        stream.emit(Event::new("failed").field("detail", &detail));
                     } else {
                         datasets.push(DatasetRow {
                             name: "batch".to_string(),
@@ -287,11 +292,12 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                     true => Error::failed(detail),
                     false => Error::failed_with(detail, stream.finish()),
                 }
+                .coded(Code::Failed)
                 .with_hint(hint));
             }
         }
     }
-    if !arguments.events {
+    if !events {
         stream.line(report::render(&datasets, &comparisons, &significance));
     }
     if failures > 0 {
@@ -305,14 +311,20 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             false => Error::failed_with(detail, stream.finish()),
         };
         let error = match over_budget {
-            true => error.coded(crate::Code::Budget),
-            false => error,
+            true => error.coded(Code::Budget),
+            false => error.coded(Code::Failed),
         };
         return Err(error.with_hint(Some(hint)));
     }
     if arguments.output.is_dir() {
         grana_artifact::record_path_with("analyze", &arguments.output, Some(&fingerprint))
-            .map_err(|error| Error::failed(format!("batch finished but {error}")))?;
+            .map_err(|error| {
+                Error::hinted(
+                    format!("batch finished but {error}"),
+                    "check the output folder permissions",
+                )
+                .coded(Code::Output)
+            })?;
     }
     Ok(stream.finish())
 }
@@ -320,19 +332,14 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
 fn report_memory(stream: &mut Stream, budget: u64) -> bool {
     let peak = grana_metric::Metrics::capture().peak_memory_bytes();
     let over = peak > budget;
+    let mut event = Event::new("memory")
+        .field("mem_peak", peak)
+        .field("mem_budget", budget)
+        .field("over_mem", over);
     if over {
-        stream.emit(
-            "memory",
-            format!(
-                "mem_peak={peak} mem_budget={budget} over_mem=true hint=raise --memory-budget or lower --jobs"
-            ),
-        );
-    } else {
-        stream.emit(
-            "memory",
-            format!("mem_peak={peak} mem_budget={budget} over_mem=false"),
-        );
+        event = event.field("hint", "raise --memory-budget or lower --jobs");
     }
+    stream.emit(event);
     over
 }
 

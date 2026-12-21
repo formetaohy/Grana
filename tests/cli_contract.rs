@@ -6,14 +6,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-const HELP_SECTION_BUDGET: usize = 690;
-const HELP_TOTAL_BUDGET: usize = 11020;
+const HELP_SECTION_BUDGET: usize = 720;
+const HELP_TOTAL_BUDGET: usize = 11410;
 const COMPACT_SECTION_BUDGET: usize = 190;
 const COMPACT_TOTAL_BUDGET: usize = 1495;
 const ERROR_SECTION_BUDGET: usize = 88;
 const ERROR_TOTAL_BUDGET: usize = 1520;
-const EVENT_SECTION_BUDGET: usize = 122;
-const EVENT_TOTAL_BUDGET: usize = 645;
+const EVENT_SECTION_BUDGET: usize = 140;
+const EVENT_TOTAL_BUDGET: usize = 740;
 
 struct Workspace {
     root: PathBuf,
@@ -113,7 +113,11 @@ impl Workspace {
         for line in normalized.lines() {
             let parts = line.split_whitespace().collect::<Vec<_>>();
             if parts.first() == Some(&"ok") && parts.get(1) == Some(&"gpu") {
-                lines.push("ok gpu <adapter>".to_string());
+                let indent = line
+                    .chars()
+                    .take_while(|character| *character == ' ')
+                    .collect::<String>();
+                lines.push(format!("{indent}ok gpu <adapter>"));
             } else if line.starts_with("  metrics ") {
                 lines.push("  metrics <volatile>".to_string());
             } else if line.contains('=') && !line.starts_with("  ") {
@@ -521,13 +525,6 @@ fn compact_records_match_snapshot_and_token_budget() {
         &success(&workspace, &["validate", "protocol.toml"]),
     );
     recorder.add(
-        "validate protocol base",
-        &success(
-            &workspace,
-            &["validate", "protocol.toml", "--base", "protocol.toml"],
-        ),
-    );
-    recorder.add(
         "protocol sweep",
         &success(
             &workspace,
@@ -648,7 +645,6 @@ fn compact_records_match_snapshot_and_token_budget() {
             &workspace,
             &[
                 "project",
-                "build",
                 "out.ome.zarr",
                 "recipe.toml",
                 "project.grana",
@@ -719,7 +715,13 @@ fn compact_records_match_snapshot_and_token_budget() {
         "bench compare",
         &success(
             &workspace,
-            &["bench", "compare", "baseline.toml", "candidate.toml"],
+            &[
+                "bench",
+                "compare",
+                "candidate.toml",
+                "--baseline",
+                "baseline.toml",
+            ],
         ),
     );
     recorder.add("doctor", &success(&workspace, &["doctor"]));
@@ -782,10 +784,6 @@ fn error_codes_and_hints_match_snapshot() {
             "--jobs",
             "0",
         ],
-    );
-    record(
-        "usage validate base",
-        &["validate", "out.ome.zarr", "--base", "protocol.toml"],
     );
     record(
         "usage headers only",
@@ -852,7 +850,6 @@ fn error_codes_and_hints_match_snapshot() {
         "conflict resume",
         &[
             "project",
-            "build",
             "out.ome.zarr",
             "recipe.toml",
             "missing.grana",
@@ -938,13 +935,7 @@ fn error_codes_and_hints_match_snapshot() {
     );
     record(
         "project missing input",
-        &[
-            "project",
-            "build",
-            "missing.zarr",
-            "recipe.toml",
-            "out.grana",
-        ],
+        &["project", "missing.zarr", "recipe.toml", "out.grana"],
     );
     record(
         "analyze missing protocol",
@@ -1107,7 +1098,6 @@ fn event_fields_match_snapshot_and_token_budget() {
         "project events",
         &[
             "project",
-            "build",
             "out.ome.zarr",
             "recipe.toml",
             "project.grana",

@@ -111,7 +111,7 @@ fn hint(command: Command, category: Category) -> &'static str {
             "reduce the recipe scope or raise the memory budget"
         }
         (Command::Project, Category::Conflict) => {
-            "run grana project build without --resume to start from step 1"
+            "run grana project without --resume to start from step 1"
         }
         (Command::Project, Category::Plate) => "open a single dataset series to build a project",
         (Command::Analyze, Category::InputMissing) => {
@@ -269,4 +269,31 @@ pub(crate) fn fault_hint(command: Command, fault: &Fault) -> Option<&'static str
 pub(crate) fn text_hint(command: Command, detail: &str) -> Option<&'static str> {
     let category = classify_text(detail)?;
     Some(hint(command, category))
+}
+
+fn code(category: Category) -> crate::Code {
+    match category {
+        Category::InputMissing | Category::InputUnreadable | Category::Plate => crate::Code::Input,
+        Category::Parameter | Category::SizeLimit => crate::Code::Usage,
+        Category::OutputFormat | Category::OutputTarget => crate::Code::Output,
+        Category::Budget => crate::Code::Budget,
+        Category::Conflict => crate::Code::Conflict,
+    }
+}
+
+pub(crate) fn fault_code(fault: &Fault) -> crate::Code {
+    match category(fault) {
+        Some(category) => code(category),
+        None => text_code(&fault.to_string()),
+    }
+}
+
+pub(crate) fn text_code(detail: &str) -> crate::Code {
+    if detail.contains("cancelled") || detail.contains("was cancelled") {
+        return crate::Code::Cancelled;
+    }
+    match classify_text(detail) {
+        Some(category) => code(category),
+        None => crate::Code::Failed,
+    }
 }

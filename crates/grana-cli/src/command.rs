@@ -4,20 +4,21 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 const GUIDE: &str = "\
 Output:
-  inspect: cards and tables; --table csv; --tables names.
-  validate, verify, doctor: check reports; failures exit 1.
-  protocol diff: changed fields; schema: json; bench reports: toml.
-  render, synthesize, project: path; stitch, deconvolve: path and volume.
+  summaries: <kind> <name> with indented facts and tables.
+  checks: ok|failed <kind> <subject> with indented facts and findings.
+  writes: written path first, then optional indented facts.
   lists: aligned tables; empty lists print nothing.
-  stderr: error <code> <message>, hint <message>, warn <message>.
+  data: query prints csv, schema json, bench reports toml.
+  stderr: error <code> <message>, hint, note, warn.
   exit: 0 ok, 1 failed, 2 usage.
-  dry-run: plan <op> <target> (<state>, <fingerprint>) with steps.
-  events: --events streams event <kind> ...; --control answers control ok|error ...
-  budgets: --gpu-budget <MiB> (alias --budget), --memory-budget <MiB>, --jobs <1..8>.
+  dry-run: plan <op> <target> (<state>, <fingerprint>) and steps.
+  events: --events streams event <kind> key=value ...; --control answers control ok|error ...
+  budgets: --gpu-budget <MiB>, --memory-budget <MiB>, --jobs <1..16>.
   artifacts: outputs carry a manifest; grana verify checks it.
 
 Examples:
   grana inspect data.ome.zarr
+  grana query results/ --table summary --where objects>10 --columns dataset,objects
   grana render data.ome.zarr out.png --width 1024 --frame 0
   grana protocol init data.ome.zarr --preset spots --output protocol.toml
   grana analyze protocol.toml datasets/ results/ --jobs 4
@@ -40,10 +41,15 @@ pub(crate) struct Arguments {
 #[derive(Subcommand)]
 pub(crate) enum Command {
     #[command(
-        about = "Inspect a dataset, project, batch output, result folder or csv table",
-        after_help = "Examples:\n  grana inspect data.ome.tif\n  grana inspect results/ --tables\n  grana inspect results/ --table summary --where objects>10 --columns dataset,objects --limit 5"
+        about = "Describe a dataset, plate, project, batch output, result folder or csv table",
+        after_help = "Examples:\n  grana inspect data.ome.tif\n  grana inspect results/\n  grana inspect summary.csv"
     )]
     Inspect(InspectArgs),
+    #[command(
+        about = "Query rows or list tables in a csv, result folder or batch output",
+        after_help = "Examples:\n  grana query results/ --tables\n  grana query results/ --table summary --where objects>10 --columns dataset,objects --limit 5\n  grana query results/ --table spots --csv spots.csv"
+    )]
+    Query(QueryArgs),
     #[command(
         about = "Render a dataset or project to an image, figure, movie or frame sequence",
         after_help = "Examples:\n  grana render data.ome.zarr out.png --width 1024 --frame 0\n  grana render data.ome.zarr movie.mp4 --resume --events"
@@ -51,12 +57,9 @@ pub(crate) enum Command {
     Render(RenderArgs),
     #[command(
         about = "Build a grana project from a dataset and a recipe script",
-        after_help = "Example:\n  grana project build data.ome.zarr recipe.toml project.grana"
+        after_help = "Example:\n  grana project data.ome.zarr recipe.toml project.grana"
     )]
-    Project {
-        #[command(subcommand)]
-        command: ProjectCommand,
-    },
+    Project(ProjectArgs),
     #[command(
         about = "Run an analysis protocol across datasets",
         after_help = "Examples:\n  grana analyze protocol.toml datasets/ results/ --jobs 4\n  grana analyze protocol.toml datasets/ results/ --resume --events"
@@ -64,7 +67,7 @@ pub(crate) enum Command {
     Analyze(AnalyzeArgs),
     #[command(
         about = "Validate a protocol, store, project, raw microscopy file or artifact",
-        after_help = "Examples:\n  grana validate protocol.toml --base old.toml\n  grana validate data.czi\n  grana validate results/"
+        after_help = "Examples:\n  grana validate protocol.toml\n  grana validate data.czi\n  grana validate results/"
     )]
     Validate(ValidateArgs),
     #[command(
@@ -143,6 +146,61 @@ pub(crate) enum Command {
 }
 
 #[derive(Args, Clone, Default)]
+pub(crate) struct ExecutionArgs {
+    #[arg(
+        long,
+        help = "Print the validated plan and fingerprint without writing"
+    )]
+    pub dry_run: bool,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read control commands from stdin")]
+    pub control: bool,
+}
+
+#[derive(Args, Clone, Default)]
+pub(crate) struct StreamArgs {
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read control commands from stdin")]
+    pub control: bool,
+}
+
+#[derive(Args, Clone, Default)]
+pub(crate) struct ResourceArgs {
+    #[arg(
+        long = "gpu-budget",
+        value_name = "MIB",
+        help = "Graphics memory budget in MiB"
+    )]
+    pub gpu_budget: Option<u64>,
+    #[arg(
+        long = "memory-budget",
+        value_name = "MIB",
+        help = "Host memory budget in MiB"
+    )]
+    pub memory_budget: Option<u64>,
+    #[arg(long, value_name = "N", help = "Maximum concurrent workers (1 to 16)")]
+    pub jobs: Option<usize>,
+}
+
+#[derive(Args, Clone, Default)]
+pub(crate) struct MemoryArgs {
+    #[arg(
+        long = "memory-budget",
+        value_name = "MIB",
+        help = "Host memory budget in MiB"
+    )]
+    pub memory_budget: Option<u64>,
+}
+
+#[derive(Args, Clone, Default)]
+pub(crate) struct JobArgs {
+    #[arg(long, value_name = "N", help = "Maximum concurrent workers (1 to 16)")]
+    pub jobs: Option<usize>,
+}
+
+#[derive(Args, Clone, Default)]
 pub(crate) struct SelectionArgs {
     #[arg(long, help = "Explicit zarr group path such as images/dapi")]
     pub group: Option<String>,
@@ -162,10 +220,18 @@ pub(crate) struct VerifyArgs {
 
 #[derive(Args)]
 pub(crate) struct InspectArgs {
-    #[arg(help = "Dataset, project, batch output, result folder or csv table")]
+    #[arg(help = "Dataset, plate, project, batch output, result folder or csv table")]
     pub input: String,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
+}
+
+#[derive(Args)]
+pub(crate) struct QueryArgs {
+    #[arg(help = "Csv table, result folder or batch output folder")]
+    pub input: String,
     #[arg(long, help = "Csv table in a batch output or result folder")]
     pub table: Option<String>,
     #[arg(
@@ -192,8 +258,6 @@ pub(crate) struct InspectArgs {
     pub csv: Option<PathBuf>,
     #[arg(long, help = "List csv tables in a batch output or result folder")]
     pub tables: bool,
-    #[command(flatten)]
-    pub selection: SelectionArgs,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -271,54 +335,21 @@ pub(crate) struct RenderArgs {
         help = "Save the effective view in the project input"
     )]
     pub save_view: Option<String>,
-    #[arg(
-        long = "gpu-budget",
-        alias = "budget",
-        value_name = "MIB",
-        help = "Graphics texture budget in MiB"
-    )]
-    pub budget: Option<u64>,
-    #[arg(
-        long = "memory-budget",
-        value_name = "MIB",
-        help = "Host memory budget in MiB"
-    )]
-    pub memory_budget: Option<u64>,
-    #[arg(
-        long,
-        value_name = "N",
-        help = "Maximum concurrent chunk workers (1 to 8)"
-    )]
-    pub jobs: Option<usize>,
+    #[command(flatten)]
+    pub resources: ResourceArgs,
     #[arg(
         long,
         help = "Resume a frame sequence or movie from verified frame checkpoints"
     )]
     pub resume: bool,
-    #[arg(
-        long = "dry-run",
-        help = "Print the validated plan and fingerprint without writing"
-    )]
-    pub dry_run: bool,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read cancel commands from stdin")]
-    pub control: bool,
+    #[command(flatten)]
+    pub execution: ExecutionArgs,
     #[command(flatten)]
     pub selection: SelectionArgs,
 }
 
-#[derive(Subcommand)]
-pub(crate) enum ProjectCommand {
-    #[command(
-        about = "Open a dataset, apply a recipe script and save a grana project",
-        after_help = "Example:\n  grana project build data.ome.zarr recipe.toml project.grana"
-    )]
-    Build(ProjectBuildArgs),
-}
-
 #[derive(Args)]
-pub(crate) struct ProjectBuildArgs {
+pub(crate) struct ProjectArgs {
     #[arg(help = "Dataset path or remote url")]
     pub input: String,
     #[arg(help = "Recipe script in toml")]
@@ -329,15 +360,8 @@ pub(crate) struct ProjectBuildArgs {
     pub series: Option<usize>,
     #[arg(long, help = "Resume from the verified project step checkpoint")]
     pub resume: bool,
-    #[arg(
-        long = "dry-run",
-        help = "Print the validated plan and fingerprint without writing"
-    )]
-    pub dry_run: bool,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read cancel commands from stdin")]
-    pub control: bool,
+    #[command(flatten)]
+    pub execution: ExecutionArgs,
     #[command(flatten)]
     pub selection: SelectionArgs,
 }
@@ -350,14 +374,10 @@ pub(crate) struct AnalyzeArgs {
     pub datasets: PathBuf,
     #[arg(help = "Output folder")]
     pub output: PathBuf,
-    #[arg(long, help = "Concurrent dataset workers (1 to 16)")]
-    pub jobs: Option<usize>,
-    #[arg(
-        long = "memory-budget",
-        value_name = "MIB",
-        help = "Total memory budget in MiB"
-    )]
-    pub memory_budget: Option<u64>,
+    #[command(flatten)]
+    pub jobs: JobArgs,
+    #[command(flatten)]
+    pub memory: MemoryArgs,
     #[arg(long, help = "Also write a grana project per dataset")]
     pub project: bool,
     #[arg(long, help = "Also export derived channels")]
@@ -367,18 +387,8 @@ pub(crate) struct AnalyzeArgs {
         help = "Resume from verified protocol step and stage checkpoints"
     )]
     pub resume: bool,
-    #[arg(
-        long = "dry-run",
-        help = "Print the validated plan and fingerprint without writing"
-    )]
-    pub dry_run: bool,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(
-        long,
-        help = "Read pause, resume, cancel, adopt and correct commands from stdin"
-    )]
-    pub control: bool,
+    #[command(flatten)]
+    pub execution: ExecutionArgs,
     #[command(flatten)]
     pub plate: PlateFilterArgs,
     #[command(flatten)]
@@ -391,8 +401,6 @@ pub(crate) struct ValidateArgs {
         help = "Protocol, OME-Zarr or SpatialData store, project, raw microscopy file or manifest"
     )]
     pub target: PathBuf,
-    #[arg(long, help = "Earlier protocol to diff against")]
-    pub base: Option<PathBuf>,
     #[arg(
         long = "headers-only",
         help = "Validate headers and structure only, skipping pixel decoding"
@@ -544,23 +552,12 @@ pub(crate) struct StitchArgs {
         help = "Write an OME-Zarr 0.6 scene with each tile as a placed member"
     )]
     pub scene: bool,
-    #[arg(
-        long = "memory-budget",
-        value_name = "MIB",
-        help = "Host memory budget in MiB"
-    )]
-    pub memory_budget: Option<u64>,
+    #[command(flatten)]
+    pub memory: MemoryArgs,
     #[arg(long, help = "Resume from verified chunk checkpoints")]
     pub resume: bool,
-    #[arg(
-        long = "dry-run",
-        help = "Print the validated plan and fingerprint without writing"
-    )]
-    pub dry_run: bool,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read cancel commands from stdin")]
-    pub control: bool,
+    #[command(flatten)]
+    pub execution: ExecutionArgs,
 }
 
 #[derive(Args)]
@@ -626,25 +623,8 @@ pub(crate) struct DeconvolveArgs {
         help = "Imaging depth in micrometres; repeat or CHANNEL=VALUE per channel (default 0)"
     )]
     pub depth: Vec<String>,
-    #[arg(
-        long = "gpu-budget",
-        alias = "budget",
-        value_name = "MIB",
-        help = "Graphics memory budget in MiB (default 1024)"
-    )]
-    pub gpu_budget: Option<u64>,
-    #[arg(
-        long = "memory-budget",
-        value_name = "MIB",
-        help = "Host memory budget in MiB"
-    )]
-    pub memory_budget: Option<u64>,
-    #[arg(
-        long,
-        value_name = "N",
-        help = "Maximum executor threads per lane (1 to 8)"
-    )]
-    pub jobs: Option<usize>,
+    #[command(flatten)]
+    pub resources: ResourceArgs,
     #[arg(
         long,
         help = "Write an OME-Zarr 0.6 scene with views and restored members"
@@ -652,15 +632,8 @@ pub(crate) struct DeconvolveArgs {
     pub scene: bool,
     #[arg(long, help = "Resume from verified chunk and iteration checkpoints")]
     pub resume: bool,
-    #[arg(
-        long = "dry-run",
-        help = "Print the validated plan and fingerprint without writing"
-    )]
-    pub dry_run: bool,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read cancel commands from stdin")]
-    pub control: bool,
+    #[command(flatten)]
+    pub execution: ExecutionArgs,
 }
 
 #[derive(Args)]
@@ -671,15 +644,8 @@ pub(crate) struct SynthesizeArgs {
     pub output: PathBuf,
     #[arg(long, help = "Resume from verified chunk checkpoints")]
     pub resume: bool,
-    #[arg(
-        long = "dry-run",
-        help = "Print the validated plan and fingerprint without writing"
-    )]
-    pub dry_run: bool,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read cancel commands from stdin")]
-    pub control: bool,
+    #[command(flatten)]
+    pub execution: ExecutionArgs,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -769,13 +735,18 @@ pub(crate) enum BenchCommand {
     )]
     Stitch(BenchStitchArgs),
     #[command(
+        about = "Benchmark shuffled brick reads across worker counts",
+        after_help = "Example:\n  grana bench bricks data.ome.zarr --repeats 1 --output bricks.toml"
+    )]
+    Bricks(BenchBricksArgs),
+    #[command(
         about = "Run a scenario suite manifest and optionally check thresholds",
         after_help = "Examples:\n  grana bench suite scenarios.toml --output suite.toml\n  grana bench suite scenarios.toml --output suite.toml --thresholds thresholds.toml"
     )]
     Suite(BenchSuiteArgs),
     #[command(
         about = "Compare a benchmark report against a baseline with a tolerance",
-        after_help = "Examples:\n  grana bench compare render.toml --tolerance 0.1\n  grana bench compare baseline.toml candidate.toml --update"
+        after_help = "Examples:\n  grana bench compare render.toml --baseline baseline.toml\n  grana bench compare render.toml --tolerance 0.1\n  grana bench compare render.toml --update"
     )]
     Compare(BenchCompareArgs),
     #[command(
@@ -846,16 +817,13 @@ pub(crate) struct BenchRenderArgs {
     pub repeats: usize,
     #[arg(
         long = "gpu-budget",
-        alias = "budget",
-        alias = "budgets",
         value_delimiter = ',',
-        help = "Texture budget in MiB; repeat or comma separate for a low memory matrix"
+        value_name = "MIB",
+        help = "Graphics memory budget in MiB; repeat or comma separate to sweep budgets"
     )]
-    pub budgets: Vec<u64>,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read cancel commands from stdin")]
-    pub control: bool,
+    pub gpu_budget: Vec<u64>,
+    #[command(flatten)]
+    pub stream: StreamArgs,
     #[arg(long, help = "Destination report toml file; stdout when omitted")]
     pub output: Option<PathBuf>,
 }
@@ -866,18 +834,16 @@ pub(crate) struct BenchAnalyzeArgs {
     pub protocol: PathBuf,
     #[arg(help = "Folder of datasets or a single dataset")]
     pub datasets: PathBuf,
-    #[arg(long, help = "Concurrent dataset workers (1 to 16)")]
-    pub jobs: Option<usize>,
+    #[command(flatten)]
+    pub jobs: JobArgs,
     #[arg(
         long,
         default_value_t = 2,
         help = "Timed repetitions; later ones resume (at least 1)"
     )]
     pub repeats: usize,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read cancel commands from stdin")]
-    pub control: bool,
+    #[command(flatten)]
+    pub stream: StreamArgs,
     #[arg(long, help = "Destination report toml file; stdout when omitted")]
     pub output: Option<PathBuf>,
     #[command(flatten)]
@@ -900,12 +866,50 @@ pub(crate) struct BenchStitchArgs {
         help = "Number of timed repetitions (at least 1)"
     )]
     pub repeats: usize,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read cancel commands from stdin")]
-    pub control: bool,
+    #[command(flatten)]
+    pub stream: StreamArgs,
     #[arg(long, help = "Destination report toml file; stdout when omitted")]
     pub output: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct BenchBricksArgs {
+    #[arg(help = "Dataset to benchmark")]
+    pub input: String,
+    #[arg(long, help = "Zero-based resolution level to read")]
+    pub level: Option<usize>,
+    #[arg(long, default_value_t = 256, help = "Number of bricks per burst")]
+    pub bricks: usize,
+    #[arg(
+        long,
+        default_value_t = 3,
+        help = "Number of timed repetitions (at least 1)"
+    )]
+    pub repeats: usize,
+    #[arg(
+        long,
+        value_delimiter = ',',
+        default_values_t = [1usize, 2, 4, 8, 16],
+        help = "Comma separated worker counts"
+    )]
+    pub read: Vec<usize>,
+    #[arg(
+        long,
+        default_value = "0x9e3779b97f4a7c15",
+        value_parser = parse_seed,
+        help = "Seed for the shuffled brick order"
+    )]
+    pub seed: u64,
+    #[arg(long, help = "Destination report toml file; stdout when omitted")]
+    pub output: Option<PathBuf>,
+}
+
+fn parse_seed(text: &str) -> Result<u64, String> {
+    match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16),
+        None => text.parse(),
+    }
+    .map_err(|_| "the seed is an unsigned 64 bit integer".to_string())
 }
 
 #[derive(Args)]
@@ -916,7 +920,8 @@ pub(crate) struct BenchSuiteArgs {
     pub output: Option<PathBuf>,
     #[arg(
         long,
-        help = "Threshold file to check every scenario report against; needs --output"
+        requires = "output",
+        help = "Threshold file to check every scenario report against"
     )]
     pub thresholds: Option<PathBuf>,
     #[arg(
@@ -924,18 +929,19 @@ pub(crate) struct BenchSuiteArgs {
         help = "Write golden baselines and reference images from actual results"
     )]
     pub update_golden: bool,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read cancel commands from stdin")]
-    pub control: bool,
+    #[command(flatten)]
+    pub stream: StreamArgs,
 }
 
 #[derive(Args)]
 pub(crate) struct BenchCompareArgs {
-    #[arg(help = "Baseline report, or the candidate when no stored baseline is used")]
+    #[arg(help = "Candidate benchmark report")]
+    pub candidate: PathBuf,
+    #[arg(
+        long,
+        help = "Baseline report; the stored machine baseline when omitted"
+    )]
     pub baseline: Option<PathBuf>,
-    #[arg(help = "Candidate report when a baseline report is given first")]
-    pub candidate: Option<PathBuf>,
     #[arg(
         long,
         default_value_t = 0.1,
@@ -957,7 +963,7 @@ pub(crate) struct BenchCheckArgs {
 #[derive(Subcommand)]
 pub(crate) enum PluginCommand {
     #[command(
-        about = "List installed plugins, locks and broken diagnostics",
+        about = "List installed plugins",
         after_help = "Example:\n  grana plugin list"
     )]
     List,
@@ -1014,7 +1020,7 @@ pub(crate) enum PluginCommand {
         source: Option<String>,
         #[arg(
             long,
-            alias = "offline",
+            conflicts_with = "source",
             help = "Offline plugin tar.gz package to refresh from"
         )]
         archive: Option<PathBuf>,
@@ -1026,24 +1032,19 @@ pub(crate) enum PluginCommand {
     },
     #[command(
         about = "Configure plugin update channel sources",
-        after_help = "Examples:\n  grana plugin channel set stable https://example.com/stable\n  grana plugin channel list"
+        after_help = "Examples:\n  grana plugin channel add stable https://example.com/stable\n  grana plugin channel list"
     )]
     Channel {
         #[command(subcommand)]
         command: PluginChannelCommand,
     },
     #[command(
-        about = "List locks or lock a plugin to a version",
-        after_help = "Examples:\n  grana plugin lock\n  grana plugin lock my-plugin --version 2"
+        about = "List, add and remove plugin version locks",
+        after_help = "Examples:\n  grana plugin lock list\n  grana plugin lock add my-plugin --version 2"
     )]
-    Lock(PluginLockArgs),
-    #[command(
-        about = "Remove a plugin version lock",
-        after_help = "Example:\n  grana plugin unlock my-plugin"
-    )]
-    Unlock {
-        #[arg(help = "Plugin name")]
-        name: String,
+    Lock {
+        #[command(subcommand)]
+        command: PluginLockCommand,
     },
     #[command(
         about = "Roll back an installed plugin to an archived version",
@@ -1146,11 +1147,10 @@ pub(crate) enum PluginCommand {
 #[derive(Subcommand)]
 pub(crate) enum PluginChannelCommand {
     #[command(
-        alias = "add",
-        about = "Set the source of a plugin update channel",
-        after_help = "Example:\n  grana plugin channel set stable https://example.com/stable"
+        about = "Add or replace the source of a plugin update channel",
+        after_help = "Example:\n  grana plugin channel add stable https://example.com/stable"
     )]
-    Set {
+    Add {
         #[arg(help = "Release channel name such as stable or beta")]
         name: String,
         #[arg(help = "Plugin folder, manifest, archive, url or git+repository")]
@@ -1171,16 +1171,31 @@ pub(crate) enum PluginChannelCommand {
     List,
 }
 
-#[derive(Args)]
-pub(crate) struct PluginLockArgs {
-    #[arg(help = "Plugin name to lock; omit to list locks")]
-    pub name: Option<String>,
-    #[arg(
-        long,
-        requires = "name",
-        help = "Version to lock; installed version when omitted"
+#[derive(Subcommand)]
+pub(crate) enum PluginLockCommand {
+    #[command(
+        about = "List locked plugin versions",
+        after_help = "Example:\n  grana plugin lock list"
     )]
-    pub version: Option<u32>,
+    List,
+    #[command(
+        about = "Lock a plugin to a version",
+        after_help = "Examples:\n  grana plugin lock add my-plugin\n  grana plugin lock add my-plugin --version 2"
+    )]
+    Add {
+        #[arg(help = "Plugin name")]
+        name: String,
+        #[arg(long, help = "Version to lock; installed version when omitted")]
+        version: Option<u32>,
+    },
+    #[command(
+        about = "Remove a plugin version lock",
+        after_help = "Example:\n  grana plugin lock remove my-plugin"
+    )]
+    Remove {
+        #[arg(help = "Plugin name")]
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]

@@ -1,14 +1,14 @@
-use grana_event::{Control as Input, Stage, Stream};
+use grana_event::{Control as Input, Event, Stage, Stream};
 
-use crate::Error;
 use crate::command::SynthesizeArgs;
+use crate::{Code, Error};
 
 pub(crate) fn run(arguments: SynthesizeArgs) -> Result<String, Error> {
-    let events = arguments.events;
-    let control = arguments.control;
+    let events = arguments.execution.events;
+    let control = arguments.execution.control;
     let mut stream = Stream::new(events, control);
     let mut input = Input::new(control, grana_sync::Cancel::new());
-    stream.start(format!("synthesize {}", arguments.spec.display()));
+    stream.start("synthesize", arguments.spec.display());
     match execute(arguments, &mut stream, &mut input) {
         Ok(text) => {
             stream.done(false);
@@ -52,21 +52,27 @@ fn execute(
             ),
             "pass an existing synthesis spec toml file",
         )
-        .coded(crate::Code::Input)
+        .coded(Code::Input)
     })?;
     grana_synth::check_file(&arguments.spec).map_err(|error| {
         Error::hinted(
             format!("failed to validate synthetic volume: {error}"),
             "fix the synthesis spec; test with grana synthesize <spec> <output> --dry-run",
         )
-        .coded(crate::Code::Input)
+        .coded(Code::Input)
     })?;
     grana_plan::validate_target(
         "synthesize",
         &arguments.output,
         grana_plan::Shape::Directory,
     )
-    .map_err(|error| Error::failed(error.to_string()))?;
+    .map_err(|error| {
+        Error::hinted(
+            error.to_string(),
+            "choose a new output folder path ending in .zarr or .ozx",
+        )
+        .coded(Code::Output)
+    })?;
     let fingerprint = grana_plan::Fingerprint::new("synthesize")
         .field("spec", hex(&grana_file::sha256_bytes(&spec_bytes)))
         .finish();
@@ -86,8 +92,8 @@ fn execute(
     if saved > 0 {
         plan = plan.step("resume", format!("chunks={saved}"));
     }
-    stream.emit("plan", crate::plan::event(&plan));
-    if arguments.dry_run {
+    stream.emit(crate::plan::event(&plan));
+    if arguments.execution.dry_run {
         return Ok(crate::plan::dry_run(&plan));
     }
     if state == grana_plan::State::UpToDate {
@@ -116,19 +122,30 @@ fn execute(
     input.poll_cancel(stream);
     let resumed = outcome.map_err(|error| {
         if cancel.cancelled() {
-            Error::failed("cancelled").coded(crate::Code::Cancelled)
+            Error::failed("cancelled").coded(Code::Cancelled)
         } else {
-            Error::failed(format!("failed to write synthetic volume: {error}"))
+            Error::hinted(
+                format!("failed to write synthetic volume: {error}"),
+                "choose a writable output folder ending in .zarr or .ozx",
+            )
+            .coded(Code::Output)
         }
     })?;
     if cancel.cancelled() {
-        return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
+        return Err(Error::failed("cancelled").coded(Code::Cancelled));
     }
     if resumed > 0 {
-        stream.emit("resumed", resumed);
+        stream.emit(Event::new("resumed").field("count", resumed));
     }
-    grana_artifact::record_path_with("synthesize", &arguments.output, Some(&fingerprint))
-        .map_err(|error| Error::failed(format!("the synthetic volume was written but {error}")))?;
+    grana_artifact::record_path_with("synthesize", &arguments.output, Some(&fingerprint)).map_err(
+        |error| {
+            Error::hinted(
+                format!("the synthetic volume was written but {error}"),
+                "check the output folder permissions",
+            )
+            .coded(Code::Output)
+        },
+    )?;
     grana_log::info!(target: "grana::synth", output = %arguments.output.display(), "a synthetic volume was written");
     Ok(format!("{}\n", arguments.output.display()))
 }

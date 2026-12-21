@@ -7,7 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-grana-file = { workspace = true }
 grana-measure = { workspace = true }
 grana-pipeline = { workspace = true }
 

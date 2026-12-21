@@ -4515,7 +4515,6 @@ dependencies = [
 name = "grana-query"
 version = "0.2.3"
 dependencies = [
- "grana-file",
  "grana-measure",
  "grana-pipeline",
 ]

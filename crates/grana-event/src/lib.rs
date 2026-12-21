@@ -47,6 +47,64 @@ impl fmt::Display for Stage {
     }
 }
 
+pub struct Event {
+    kind: &'static str,
+    fields: Vec<(&'static str, String)>,
+}
+
+impl Event {
+    pub fn new(kind: &'static str) -> Self {
+        Self {
+            kind,
+            fields: Vec::new(),
+        }
+    }
+
+    pub fn field(mut self, key: &'static str, value: impl fmt::Display) -> Self {
+        self.fields.push((key, value.to_string()));
+        self
+    }
+
+    fn render(&self) -> String {
+        let mut line = format!("event {}", self.kind);
+        for (key, value) in &self.fields {
+            line.push(' ');
+            line.push_str(key);
+            line.push('=');
+            line.push_str(&encode(value));
+        }
+        line
+    }
+}
+
+fn encode(value: &str) -> String {
+    let plain = !value.is_empty()
+        && value
+            .chars()
+            .all(|character| !character.is_whitespace() && !matches!(character, '=' | '"' | '\\'));
+    if plain {
+        return value.to_string();
+    }
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\t' => quoted.push_str("\\t"),
+            other if other.is_control() => {
+                use std::fmt::Write as _;
+                let _ = write!(quoted, "\\u{:04x}", other as u32);
+            }
+            other => quoted.push(other),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
 struct Progress {
     last: Instant,
     done: usize,
@@ -71,24 +129,28 @@ impl Stream {
         }
     }
 
-    pub fn events(&self) -> bool {
-        self.events
-    }
-
     pub fn streaming(&self) -> bool {
         self.streaming
     }
 
-    pub fn start(&mut self, subject: impl fmt::Display) {
-        self.emit("start", subject);
+    pub fn start(&mut self, operation: &str, target: impl fmt::Display) {
+        self.emit(
+            Event::new("start")
+                .field("op", operation)
+                .field("target", target),
+        );
     }
 
     pub fn stage(&mut self, stage: Stage) {
-        self.emit("step", stage);
+        self.emit(Event::new("step").field("stage", stage));
     }
 
     pub fn stage_detail(&mut self, stage: Stage, detail: impl fmt::Display) {
-        self.emit("step", format_args!("{stage} {detail}"));
+        self.emit(
+            Event::new("step")
+                .field("stage", stage)
+                .field("detail", detail),
+        );
     }
 
     pub fn progress(&mut self, key: &str, done: usize, total: usize) {
@@ -114,39 +176,41 @@ impl Stream {
                 total,
             },
         );
-        self.emit("progress", format!("{key} {done}/{total}"));
+        self.emit(
+            Event::new("progress")
+                .field("key", key)
+                .field("done", done)
+                .field("total", total),
+        );
     }
 
     pub fn metrics(&mut self) {
         let metrics = grana_metric::Metrics::capture();
         self.emit(
-            "metrics",
-            format!(
-                "ms={:.1} mem_peak={} gpu_peak={} cache_hits={} retries={} evict_bytes={}",
-                metrics.elapsed_ms(),
-                metrics.peak_memory_bytes(),
-                metrics.peak_gpu_bytes(),
-                metrics.cache_hits(),
-                metrics.retries(),
-                metrics.evicted_bytes()
-            ),
+            Event::new("metrics")
+                .field("ms", format!("{:.1}", metrics.elapsed_ms()))
+                .field("mem_peak", metrics.peak_memory_bytes())
+                .field("gpu_peak", metrics.peak_gpu_bytes())
+                .field("cache_hits", metrics.cache_hits())
+                .field("retries", metrics.retries())
+                .field("evict_bytes", metrics.evicted_bytes()),
         );
     }
 
     pub fn done(&mut self, cancelled: bool) {
         self.metrics();
-        self.emit("done", format!("cancelled={cancelled}"));
+        self.emit(Event::new("done").field("cancelled", cancelled));
     }
 
     pub fn failed(&mut self, detail: impl fmt::Display) {
         self.metrics();
-        self.emit("failed", detail);
+        self.emit(Event::new("failed").field("detail", detail));
     }
 
-    pub fn emit(&mut self, kind: &str, detail: impl fmt::Display) {
+    pub fn emit(&mut self, event: Event) {
         if self.events {
-            let detail = detail.to_string().replace(['\r', '\n'], " ");
-            self.line(format!("event {kind} {detail}\n"));
+            let line = event.render().replace(['\r', '\n'], " ");
+            self.line(format!("{line}\n"));
         }
     }
 

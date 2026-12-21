@@ -129,7 +129,7 @@ fn check_gpu(report: &mut Report) {
             report.fail("gpu", error);
             for adapter in &adapters {
                 report.row(
-                    "adapter",
+                    "info",
                     adapter.name(),
                     format!(
                         "backend={} kind={} vendor={:04x} device={:04x} ok={}",
@@ -216,7 +216,7 @@ fn check_plugins(report: &mut Report) {
             format!("installed {}, {} broken", entries.len(), diagnostics.len()),
         );
         for diagnostic in &diagnostics {
-            report.row("plugin", diagnostic.path(), diagnostic.reason());
+            report.row("info", diagnostic.path(), diagnostic.reason());
             report.fix(
                 "plugin",
                 format!("grana plugin validate \"{}\"", diagnostic.path()),
@@ -341,18 +341,26 @@ pub(crate) fn run() -> Result<String, Error> {
         1 => "1 warning".to_string(),
         count => format!("{count} warnings"),
     };
+    let state = match report.fail {
+        0 => "ok",
+        _ => "failed",
+    };
     let header = format!(
-        "doctor: {} checks, {warnings}, {} failed",
+        "{state} doctor: {} checks, {warnings}, {} failed",
         checks, report.fail
     );
     let mut table = crate::format::Table::new(&["status", "area", "detail"]);
     for (status, area, detail) in report.rows {
         table.push([status.to_string(), area, detail]);
     }
-    let output = format!("{header}\n{}", table.render());
+    let output = format!("{header}\n{}", table.render_indented("  "));
     if report.fail > 0 {
         return Err(
-            Error::failed_with(format!("{} failed checks", report.fail), output).coded(Code::Check),
+            Error::failed_with(format!("{} failed checks", report.fail), output)
+                .coded(Code::Check)
+                .with_hint(Some(
+                    "apply the fix command listed for each failing row, then rerun grana doctor",
+                )),
         );
     }
     Ok(output)

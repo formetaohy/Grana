@@ -4,7 +4,8 @@ Microscopy visualization and analysis for AI agents
 Usage: grana <COMMAND>
 
 Commands:
-  inspect     Inspect a dataset, project, batch output, result folder or csv table
+  inspect     Describe a dataset, plate, project, batch output, result folder or csv table
+  query       Query rows or list tables in a csv, result folder or batch output
   render      Render a dataset or project to an image, figure, movie or frame sequence
   project     Build a grana project from a dataset and a recipe script
   analyze     Run an analysis protocol across datasets
@@ -27,35 +28,54 @@ Options:
   -V, --version  Print version
 
 Output:
-  inspect: cards and tables; --table csv; --tables names.
-  validate, verify, doctor: check reports; failures exit 1.
-  protocol diff: changed fields; schema: json; bench reports: toml.
-  render, synthesize, project: path; stitch, deconvolve: path and volume.
+  summaries: <kind> <name> with indented facts and tables.
+  checks: ok|failed <kind> <subject> with indented facts and findings.
+  writes: written path first, then optional indented facts.
   lists: aligned tables; empty lists print nothing.
-  stderr: error <code> <message>, hint <message>, warn <message>.
+  data: query prints csv, schema json, bench reports toml.
+  stderr: error <code> <message>, hint, note, warn.
   exit: 0 ok, 1 failed, 2 usage.
-  dry-run: plan <op> <target> (<state>, <fingerprint>) with steps.
-  events: --events streams event <kind> ...; --control answers control ok|error ...
-  budgets: --gpu-budget <MiB> (alias --budget), --memory-budget <MiB>, --jobs <1..8>.
+  dry-run: plan <op> <target> (<state>, <fingerprint>) and steps.
+  events: --events streams event <kind> key=value ...; --control answers control ok|error ...
+  budgets: --gpu-budget <MiB>, --memory-budget <MiB>, --jobs <1..16>.
   artifacts: outputs carry a manifest; grana verify checks it.
 
 Examples:
   grana inspect data.ome.zarr
+  grana query results/ --table summary --where objects>10 --columns dataset,objects
   grana render data.ome.zarr out.png --width 1024 --frame 0
   grana protocol init data.ome.zarr --preset spots --output protocol.toml
   grana analyze protocol.toml datasets/ results/ --jobs 4
   grana validate data.czi
   grana doctor
 === grana inspect --help ===
-Inspect a dataset, project, batch output, result folder or csv table
+Describe a dataset, plate, project, batch output, result folder or csv table
 
 Usage: grana inspect [OPTIONS] <INPUT>
 
 Arguments:
-  <INPUT>  Dataset, project, batch output, result folder or csv table
+  <INPUT>  Dataset, plate, project, batch output, result folder or csv table
 
 Options:
-      --series <SERIES>      Zero-based series index
+      --series <SERIES>  Zero-based series index
+      --group <GROUP>    Explicit zarr group path such as images/dapi
+      --select <PATH>    Explicit element, table key or column path for an unlistable store;
+                         repeatable
+  -h, --help             Print help
+
+Examples:
+  grana inspect data.ome.tif
+  grana inspect results/
+  grana inspect summary.csv
+=== grana query --help ===
+Query rows or list tables in a csv, result folder or batch output
+
+Usage: grana query [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>  Csv table, result folder or batch output folder
+
+Options:
       --table <TABLE>        Csv table in a batch output or result folder
       --where <EXPR>         Row filter such as diameter_um>2
       --columns <COLUMNS>    Comma separated columns to keep
@@ -65,15 +85,12 @@ Options:
       --limit <LIMIT>        Keep at most this many rows
       --csv <CSV>            Write queried rows to a csv file
       --tables               List csv tables in a batch output or result folder
-      --group <GROUP>        Explicit zarr group path such as images/dapi
-      --select <PATH>        Explicit element, table key or column path for an unlistable store;
-                             repeatable
   -h, --help                 Print help
 
 Examples:
-  grana inspect data.ome.tif
-  grana inspect results/ --tables
-  grana inspect results/ --table summary --where objects>10 --columns dataset,objects --limit 5
+  grana query results/ --tables
+  grana query results/ --table summary --where objects>10 --columns dataset,objects --limit 5
+  grana query results/ --table spots --csv spots.csv
 === grana render --help ===
 Render a dataset or project to an image, figure, movie or frame sequence
 
@@ -102,14 +119,14 @@ Options:
       --params <PARAMS>              Toml file overriding render parameters
       --write-params <WRITE_PARAMS>  Write effective render parameters to a toml file
       --save-view <SAVE_VIEW>        Save the effective view in the project input
-      --gpu-budget <MIB>             Graphics texture budget in MiB
+      --gpu-budget <MIB>             Graphics memory budget in MiB
       --memory-budget <MIB>          Host memory budget in MiB
-      --jobs <N>                     Maximum concurrent chunk workers (1 to 8)
+      --jobs <N>                     Maximum concurrent workers (1 to 16)
       --resume                       Resume a frame sequence or movie from verified frame
                                      checkpoints
       --dry-run                      Print the validated plan and fingerprint without writing
       --events                       Stream progress as line oriented events
-      --control                      Read cancel commands from stdin
+      --control                      Read control commands from stdin
       --group <GROUP>                Explicit zarr group path such as images/dapi
       --select <PATH>                Explicit element, table key or column path for an unlistable
                                      store; repeatable
@@ -121,17 +138,26 @@ Examples:
 === grana project --help ===
 Build a grana project from a dataset and a recipe script
 
-Usage: grana project <COMMAND>
+Usage: grana project [OPTIONS] <INPUT> <SCRIPT> <OUTPUT>
 
-Commands:
-  build  Open a dataset, apply a recipe script and save a grana project
-  help   Print this message or the help of the given subcommand(s)
+Arguments:
+  <INPUT>   Dataset path or remote url
+  <SCRIPT>  Recipe script in toml
+  <OUTPUT>  Destination grana project file
 
 Options:
-  -h, --help  Print help
+      --series <SERIES>  Zero-based series index
+      --resume           Resume from the verified project step checkpoint
+      --dry-run          Print the validated plan and fingerprint without writing
+      --events           Stream progress as line oriented events
+      --control          Read control commands from stdin
+      --group <GROUP>    Explicit zarr group path such as images/dapi
+      --select <PATH>    Explicit element, table key or column path for an unlistable store;
+                         repeatable
+  -h, --help             Print help
 
 Example:
-  grana project build data.ome.zarr recipe.toml project.grana
+  grana project data.ome.zarr recipe.toml project.grana
 === grana analyze --help ===
 Run an analysis protocol across datasets
 
@@ -143,14 +169,14 @@ Arguments:
   <OUTPUT>    Output folder
 
 Options:
-      --jobs <JOBS>          Concurrent dataset workers (1 to 16)
-      --memory-budget <MIB>  Total memory budget in MiB
+      --jobs <N>             Maximum concurrent workers (1 to 16)
+      --memory-budget <MIB>  Host memory budget in MiB
       --project              Also write a grana project per dataset
       --channels             Also export derived channels
       --resume               Resume from verified protocol step and stage checkpoints
       --dry-run              Print the validated plan and fingerprint without writing
       --events               Stream progress as line oriented events
-      --control              Read pause, resume, cancel, adopt and correct commands from stdin
+      --control              Read control commands from stdin
       --well <WELL>          Restrict to one or more wells such as C07; comma separated or
                              repeatable
       --field <N>            Restrict to a zero-based field index within each well
@@ -171,12 +197,11 @@ Arguments:
   <TARGET>  Protocol, OME-Zarr or SpatialData store, project, raw microscopy file or manifest
 
 Options:
-      --base <BASE>   Earlier protocol to diff against
       --headers-only  Validate headers and structure only, skipping pixel decoding
   -h, --help          Print help
 
 Examples:
-  grana validate protocol.toml --base old.toml
+  grana validate protocol.toml
   grana validate data.czi
   grana validate results/
 === grana protocol --help ===
@@ -215,7 +240,7 @@ Options:
       --resume               Resume from verified chunk checkpoints
       --dry-run              Print the validated plan and fingerprint without writing
       --events               Stream progress as line oriented events
-      --control              Read cancel commands from stdin
+      --control              Read control commands from stdin
   -h, --help                 Print help
 
 Examples:
@@ -252,11 +277,11 @@ Options:
       --depth <VALUE|CHANNEL=VALUE>
           Imaging depth in micrometres; repeat or CHANNEL=VALUE per channel (default 0)
       --gpu-budget <MIB>
-          Graphics memory budget in MiB (default 1024)
+          Graphics memory budget in MiB
       --memory-budget <MIB>
           Host memory budget in MiB
       --jobs <N>
-          Maximum executor threads per lane (1 to 8)
+          Maximum concurrent workers (1 to 16)
       --scene
           Write an OME-Zarr 0.6 scene with views and restored members
       --resume
@@ -266,7 +291,7 @@ Options:
       --events
           Stream progress as line oriented events
       --control
-          Read cancel commands from stdin
+          Read control commands from stdin
   -h, --help
           Print help
 
@@ -286,7 +311,7 @@ Options:
       --resume   Resume from verified chunk checkpoints
       --dry-run  Print the validated plan and fingerprint without writing
       --events   Stream progress as line oriented events
-      --control  Read cancel commands from stdin
+      --control  Read control commands from stdin
   -h, --help     Print help
 
 Example:
@@ -352,7 +377,7 @@ Install, list and manage analysis plugins
 Usage: grana plugin <COMMAND>
 
 Commands:
-  list        List installed plugins, locks and broken diagnostics
+  list        List installed plugins
   init        Create a minimal plugin guest project
   schema      Print the plugin manifest json schema or one named definition
   validate    Validate a plugin manifest and module without installing
@@ -360,8 +385,7 @@ Commands:
   install     Install or replace a plugin from a path, url, archive or git repository
   update      Update installed plugins from their channel or an offline package
   channel     Configure plugin update channel sources
-  lock        List locks or lock a plugin to a version
-  unlock      Remove a plugin version lock
+  lock        List, add and remove plugin version locks
   rollback    Roll back an installed plugin to an archived version
   remove      Remove an installed plugin
   trust       Manage trusted ed25519 plugin signing keys
@@ -389,6 +413,7 @@ Commands:
   render    Benchmark a headless render and report decode, GPU and cache metrics
   analyze   Benchmark a batch analysis and report cold and resumed metrics
   stitch    Benchmark stitching a tile folder
+  bricks    Benchmark shuffled brick reads across worker counts
   suite     Run a scenario suite manifest and optionally check thresholds
   compare   Compare a benchmark report against a baseline with a tolerance
   check     Check a benchmark report against threshold bounds
@@ -413,29 +438,6 @@ Options:
 Examples:
   grana update --check
   grana update
-=== grana project build --help ===
-Open a dataset, apply a recipe script and save a grana project
-
-Usage: grana project build [OPTIONS] <INPUT> <SCRIPT> <OUTPUT>
-
-Arguments:
-  <INPUT>   Dataset path or remote url
-  <SCRIPT>  Recipe script in toml
-  <OUTPUT>  Destination grana project file
-
-Options:
-      --series <SERIES>  Zero-based series index
-      --resume           Resume from the verified project step checkpoint
-      --dry-run          Print the validated plan and fingerprint without writing
-      --events           Stream progress as line oriented events
-      --control          Read cancel commands from stdin
-      --group <GROUP>    Explicit zarr group path such as images/dapi
-      --select <PATH>    Explicit element, table key or column path for an unlistable store;
-                         repeatable
-  -h, --help             Print help
-
-Example:
-  grana project build data.ome.zarr recipe.toml project.grana
 === grana protocol init --help ===
 Write a starter protocol from a dataset and a preset
 
@@ -559,7 +561,7 @@ Examples:
   --secret-key SECRET
   grana config s3 clear
 === grana plugin list --help ===
-List installed plugins, locks and broken diagnostics
+List installed plugins
 
 Usage: grana plugin list
 
@@ -662,7 +664,7 @@ Configure plugin update channel sources
 Usage: grana plugin channel <COMMAND>
 
 Commands:
-  set     Set the source of a plugin update channel
+  add     Add or replace the source of a plugin update channel
   remove  Remove a plugin update channel
   list    List configured plugin update channels
   help    Print this message or the help of the given subcommand(s)
@@ -671,36 +673,25 @@ Options:
   -h, --help  Print help
 
 Examples:
-  grana plugin channel set stable https://example.com/stable
+  grana plugin channel add stable https://example.com/stable
   grana plugin channel list
 === grana plugin lock --help ===
-List locks or lock a plugin to a version
+List, add and remove plugin version locks
 
-Usage: grana plugin lock [NAME]
+Usage: grana plugin lock <COMMAND>
 
-Arguments:
-  [NAME]  Plugin name to lock; omit to list locks
-
-Options:
-      --version <VERSION>  Version to lock; installed version when omitted
-  -h, --help               Print help
-
-Examples:
-  grana plugin lock
-  grana plugin lock my-plugin --version 2
-=== grana plugin unlock --help ===
-Remove a plugin version lock
-
-Usage: grana plugin unlock <NAME>
-
-Arguments:
-  <NAME>  Plugin name
+Commands:
+  list    List locked plugin versions
+  add     Lock a plugin to a version
+  remove  Remove a plugin version lock
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help  Print help
 
-Example:
-  grana plugin unlock my-plugin
+Examples:
+  grana plugin lock list
+  grana plugin lock add my-plugin --version 2
 === grana plugin rollback --help ===
 Roll back an installed plugin to an archived version
 
@@ -852,10 +843,10 @@ Options:
                                  radiological]
       --params <PARAMS>          Toml file overriding render parameters
       --repeats <REPEATS>        Number of timed repetitions (at least 1) [default: 1]
-      --gpu-budget <BUDGETS>     Texture budget in MiB; repeat or comma separate for a low memory
-                                 matrix
+      --gpu-budget <MIB>         Graphics memory budget in MiB; repeat or comma separate to sweep
+                                 budgets
       --events                   Stream progress as line oriented events
-      --control                  Read cancel commands from stdin
+      --control                  Read control commands from stdin
       --output <OUTPUT>          Destination report toml file; stdout when omitted
   -h, --help                     Print help
 
@@ -872,10 +863,10 @@ Arguments:
   <DATASETS>  Folder of datasets or a single dataset
 
 Options:
-      --jobs <JOBS>        Concurrent dataset workers (1 to 16)
+      --jobs <N>           Maximum concurrent workers (1 to 16)
       --repeats <REPEATS>  Timed repetitions; later ones resume (at least 1) [default: 2]
       --events             Stream progress as line oriented events
-      --control            Read cancel commands from stdin
+      --control            Read control commands from stdin
       --output <OUTPUT>    Destination report toml file; stdout when omitted
       --group <GROUP>      Explicit zarr group path such as images/dapi
       --select <PATH>      Explicit element, table key or column path for an unlistable store;
@@ -898,12 +889,31 @@ Options:
       --series <SERIES>    Series index to stitch [default: 0]
       --repeats <REPEATS>  Number of timed repetitions (at least 1) [default: 1]
       --events             Stream progress as line oriented events
-      --control            Read cancel commands from stdin
+      --control            Read control commands from stdin
       --output <OUTPUT>    Destination report toml file; stdout when omitted
   -h, --help               Print help
 
 Example:
   grana bench stitch tiles/ 2x3 --output stitch.toml
+=== grana bench bricks --help ===
+Benchmark shuffled brick reads across worker counts
+
+Usage: grana bench bricks [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>  Dataset to benchmark
+
+Options:
+      --level <LEVEL>      Zero-based resolution level to read
+      --bricks <BRICKS>    Number of bricks per burst [default: 256]
+      --repeats <REPEATS>  Number of timed repetitions (at least 1) [default: 3]
+      --read <READ>        Comma separated worker counts [default: 1 2 4 8 16]
+      --seed <SEED>        Seed for the shuffled brick order [default: 0x9e3779b97f4a7c15]
+      --output <OUTPUT>    Destination report toml file; stdout when omitted
+  -h, --help               Print help
+
+Example:
+  grana bench bricks data.ome.zarr --repeats 1 --output bricks.toml
 === grana bench suite --help ===
 Run a scenario suite manifest and optionally check thresholds
 
@@ -914,11 +924,10 @@ Arguments:
 
 Options:
       --output <OUTPUT>          Aggregated suite report toml; stdout when omitted
-      --thresholds <THRESHOLDS>  Threshold file to check every scenario report against; needs
-                                 --output
+      --thresholds <THRESHOLDS>  Threshold file to check every scenario report against
       --update-golden            Write golden baselines and reference images from actual results
       --events                   Stream progress as line oriented events
-      --control                  Read cancel commands from stdin
+      --control                  Read control commands from stdin
   -h, --help                     Print help
 
 Examples:
@@ -927,20 +936,21 @@ Examples:
 === grana bench compare --help ===
 Compare a benchmark report against a baseline with a tolerance
 
-Usage: grana bench compare [OPTIONS] [BASELINE] [CANDIDATE]
+Usage: grana bench compare [OPTIONS] <CANDIDATE>
 
 Arguments:
-  [BASELINE]   Baseline report, or the candidate when no stored baseline is used
-  [CANDIDATE]  Candidate report when a baseline report is given first
+  <CANDIDATE>  Candidate benchmark report
 
 Options:
+      --baseline <BASELINE>    Baseline report; the stored machine baseline when omitted
       --tolerance <TOLERANCE>  Allowed relative regression such as 0.1 for 10 percent [default: 0.1]
       --update                 Update the stored baseline when the comparison passes
   -h, --help                   Print help
 
 Examples:
+  grana bench compare render.toml --baseline baseline.toml
   grana bench compare render.toml --tolerance 0.1
-  grana bench compare baseline.toml candidate.toml --update
+  grana bench compare render.toml --update
 === grana bench check --help ===
 Check a benchmark report against threshold bounds
 
@@ -997,10 +1007,10 @@ Options:
 
 Example:
   grana config s3 clear
-=== grana plugin channel set --help ===
-Set the source of a plugin update channel
+=== grana plugin channel add --help ===
+Add or replace the source of a plugin update channel
 
-Usage: grana plugin channel set <NAME> <SOURCE>
+Usage: grana plugin channel add <NAME> <SOURCE>
 
 Arguments:
   <NAME>    Release channel name such as stable or beta
@@ -1010,7 +1020,7 @@ Options:
   -h, --help  Print help
 
 Example:
-  grana plugin channel set stable https://example.com/stable
+  grana plugin channel add stable https://example.com/stable
 === grana plugin channel remove --help ===
 Remove a plugin update channel
 
@@ -1034,6 +1044,44 @@ Options:
 
 Example:
   grana plugin channel list
+=== grana plugin lock list --help ===
+List locked plugin versions
+
+Usage: grana plugin lock list
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin lock list
+=== grana plugin lock add --help ===
+Lock a plugin to a version
+
+Usage: grana plugin lock add <NAME>
+
+Arguments:
+  <NAME>  Plugin name
+
+Options:
+      --version <VERSION>  Version to lock; installed version when omitted
+  -h, --help               Print help
+
+Examples:
+  grana plugin lock add my-plugin
+  grana plugin lock add my-plugin --version 2
+=== grana plugin lock remove --help ===
+Remove a plugin version lock
+
+Usage: grana plugin lock remove <NAME>
+
+Arguments:
+  <NAME>  Plugin name
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin lock remove my-plugin
 === grana plugin trust add --help ===
 Trust an ed25519 public key and its release channels
 

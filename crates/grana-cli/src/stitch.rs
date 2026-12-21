@@ -1,16 +1,16 @@
 use std::path::Path;
 
-use grana_event::{Control as Input, Stage, Stream};
+use grana_event::{Control as Input, Event, Stage, Stream};
 
-use crate::Error;
 use crate::command::StitchArgs;
+use crate::{Code, Error};
 
 pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
     grana_log::memory::reset_peak();
-    let events = arguments.events;
-    let control = arguments.control;
+    let events = arguments.execution.events;
+    let control = arguments.execution.control;
     let memory = crate::resources::mib_bytes(
-        arguments.memory_budget,
+        arguments.memory.memory_budget,
         "--memory-budget",
         "pass --memory-budget 2048",
     )?;
@@ -50,7 +50,7 @@ fn execute(
     stream: &mut Stream,
     input: &mut Input,
 ) -> Result<String, Error> {
-    stream.start(format!("stitch {} {}", arguments.folder, arguments.grid));
+    stream.start("stitch", &arguments.folder);
     let cancel = input.cancel().clone();
     let grid = grid_size(&arguments.grid).ok_or_else(|| {
         Error::invalid_hint(
@@ -69,6 +69,7 @@ fn execute(
             format!("failed to read tiles: {detail}"),
             "pass a folder of tile images or a reachable remote url",
         )
+        .coded(Code::Input)
     })?;
     if rows * columns != folder.count() {
         return Err(Error::invalid_hint(
@@ -111,13 +112,21 @@ fn execute(
     };
     grana_plan::validate_target("stitch", &request.output, grana_plan::Shape::Directory).map_err(
         |error| {
-            Error::failed(error.to_string())
-                .coded(crate::Code::Output)
-                .with_hint(Some("choose a new output folder ending in .zarr or .ozx"))
+            Error::hinted(
+                error.to_string(),
+                "choose a new output folder ending in .zarr or .ozx",
+            )
+            .coded(Code::Output)
         },
     )?;
     let fingerprint = grana_stitch::fingerprint(&request.tiles, request.options(), &cancel)
-        .map_err(|error| Error::failed(format!("failed to fingerprint the tiles: {error}")))?;
+        .map_err(|error| {
+            Error::hinted(
+                format!("failed to fingerprint the tiles: {error}"),
+                "run grana inspect on one tile to check its readable series and channels",
+            )
+            .coded(Code::Input)
+        })?;
     let chunks = match arguments.resume {
         true => grana_format::zarr::resume_chunks(&request.output, &fingerprint),
         false => 0,
@@ -163,8 +172,8 @@ fn execute(
             format!("{chunks} verified chunks and {registration} verified frames"),
         );
     }
-    stream.emit("plan", crate::plan::event(&plan));
-    if arguments.dry_run {
+    stream.emit(crate::plan::event(&plan));
+    if arguments.execution.dry_run {
         return Ok(crate::plan::dry_run(&plan));
     }
     if state == grana_plan::State::UpToDate {
@@ -194,23 +203,25 @@ fn execute(
     )
     .map_err(|error| {
         if cancel.cancelled() {
-            Error::failed("cancelled").coded(crate::Code::Cancelled)
+            Error::failed("cancelled").coded(Code::Cancelled)
         } else if error.to_string().contains("memory budget") {
             Error::hinted(
                 format!("stitch failed: {error}"),
                 "raise --memory-budget or shrink the extent, then rerun with --resume",
             )
-            .coded(crate::Code::Budget)
+            .coded(Code::Budget)
         } else {
+            let detail = error.to_string();
             Error::hinted(
-                format!("stitch failed: {error}"),
+                format!("stitch failed: {detail}"),
                 "fix tile inputs or raise --memory-budget, then rerun with --resume",
             )
+            .coded(crate::recovery::text_code(&detail))
         }
     })?;
     input.poll_cancel(stream);
     if cancel.cancelled() {
-        return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
+        return Err(Error::failed("cancelled").coded(Code::Cancelled));
     }
     if crate::resources::report(stream, limits, 0) {
         let metrics = grana_metric::Metrics::capture();
@@ -221,10 +232,14 @@ fn execute(
             ),
             None => "stitch exceeded its memory budget".to_string(),
         };
-        return Err(Error::failed(detail).coded(crate::Code::Budget));
+        return Err(Error::hinted(
+            detail,
+            "raise --memory-budget or shrink the extent, then rerun with --resume",
+        )
+        .coded(Code::Budget));
     }
     if summary.resumed() > 0 {
-        stream.emit("resumed", summary.resumed());
+        stream.emit(Event::new("resumed").field("count", summary.resumed()));
     }
     grana_log::info!(
         target: "grana::stitch",
@@ -235,10 +250,17 @@ fn execute(
         tiles = summary.offsets().len(),
         "the stitched volume was written"
     );
-    grana_artifact::record_path_with("stitch", &arguments.output, Some(&fingerprint))
-        .map_err(|error| Error::failed(format!("the stitch finished but {error}")))?;
+    grana_artifact::record_path_with("stitch", &arguments.output, Some(&fingerprint)).map_err(
+        |error| {
+            Error::hinted(
+                format!("the stitch finished but {error}"),
+                "check the output folder permissions",
+            )
+            .coded(Code::Output)
+        },
+    )?;
     Ok(format!(
-        "{}\n  {}x{}x{} voxels, {}, {}, {}, {}\n",
+        "{}\n  volume {}x{}x{} voxels, {}, {}, {}, {}\n",
         arguments.output.display(),
         summary.width(),
         summary.height(),

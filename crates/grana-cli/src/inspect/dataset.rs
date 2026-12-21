@@ -44,7 +44,7 @@ pub(super) fn summary(
                     .is_some_and(|held| held.images().is_empty())
                     || (group.is_some() && !image_group))
             {
-                let mut output = String::from("spatialdata\n");
+                let mut output = format!("spatialdata {input}\n");
                 if let Some(inventory) = &inventory {
                     spatial::append(&mut output, inventory);
                 }

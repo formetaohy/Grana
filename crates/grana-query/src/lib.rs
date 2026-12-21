@@ -2,7 +2,7 @@ mod table;
 
 pub use table::{Query, TableData};
 
-pub fn run_query(input: &str, query: &Query) -> Result<String, String> {
+pub fn query(input: &str, query: &Query) -> Result<TableData, String> {
     table::run(input, query)
 }
 

@@ -294,7 +294,7 @@ pub(crate) fn run(
             format!("{} {}", format.extension(), request.output.display()),
         );
     stream.stage_detail(Stage::Prepare, format!("plate {}", layout.name()));
-    stream.emit("plan", crate::plan::event(&preview));
+    stream.emit(crate::plan::event(&preview));
     if request.dry_run {
         return Ok(RenderRun::Planned(preview));
     }

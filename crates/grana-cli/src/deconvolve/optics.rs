@@ -31,25 +31,27 @@ impl Channel {
         &self.psf
     }
 
-    pub(super) fn summary(&self, channel: u32, spacing: Spacing, planes: u32) -> String {
+    pub(super) fn fields(
+        &self,
+        channel: u32,
+        spacing: Spacing,
+        planes: u32,
+    ) -> Vec<(&'static str, String)> {
         let bank = self.psf.bank(spacing, planes);
         let layers = bank.layers();
         let band = bank.band();
-        match self.params {
-            Some(params) => format!(
-                "ch={channel} src={} na={} wl={} imm={} smp={} depth={} planes={planes} layers={layers} band={band}",
-                self.source,
-                params.numerical_aperture(),
-                params.wavelength(),
-                params.immersion(),
-                params.sample(),
-                params.depth()
-            ),
-            None => format!(
-                "ch={channel} src={} planes={planes} layers={layers} band={band}",
-                self.source
-            ),
+        let mut fields = vec![("ch", channel.to_string()), ("src", self.source.clone())];
+        if let Some(params) = self.params {
+            fields.push(("na", params.numerical_aperture().to_string()));
+            fields.push(("wl", params.wavelength().to_string()));
+            fields.push(("imm", params.immersion().to_string()));
+            fields.push(("smp", params.sample().to_string()));
+            fields.push(("depth", params.depth().to_string()));
         }
+        fields.push(("planes", planes.to_string()));
+        fields.push(("layers", layers.to_string()));
+        fields.push(("band", band.to_string()));
+        fields
     }
 
     pub(super) fn describe(&self, channel: u32, spacing: Spacing, planes: u32) -> String {
@@ -133,16 +135,24 @@ fn parse_psf_entries(
 
 fn read_psf(path: &Path) -> Result<(Psf, String), Error> {
     let bytes = std::fs::read(path).map_err(|error| {
-        Error::failed(format!(
-            "failed to read the point spread function {}: {error}",
-            path.display()
-        ))
+        Error::hinted(
+            format!(
+                "failed to read the point spread function {}: {error}",
+                path.display()
+            ),
+            "pass an existing psf toml file to --psf",
+        )
+        .coded(crate::Code::Input)
     })?;
     let psf = Psf::read_file(path).map_err(|detail| {
-        Error::failed(format!(
-            "failed to read the point spread function {}: {detail}",
-            path.display()
-        ))
+        Error::hinted(
+            format!(
+                "failed to read the point spread function {}: {detail}",
+                path.display()
+            ),
+            "fix the psf toml file; run grana validate on it",
+        )
+        .coded(crate::Code::Input)
     })?;
     Ok((
         psf,
@@ -525,14 +535,21 @@ mod tests {
         assert_ne!(entries[&1].psf, varied_entries[&1].psf);
         assert_ne!(key, varied_key);
         let spacing = Spacing::new(0.1, 0.1, 1.0);
-        let summary0 = varied_entries[&0].summary(0, spacing, 5);
-        let summary1 = varied_entries[&1].summary(1, spacing, 5);
-        assert!(summary0.contains("ch=0"), "{summary0}");
-        assert!(summary0.contains("imm=1.33"), "{summary0}");
-        assert!(summary1.contains("imm=1.47"), "{summary1}");
-        assert!(summary1.contains("smp=1.38"), "{summary1}");
-        assert!(summary1.contains("depth=12.5"), "{summary1}");
-        assert!(summary0.contains("layers=1"), "{summary0}");
+        let fields0 = varied_entries[&0].fields(0, spacing, 5);
+        let fields1 = varied_entries[&1].fields(1, spacing, 5);
+        let field = |fields: &[(&'static str, String)], key: &str| {
+            fields
+                .iter()
+                .find(|(held, _)| *held == key)
+                .map(|(_, value)| value.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(field(&fields0, "ch"), "0");
+        assert_eq!(field(&fields0, "imm"), "1.33");
+        assert_eq!(field(&fields1, "imm"), "1.47");
+        assert_eq!(field(&fields1, "smp"), "1.38");
+        assert_eq!(field(&fields1, "depth"), "12.5");
+        assert_eq!(field(&fields0, "layers"), "1");
         let invalid = strings(&["0=1.4", "1=9.0"]);
         let bad = optics(&invalid, &wavelength, &[], &[], &[]);
         let error = resolve(&bad, &[0, 1]).unwrap_err().to_string();

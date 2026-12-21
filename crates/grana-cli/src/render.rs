@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use grana_animation::Timeline;
 use grana_display::{Camera, OutputSize};
-use grana_event::{Control as Input, Stage, Stream};
+use grana_event::{Control as Input, Event, Stage, Stream};
 use grana_fault::Fault;
 use grana_image::Selection;
 use grana_offline::{Offline, Outcome, Plan, Pose, Task};
@@ -115,31 +115,21 @@ fn hex_digest(bytes: &[u8]) -> String {
     text
 }
 
-pub(crate) fn budget_bytes(budget: Option<u64>) -> Result<Option<u64>, Error> {
-    match budget {
-        None => Ok(None),
-        Some(0) => Err(Error::invalid_hint(
-            "--gpu-budget must be a positive whole number of MiB",
-            "pass --gpu-budget 512",
-        )),
-        Some(mib) if mib > (u64::MAX >> 20) => Err(Error::invalid_hint(
-            "--gpu-budget is too large to express in bytes",
-            "pass a smaller --gpu-budget",
-        )),
-        Some(mib) => Ok(Some(mib << 20)),
-    }
-}
-
 pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
-    let events = arguments.events;
-    let control = arguments.control;
-    let budget = budget_bytes(arguments.budget)?;
+    let events = arguments.execution.events;
+    let control = arguments.execution.control;
+    let budget = crate::resources::mib_bytes(
+        arguments.resources.gpu_budget,
+        "--gpu-budget",
+        "pass --gpu-budget 512",
+    )?;
     let memory = crate::resources::mib_bytes(
-        arguments.memory_budget,
+        arguments.resources.memory_budget,
         "--memory-budget",
         "pass --memory-budget 2048",
     )?;
-    let jobs = crate::resources::job_limit(arguments.jobs, 8, "--jobs", "pass --jobs 1..8")?;
+    let jobs =
+        crate::resources::job_limit(arguments.resources.jobs, 16, "--jobs", "pass --jobs 1..16")?;
     if let Some(limit) = jobs {
         grana_exec::limit(limit);
     }
@@ -175,12 +165,12 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         memory_budget: memory,
         jobs,
         resume: arguments.resume,
-        dry_run: arguments.dry_run,
+        dry_run: arguments.execution.dry_run,
         await_identity: false,
     };
     let mut stream = Stream::new(events, control);
     let mut input = Input::new(control, grana_sync::Cancel::new());
-    stream.start(format!("render {}", request.input));
+    stream.start("render", &request.input);
     match run_measured_with(&request, &mut stream, &mut input) {
         Ok(RenderRun::Rendered {
             path,
@@ -193,10 +183,12 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
                 let detail = format!("the render finished but {error}");
                 crate::resources::report(&mut stream, limits, 0);
                 stream.failed(&detail);
-                return Err(Error::failed(detail));
+                return Err(Error::failed(detail)
+                    .coded(crate::Code::Output)
+                    .with_hint(Some("check the output folder permissions")));
             }
             if metrics.resumed_frames > 0 {
-                stream.emit("resumed", metrics.resumed_frames);
+                stream.emit(Event::new("resumed").field("count", metrics.resumed_frames));
             }
             crate::resources::report(&mut stream, limits, 0);
             stream.done(false);
@@ -242,15 +234,15 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
             };
             let detail = detail_text;
             let cancelled = fault == Fault::Cancelled;
+            let code = match cancelled {
+                true => crate::Code::Cancelled,
+                false => crate::recovery::fault_code(&fault),
+            };
             let error = match stream.streaming() {
                 true => Error::failed(detail),
                 false => Error::failed_with(detail, stream.finish()),
             };
-            let error = match cancelled {
-                true => error.coded(crate::Code::Cancelled),
-                false => error,
-            };
-            Err(error.with_hint(hint).with_notes(notes))
+            Err(error.coded(code).with_hint(hint).with_notes(notes))
         }
     }
 }
@@ -621,7 +613,7 @@ pub(crate) fn run_measured_with(
     if let Some((name, _)) = &view_save {
         preview = preview.step("view", format!("save named view {name}"));
     }
-    stream.emit("plan", crate::plan::event(&preview));
+    stream.emit(crate::plan::event(&preview));
     if request.dry_run {
         return Ok(RenderRun::Planned(preview));
     }
@@ -717,10 +709,12 @@ pub(crate) fn run_measured_with(
                     budget_bytes,
                 }) => {
                     stream.emit(
-                        "chunk",
-                        format!(
-                            "{index} start first={first} frames={frames} budget={budget_bytes}"
-                        ),
+                        Event::new("chunk")
+                            .field("index", index)
+                            .field("status", "start")
+                            .field("first", first)
+                            .field("frames", frames)
+                            .field("budget", budget_bytes),
                     );
                 }
                 grana_offline::Update::Chunk(grana_offline::ChunkEvent::Retry {
@@ -731,15 +725,20 @@ pub(crate) fn run_measured_with(
                 }) => {
                     if freed_bytes > 0 {
                         stream.emit(
-                            "budget",
-                            format!(
-                                "action=evict cache=decode freed={freed_bytes} reason=chunk-retry chunk={index}"
-                            ),
+                            Event::new("budget")
+                                .field("action", "evict")
+                                .field("cache", "decode")
+                                .field("freed", freed_bytes)
+                                .field("reason", "chunk-retry")
+                                .field("chunk", index),
                         );
                     }
                     stream.emit(
-                        "retry",
-                        format!("chunk={index} attempt={attempt} freed={freed_bytes} {detail}"),
+                        Event::new("retry")
+                            .field("chunk", index)
+                            .field("attempt", attempt)
+                            .field("freed", freed_bytes)
+                            .field("detail", detail),
                     );
                 }
                 grana_offline::Update::Chunk(grana_offline::ChunkEvent::Finished { report }) => {
@@ -748,24 +747,19 @@ pub(crate) fn run_measured_with(
                         (true, false) => "done",
                         (false, _) => "failed",
                     };
-                    let detail = report
-                        .detail
-                        .as_deref()
-                        .map(|detail| format!(" {detail}"))
-                        .unwrap_or_default();
-                    stream.emit(
-                            "chunk",
-                            format!(
-                                "{} {status} first={} frames={} ms={:.1} peak={} budget={} attempts={}{detail}",
-                                report.index,
-                                report.first,
-                                report.frames,
-                                report.elapsed_ms,
-                                report.peak_gpu_bytes,
-                                report.budget_bytes,
-                                report.attempts
-                            ),
-                        );
+                    let mut event = Event::new("chunk")
+                        .field("index", report.index)
+                        .field("status", status)
+                        .field("first", report.first)
+                        .field("frames", report.frames)
+                        .field("ms", format!("{:.1}", report.elapsed_ms))
+                        .field("peak", report.peak_gpu_bytes)
+                        .field("budget", report.budget_bytes)
+                        .field("attempts", report.attempts);
+                    if let Some(detail) = &report.detail {
+                        event = event.field("detail", detail);
+                    }
+                    stream.emit(event);
                 }
             }
         };

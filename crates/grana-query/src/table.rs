@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use grana_pipeline::read_run;
 
@@ -12,7 +12,6 @@ pub struct Query {
     pub aggregates: Vec<String>,
     pub sort: Option<String>,
     pub limit: Option<usize>,
-    pub output: Option<PathBuf>,
 }
 
 pub struct TableData {
@@ -55,6 +54,17 @@ impl TableData {
 
     pub fn rows(&self) -> &[Vec<String>] {
         &self.rows
+    }
+
+    pub fn to_csv(&self) -> String {
+        let mut text = String::new();
+        let header = self.columns.iter().map(String::as_str).collect::<Vec<_>>();
+        text.push_str(&grana_measure::csv::line(&header));
+        for row in &self.rows {
+            let fields = row.iter().map(String::as_str).collect::<Vec<_>>();
+            text.push_str(&grana_measure::csv::line(&fields));
+        }
+        text
     }
 }
 
@@ -251,7 +261,7 @@ fn dataset_prefix(dataset: &grana_pipeline::RunDataset, mapped: bool) -> Vec<Str
     prefix
 }
 
-pub(crate) fn run(input: &str, query: &Query) -> Result<String, String> {
+pub(crate) fn run(input: &str, query: &Query) -> Result<TableData, String> {
     if query.limit == Some(0) {
         return Err("--limit counts at least one row".to_string());
     }
@@ -294,21 +304,7 @@ pub(crate) fn run(input: &str, query: &Query) -> Result<String, String> {
     if let Some(limit) = query.limit {
         rows.truncate(limit);
     }
-    let mut text = String::new();
-    let header = columns.iter().map(String::as_str).collect::<Vec<_>>();
-    text.push_str(&grana_measure::csv::line(&header));
-    for row in &rows {
-        let fields = row.iter().map(String::as_str).collect::<Vec<_>>();
-        text.push_str(&grana_measure::csv::line(&fields));
-    }
-    match &query.output {
-        Some(path) => {
-            grana_file::write(path, text.as_bytes())
-                .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
-            Ok(format!("{} ({} rows)\n", path.display(), rows.len()))
-        }
-        None => Ok(text),
-    }
+    Ok(TableData { columns, rows })
 }
 
 #[derive(Clone, Copy)]

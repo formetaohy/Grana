@@ -7,27 +7,20 @@ use crate::{Code, Error};
 const ZARR_HINT: &str =
     "inspect the named metadata or re-export with grana stitch, synthesize, deconvolve or analyze";
 const PROJECT_HINT: &str =
-    "re-save with grana project build or grana analyze, or inspect the failing field in the error";
-const DIGEST_HINT: &str =
-    "re-run the command that wrote the artifact or remove the corrupted output";
+    "re-save with grana project or grana analyze, or inspect the failing field in the error";
+const PROTOCOL_HINT: &str = "fix the protocol toml; run grana validate protocol.toml";
 const RAW_HINT: &str =
     "target must be a protocol, OME-Zarr/SpatialData store, grana project or raw microscopy file";
 
 pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
     let target = &arguments.target;
     if grana_project::is_project(target) {
-        if arguments.base.is_some() {
-            return Err(base_only());
-        }
         if arguments.headers_only {
             return Err(headers_only_target());
         }
         return validate_project(target);
     }
     if is_zarr(target) {
-        if arguments.base.is_some() {
-            return Err(base_only());
-        }
         if arguments.headers_only {
             return Err(headers_only_target());
         }
@@ -45,11 +38,18 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
     {
         return validate_raw(target, report);
     }
-    if let Ok(located) = grana_artifact::locate(target) {
-        if arguments.headers_only {
-            return Err(headers_only_target());
+    match grana_artifact::locate(target) {
+        Ok(located) => {
+            if arguments.headers_only {
+                return Err(headers_only_target());
+            }
+            return crate::artifact::report(&located, target);
         }
-        return validate_artifact(target, located);
+        Err(grana_artifact::Error::MissingManifest { .. })
+        | Err(grana_artifact::Error::MissingTarget { .. }) => {}
+        Err(error) => {
+            return Err(Error::hinted(error.to_string(), crate::artifact::HINT).coded(Code::Check));
+        }
     }
     if !target.is_file() {
         return Err(Error::hinted(
@@ -64,35 +64,33 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
     if arguments.headers_only {
         return Err(headers_only_target());
     }
-    let protocol = grana_protocol::Protocol::read(target)?;
-    if let Some(base_path) = &arguments.base {
-        let base = grana_protocol::Protocol::read(base_path)?;
-        let changes = base.changes(&protocol);
-        if changes.is_empty() {
-            return Ok(format!(
-                "ok {} matches {} {}\n",
-                target.display(),
-                base_path.display(),
-                protocol.digest()
-            ));
-        }
-        let mut output = format!(
-            "{} differs from {}: {}\n",
-            target.display(),
-            base_path.display(),
-            noun(changes.len(), "change")
-        );
-        output.push_str(&crate::protocol::diff_lines(&changes));
-        return Ok(output);
-    }
-    Ok(format!("ok {} {}\n", target.display(), protocol.digest()))
+    let protocol = grana_protocol::Protocol::read(target).map_err(|error| {
+        failed_report(
+            "protocol",
+            target,
+            &error.to_string(),
+            "protocol validation failed",
+            PROTOCOL_HINT,
+        )
+    })?;
+    Ok(format!(
+        "ok protocol {}\n  digest {}\n",
+        target.display(),
+        protocol.digest()
+    ))
 }
 
-fn base_only() -> Error {
-    Error::invalid_hint(
-        "--base only compares protocol files",
-        "pass a protocol toml with --base",
-    )
+fn failed_report(
+    kind: &str,
+    target: &Path,
+    detail: &str,
+    summary: &str,
+    hint: &'static str,
+) -> Error {
+    let output = format!("failed {kind} {}\n  error {detail}\n", target.display());
+    Error::failed_with(format!("{summary} at {}", target.display()), output)
+        .coded(Code::Check)
+        .with_hint(Some(hint))
 }
 
 fn validate_raw(target: &Path, report: grana_format::validate::Report) -> Result<String, Error> {
@@ -285,7 +283,9 @@ fn is_zarr(path: &Path) -> bool {
 
 fn validate_zarr(target: &Path) -> Result<String, Error> {
     let validation = grana_format::zarr::validate_store(target).map_err(|error| {
-        Error::hinted(error.to_string(), zarr_hint(&error.to_string())).coded(Code::Check)
+        let detail = error.to_string();
+        let hint = zarr_hint(&detail);
+        failed_report("store", target, &detail, "store validation failed", hint)
     })?;
     let extent = validation.extent();
     let spacing = validation.spacing();
@@ -355,8 +355,15 @@ fn validate_zarr(target: &Path) -> Result<String, Error> {
 }
 
 fn validate_project(target: &Path) -> Result<String, Error> {
-    let validation = grana_project::validate(target)
-        .map_err(|error| Error::hinted(error.to_string(), PROJECT_HINT).coded(Code::Check))?;
+    let validation = grana_project::validate(target).map_err(|error| {
+        failed_report(
+            "project",
+            target,
+            &error.to_string(),
+            "project validation failed",
+            PROJECT_HINT,
+        )
+    })?;
     let extent = validation.extent();
     let spacing = validation.spacing();
     let mut output = format!("ok project {}\n", target.display());
@@ -386,54 +393,19 @@ fn validate_project(target: &Path) -> Result<String, Error> {
     Ok(output)
 }
 
-fn validate_artifact(target: &Path, located: grana_artifact::Located) -> Result<String, Error> {
-    let report = located.verify();
-    if report.ok() {
-        return Ok(format!(
-            "ok {} {}\n  {}, {}\n",
-            report.kind(),
-            target.display(),
-            noun(report.file_count(), "file"),
-            bytes(report.bytes())
-        ));
-    }
-    Err(artifact_failure(&report, target))
-}
-
-fn artifact_failure(report: &grana_artifact::Report, target: &Path) -> Error {
-    let mut output = format!("failed {} {}\n", report.kind(), target.display());
-    for check in report.failures() {
-        output.push_str(&format!("  {}: {}\n", check.path(), check.state()));
-    }
-    output.push_str(&format!(
-        "  {} of {} files failed\n",
-        report.failed_count(),
-        report.file_count()
-    ));
-    Error::failed_with(
-        format!(
-            "artifact verification failed: {} of {} files at {}",
-            report.failed_count(),
-            report.file_count(),
-            target.display()
-        ),
-        output,
-    )
-    .coded(Code::Check)
-    .with_hint(Some(DIGEST_HINT))
-}
-
 fn verify_manifest(target: &Path) -> Result<(), Error> {
     let located = match grana_artifact::locate(target) {
         Ok(located) => located,
         Err(grana_artifact::Error::MissingManifest { .. }) => return Ok(()),
-        Err(error) => return Err(Error::hinted(error.to_string(), DIGEST_HINT).coded(Code::Check)),
+        Err(error) => {
+            return Err(Error::hinted(error.to_string(), crate::artifact::HINT).coded(Code::Check));
+        }
     };
     let report = located.verify();
     if report.ok() {
         return Ok(());
     }
-    Err(artifact_failure(&report, target))
+    Err(crate::artifact::failure(&report, target))
 }
 
 fn zarr_hint(detail: &str) -> &'static str {

@@ -1,4 +1,4 @@
-use grana_event::Stream;
+use grana_event::{Event, Stream};
 
 use crate::Error;
 
@@ -57,8 +57,11 @@ pub(crate) fn evict_decode(stream: &mut Stream, reason: &str) -> u64 {
     if freed > 0 {
         grana_metric::observe_evicted(freed);
         stream.emit(
-            "budget",
-            format!("action=evict cache=decode freed={freed} reason={reason}"),
+            Event::new("budget")
+                .field("action", "evict")
+                .field("cache", "decode")
+                .field("freed", freed)
+                .field("reason", reason),
         );
     }
     freed
@@ -70,17 +73,22 @@ pub(crate) fn report(stream: &mut Stream, limits: Limits, retries: u64) -> bool 
     let peak_gpu = metrics.peak_gpu_bytes();
     let over_memory = limits.memory.is_some_and(|budget| peak_memory > budget);
     let over_gpu = limits.gpu.is_some_and(|budget| peak_gpu > budget);
-    let mut detail = format!(
-        "mem_peak={peak_memory} mem_budget={} over_mem={over_memory} gpu_peak={peak_gpu} gpu_budget={} over_gpu={over_gpu} jobs={} retries={} evict_bytes={}",
-        limits.memory.unwrap_or(0),
-        limits.gpu.unwrap_or(0),
-        limits.jobs.unwrap_or(0),
-        metrics.retries().max(retries),
-        metrics.evicted_bytes(),
-    );
+    let mut event = Event::new("memory")
+        .field("mem_peak", peak_memory)
+        .field("mem_budget", limits.memory.unwrap_or(0))
+        .field("over_mem", over_memory)
+        .field("gpu_peak", peak_gpu)
+        .field("gpu_budget", limits.gpu.unwrap_or(0))
+        .field("over_gpu", over_gpu)
+        .field("jobs", limits.jobs.unwrap_or(0))
+        .field("retries", metrics.retries().max(retries))
+        .field("evict_bytes", metrics.evicted_bytes());
     if over_memory || over_gpu {
-        detail.push_str(" hint=raise --gpu-budget/--memory-budget or lower --jobs, then --resume");
+        event = event.field(
+            "hint",
+            "raise --gpu-budget/--memory-budget or lower --jobs, then --resume",
+        );
     }
-    stream.emit("memory", detail);
+    stream.emit(event);
     over_memory || over_gpu
 }

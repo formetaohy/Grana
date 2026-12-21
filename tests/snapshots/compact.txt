@@ -46,15 +46,15 @@ ok ims <repo>/assets/data/imaris_convallaria.ims
 === protocol init ===
 protocol.toml
 === validate protocol ===
-ok protocol.toml <hash>
-=== validate protocol base ===
-ok protocol.toml matches protocol.toml <hash>
+ok protocol protocol.toml
+  digest <hash>
 === protocol sweep ===
 #  value  path
 0  0.1    variants/set-spots-contrast-0.toml
 1  0.2    variants/set-spots-contrast-1.toml
 === protocol diff ===
-diff protocol.toml variants/set-spots-contrast-0.toml: 1 change
+diff protocol.toml variants/set-spots-contrast-0.toml
+  1 change
   ~ sets[0].source.contrast: 0.2 -> 0.1
 === protocol schema type ===
 protocol.schema.json
@@ -92,33 +92,37 @@ plan project project.grana (create, <hash>)
   recipe 1 time
   save project project.grana
 === config show ===
-data   <data>
-cache  <cache>
-s3     off
+config
+  data <data>
+  cache <cache>
+  s3 off
 === config s3 set ===
 s3 saved
 === config show s3 ===
-data   <data>
-cache  <cache>
-s3     on  https://s3.example.com  us-east-1
+config
+  data <data>
+  cache <cache>
+  s3 on https://s3.example.com us-east-1
 === config s3 clear ===
 s3 cleared
 === cache clear ===
-cleared <bytes>
+cache cleared <bytes>
 === plugin list ===
 === plugin schema type ===
 manifest.schema.json
 === plugin audit ===
 === bench baseline list ===
 === bench check ===
-thresholds ok: 1 checked, 0 failed
+ok check report.toml
+  checked 1, failed 0
 === bench compare ===
-compare ok: 1 compared, tolerance 10.00%
+ok compare candidate.toml
+  compared 1, tolerance 10.00%
 === doctor ===
-doctor: 5 checks, 0 warnings, 0 failed
-status  area     detail
-ok      data     <data>
-ok      cache    <cache>
-ok gpu <adapter>
-ok      plugins  installed 0, wasmtime, channels 0, locks 0, keys 0, require_signature false
-ok      remote   s3 off
+ok doctor: 5 checks, 0 warnings, 0 failed
+  status  area     detail
+  ok      data     <data>
+  ok      cache    <cache>
+  ok gpu <adapter>
+  ok      plugins  installed 0, wasmtime, channels 0, locks 0, keys 0, require_signature false
+  ok      remote   s3 off

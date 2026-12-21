@@ -1,5 +1,7 @@
 mod analyze;
+mod artifact;
 mod bench;
+mod bench_bricks;
 mod bricks;
 mod cache;
 mod capture;
@@ -17,6 +19,7 @@ mod plate;
 mod plugin;
 mod project;
 mod protocol;
+mod query;
 mod recovery;
 mod render;
 mod resources;
@@ -62,6 +65,13 @@ impl Code {
             Self::Update => "update",
             Self::Protocol => "protocol",
             Self::Failed => "failed",
+        }
+    }
+
+    fn exit(self) -> i32 {
+        match self {
+            Self::Usage => 2,
+            _ => 1,
         }
     }
 }
@@ -167,13 +177,6 @@ impl Error {
         }
     }
 
-    pub(crate) fn invalid(detail: impl Into<String>) -> Self {
-        Self::Invalid {
-            detail: detail.into(),
-            hint: None,
-        }
-    }
-
     pub(crate) fn invalid_hint(detail: impl Into<String>, hint: &'static str) -> Self {
         Self::Invalid {
             detail: detail.into(),
@@ -186,6 +189,7 @@ impl Error {
             Self::Failed { code, .. } => *code,
             Self::Invalid { .. } => Code::Usage,
             Self::Update(_) => Code::Update,
+            Self::Protocol(grana_protocol::ProtocolError::Write { .. }) => Code::Output,
             Self::Protocol(_) => Code::Protocol,
         }
     }
@@ -202,6 +206,9 @@ impl Error {
             Self::Failed { hint, .. } | Self::Invalid { hint, .. } => *hint,
             Self::Update(_) => {
                 Some("check network access and write permission, then retry grana update")
+            }
+            Self::Protocol(grana_protocol::ProtocolError::Write { .. }) => {
+                Some("check the output path and write permission")
             }
             Self::Protocol(_) => Some("fix the protocol toml; run grana validate protocol.toml"),
         }
@@ -232,14 +239,15 @@ pub fn run() -> i32 {
                 print!("{}", error.output());
             }
             let detail = error.to_string().replace(['\r', '\n'], " ");
-            eprintln!("error {} {detail}", error.code().name());
+            let code = error.code();
+            eprintln!("error {} {detail}", code.name());
             for note in error.notes() {
-                eprintln!("{note}");
+                eprintln!("note {note}");
             }
             if let Some(hint) = error.hint() {
                 eprintln!("hint {hint}");
             }
-            1
+            code.exit()
         }
     }
 }
@@ -304,8 +312,9 @@ fn print_update_notification() {
 fn execute(command: Command) -> Result<String, Error> {
     match command {
         Command::Inspect(arguments) => inspect::run(arguments),
+        Command::Query(arguments) => query::run(arguments),
         Command::Render(arguments) => render::command(arguments),
-        Command::Project { command } => project::run(command),
+        Command::Project(arguments) => project::run(arguments),
         Command::Analyze(arguments) => analyze::run(arguments),
         Command::Validate(arguments) => validate::run(arguments),
         Command::Protocol { command } => protocol::run(command),

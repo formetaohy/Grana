@@ -1,14 +1,13 @@
+use grana_event::Event;
 use grana_plan::Plan;
 
-pub(crate) fn event(plan: &Plan) -> String {
-    format!(
-        "op={} state={} target={} fp={} steps={}",
-        plan.operation(),
-        plan.state().name(),
-        plan.target(),
-        plan.fingerprint(),
-        plan.steps().len()
-    )
+pub(crate) fn event(plan: &Plan) -> Event {
+    Event::new("plan")
+        .field("op", plan.operation())
+        .field("state", plan.state().name())
+        .field("target", plan.target())
+        .field("fp", plan.fingerprint())
+        .field("steps", plan.steps().len())
 }
 
 pub(crate) fn dry_run(plan: &Plan) -> String {

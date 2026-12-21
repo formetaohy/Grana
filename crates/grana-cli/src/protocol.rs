@@ -2,11 +2,11 @@ use std::path::PathBuf;
 
 use grana_protocol::{Protocol, ProtocolChange};
 
-use crate::Error;
 use crate::command::{
     ProtocolCaptureArgs, ProtocolCommand, ProtocolDiffArgs, ProtocolInitArgs, ProtocolSchemaArgs,
     ProtocolSweepArgs,
 };
+use crate::{Code, Error};
 
 pub(crate) fn run(command: ProtocolCommand) -> Result<String, Error> {
     match command {
@@ -18,7 +18,7 @@ pub(crate) fn run(command: ProtocolCommand) -> Result<String, Error> {
     }
 }
 
-pub(crate) fn diff_lines(changes: &[ProtocolChange]) -> String {
+fn diff_lines(changes: &[ProtocolChange]) -> String {
     let mut text = String::new();
     for change in changes {
         match (change.before(), change.after()) {
@@ -56,8 +56,13 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
     }
     .with_group(group)
     .with_selection(selection);
-    let image =
-        grana_image::Image::open(&source).map_err(|error| Error::failed(error.to_string()))?;
+    let image = grana_image::Image::open(&source).map_err(|error| {
+        Error::hinted(
+            format!("failed to open {}: {error}", arguments.input),
+            "run grana inspect on the dataset to check its readable series and channels",
+        )
+        .coded(Code::Input)
+    })?;
     let pyramid = image.pyramid();
     let level = pyramid.level(0);
     let protocol = Protocol::starter(
@@ -73,11 +78,19 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
 fn capture(arguments: ProtocolCaptureArgs) -> Result<String, Error> {
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let mut workspace =
-        crate::open::open_selected(&arguments.input, 0, group.as_deref(), &selection)
-            .map_err(|fault| Error::failed(fault.to_string()))?;
+        crate::open::open_selected(&arguments.input, 0, group.as_deref(), &selection).map_err(
+            |fault| {
+                Error::failed(fault.to_string())
+                    .coded(Code::Input)
+                    .with_hint(crate::recovery::fault_hint(
+                        crate::recovery::Command::Project,
+                        &fault,
+                    ))
+            },
+        )?;
     let protocol = workspace
         .capture_current_protocol()
-        .map_err(|fault| Error::failed(fault.to_string()))?;
+        .map_err(|fault| Error::failed(fault.to_string()).coded(Code::Input))?;
     emit(&protocol, arguments.output)
 }
 
@@ -86,7 +99,11 @@ fn schema(arguments: ProtocolSchemaArgs) -> Result<String, Error> {
     match arguments.output {
         Some(path) => {
             grana_file::write(&path, format!("{text}\n").as_bytes()).map_err(|error| {
-                Error::failed(format!("failed to write {}: {error}", path.display()))
+                Error::hinted(
+                    format!("failed to write {}: {error}", path.display()),
+                    "choose a writable json output path",
+                )
+                .coded(Code::Output)
             })?;
             Ok(format!("{}\n", path.display()))
         }
@@ -100,14 +117,14 @@ fn diff(arguments: ProtocolDiffArgs) -> Result<String, Error> {
     let changes = base.changes(&candidate);
     if changes.is_empty() {
         return Ok(format!(
-            "identical {} {} {}\n",
+            "identical {} {}\n  digest {}\n",
             arguments.base.display(),
             arguments.candidate.display(),
             candidate.digest()
         ));
     }
     let mut output = format!(
-        "diff {} {}: {}\n",
+        "diff {} {}\n  {}\n",
         arguments.base.display(),
         arguments.candidate.display(),
         crate::format::noun(changes.len(), "change")
@@ -131,10 +148,11 @@ fn sweep(arguments: ProtocolSweepArgs) -> Result<String, Error> {
     }
     let protocol = Protocol::read(&arguments.protocol)?;
     std::fs::create_dir_all(&arguments.output).map_err(|error| {
-        Error::failed(format!(
-            "failed to create {}: {error}",
-            arguments.output.display()
-        ))
+        Error::hinted(
+            format!("failed to create {}: {error}", arguments.output.display()),
+            "choose a writable output folder for the variant protocols",
+        )
+        .coded(Code::Output)
     })?;
     let step = sanitize(&arguments.step);
     let parameter = sanitize(&arguments.parameter);

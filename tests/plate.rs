@@ -136,7 +136,7 @@ fn plate_overview_and_analysis_trace_wells() {
     assert!(inspect_text.contains("well  row  column  field"));
     assert!(inspect_text.contains("plate_labels  B03   0    0       0"));
     let query = workspace.run_str(&[
-        "inspect",
+        "query",
         &results_text,
         "--table",
         "summary",
