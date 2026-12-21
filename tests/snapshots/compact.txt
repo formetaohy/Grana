@@ -1,126 +1,124 @@
 === synthesize dry-run ===
-plan synthesize create <hash>
-target out.ome.zarr
-step prepare spec spec.toml
-step write ome-zarr out.ome.zarr
+plan synthesize out.ome.zarr (create, <hash>)
+  prepare spec spec.toml
+  write ome-zarr out.ome.zarr
 === synthesize run ===
 out.ome.zarr
 === inspect zarr ===
 zarr tiny
-size=8x8x2 frames=1
-spacing=1x1x1
-levels=1/1
-channels=1
-channel 0 Synthetic U8
+  volume 8x8x2 voxels, 1 frame, spacing 1x1x1, levels 1/1
+  channels 1
+    #  name       format
+    0  Synthetic  U8
 === validate zarr ===
-ome-zarr out.ome.zarr
-v=0.6 series=1 size=8x8x2 spacing=1x1x1 cal=declared dt=1 channels=1 frames=1
-transforms=1 systems=1
-consolidated=verified
+ok ome-zarr out.ome.zarr
+  version 0.6, 1 series, 8x8x2 voxels, spacing 1x1x1, declared calibration, dt 1
+  1 channel, 1 frame, 1 level
+  1 transform, 1 coordinate system
+  consolidated metadata verified
 === verify synthesize ===
-synthesize files=3 bytes=?
-metrics ms=? mem_peak=? gpu_peak=? cache_hits=? retries=? evict_bytes=?
+ok synthesize out.ome.zarr
+  3 files, <bytes>
+  metrics <volatile>
 === inspect raw ===
 czi zeiss_tzyx
-size=256x256x5 frames=2 dt=2.532
-spacing=0.1x0.1x1
-levels=4/1
-channels=2
-channel 0 EGFP U16
-channel 1 AF405 U16
+  volume 256x256x5 voxels, 2 frames, dt 2.532, spacing 0.1x0.1x1, levels 4/1
+  channels 2
+    #  name   format
+    0  EGFP   U16
+    1  AF405  U16
 === validate raw czi ===
-czi <repo>/assets/data/zeiss_tzyx.czi
-scenes=1 size=256x256x5 spacing=0.1x0.1x1 channels=2 frames=2 levels=4 names=EGFP,AF405
-checks=2
-check CZI header, metadata XML, subblock directory and scene layout parsed
-check every subblock header and its compressed pixel range lie inside its segment and the file
+ok czi <repo>/assets/data/zeiss_tzyx.czi
+  volume 256x256x5 voxels, spacing 0.1x0.1x1, 2 channels, 2 frames, dt 2.532, 4 levels
+  scenes 1, channels EGFP, AF405
+  check CZI header, metadata XML, subblock directory and scene layout parsed
+  check every subblock header and its compressed pixel range lie inside its segment and the file
+  2 checks passed
 === validate raw ims ===
-ims <repo>/assets/data/imaris_convallaria.ims
-scenes=1 size=1024x1024x1 spacing=1.205957x1.2059375x1.205957 channels=3 frames=1 levels=6 names=Red,Green,Blue
-checks=4
-check Imaris HDF5 DataSet levels, time points, channels, sample types and storage ranges parsed
-check every resolution level, timepoint and channel dataset exists with the declared shape and sample type
-check every contiguous or chunked HDF5 plane dataset lies inside the file with aligned chunk offsets and in-range byte addresses
-check resolution level, timepoint and channel grid checked: 3 datasets, sample type U16
+ok ims <repo>/assets/data/imaris_convallaria.ims
+  volume 1024x1024x1 voxels, spacing 1.205957x1.2059375x1.205957, 3 channels, 1 frame, 6 levels
+  scenes 1, channels Red, Green, Blue
+  check Imaris HDF5 DataSet levels, time points, channels, sample types and storage ranges parsed
+  check every resolution level, timepoint and channel dataset exists with the declared shape and sample type
+  check every contiguous or chunked HDF5 plane dataset lies inside the file with aligned chunk offsets and in-range byte addresses
+  check resolution level, timepoint and channel grid checked: 3 datasets, sample type U16
+  4 checks passed
 === protocol init ===
 protocol.toml
 === validate protocol ===
-<hash>
+ok protocol.toml <hash>
 === validate protocol base ===
-identical <hash>
+ok protocol.toml matches protocol.toml <hash>
 === protocol sweep ===
-variant 0 0.1 variants/set-spots-contrast-0.toml
-variant 1 0.2 variants/set-spots-contrast-1.toml
+#  value  path
+0  0.1    variants/set-spots-contrast-0.toml
+1  0.2    variants/set-spots-contrast-1.toml
 === protocol diff ===
-changes=1
-~ sets[0].source.contrast: 0.20000000298023224 -> 0.10000000149011612
+diff protocol.toml variants/set-spots-contrast-0.toml: 1 change
+  ~ sets[0].source.contrast: 0.2 -> 0.1
 === protocol schema type ===
 protocol.schema.json
 === analyze dry-run ===
-plan analyze create <hash>
-target results
-step protocol digest <hash> jobs 1
-step options project=false channels=false
-step dataset 0 out.ome
+plan analyze results (create, <hash>)
+  protocol digest <hash>, jobs 1
+  options project off, channels off
+  dataset 0 out.ome
 === render dry-run ===
-plan render create <hash>
-target out.png
-step open <repo>/assets/data/tcyx.ome.zarr series 0
-step prepare image 64x64
-step render 1 frames
-step resources gpu_mib=1024 mem_mib=1024 jobs=1
-step write image out.png
+plan render out.png (create, <hash>)
+  open <repo>/assets/data/tcyx.ome.zarr (series 0)
+  prepare image 64x64
+  render 1 frame
+  resources gpu <bytes>, memory <bytes>, jobs 1
+  write image out.png
 === stitch dry-run ===
-plan stitch create <hash>
-target stitched.ome.zarr
-step prepare 2 tiles 1x2 ch=0 series=0
-step register estimate overlaps
-step restore restore intensities
-step write ome-zarr stitched.ome.zarr
+plan stitch stitched.ome.zarr (create, <hash>)
+  prepare 2 tiles, grid 1x2, channel 0, series 0
+  register estimate overlaps
+  restore restore intensities
+  write ome-zarr to stitched.ome.zarr
 === deconvolve dry-run ===
-plan deconvolve create <hash>
-target restored.ome.zarr
-step open 2 views t=0 ch=0,1
-step optics ch=0 src=theory na=1.4 wl=0.52 imm=1.33 smp=1.33 depth=0 planes=4 layers=1 band=4
-step optics ch=1 src=theory na=1.4 wl=0.64 imm=1.33 smp=1.33 depth=0 planes=4 layers=1 band=4
-step prepare 2 iterations damping=0
-step register map views onto joint grid
-step restore joint Richardson-Lucy
-step resources gpu_mib=1024
-step write ome-zarr restored.ome.zarr
+plan deconvolve restored.ome.zarr (create, <hash>)
+  open 2 views, timepoint 0, channels 0,1
+  optics channel 0: theory source, na 1.4, wavelength 0.52 um, immersion 1.33, sample 1.33, depth 0 um, 4 planes, 1 layer, band 4
+  optics channel 1: theory source, na 1.4, wavelength 0.64 um, immersion 1.33, sample 1.33, depth 0 um, 4 planes, 1 layer, band 4
+  prepare 2 iterations, damping 0
+  register map views onto joint grid
+  restore joint Richardson-Lucy
+  resources gpu <bytes>
+  write ome-zarr to restored.ome.zarr
 === project dry-run ===
-plan project create <hash>
-target project.grana
-step open out.ome.zarr series=0
-step recipe 1 time
-step save project project.grana
+plan project project.grana (create, <hash>)
+  open out.ome.zarr (series 0)
+  recipe 1 time
+  save project project.grana
 === config show ===
-data <data>
-cache <cache>
-s3 off
+data   <data>
+cache  <cache>
+s3     off
 === config s3 set ===
-saved
+s3 saved
 === config show s3 ===
-data <data>
-cache <cache>
-s3 on endpoint=https://s3.example.com region=us-east-1
+data   <data>
+cache  <cache>
+s3     on  https://s3.example.com  us-east-1
 === config s3 clear ===
-cleared
+s3 cleared
 === cache clear ===
-cleared bytes=?
+cleared <bytes>
 === plugin list ===
 === plugin schema type ===
 manifest.schema.json
 === plugin audit ===
 === bench baseline list ===
 === bench check ===
-thresholds checked=1 failed=0
+thresholds ok: 1 checked, 0 failed
 === bench compare ===
-compare metrics=1 regressions=0 tolerance=10.00%
+compare ok: 1 compared, tolerance 10.00%
 === doctor ===
-ok checks=8 warn=0
-data <data>
-cache <cache>
-gpu <adapter>
-plugins installed=0 wasmtime channels=0 locks=0 keys=0 require_signature=false
-remote s3=off
+doctor: 5 checks, 0 warnings, 0 failed
+status  area     detail
+ok      data     <data>
+ok      cache    <cache>
+ok gpu <adapter>
+ok      plugins  installed 0, wasmtime, channels 0, locks 0, keys 0, require_signature false
+ok      remote   s3 off

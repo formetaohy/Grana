@@ -13,19 +13,15 @@ fn show() -> Result<String, Error> {
     let cache =
         grana_dir::cache().ok_or_else(|| Error::failed("no cache directory is assigned"))?;
     let s3 = grana_net::s3::Config::load();
-    let mut output = format!("data {}\ncache {}\n", data.display(), cache.display());
+    let mut output = format!("data   {}\ncache  {}\n", data.display(), cache.display());
     if s3.ready() {
-        let endpoint = match s3.endpoint.trim().is_empty() {
-            true => String::new(),
-            false => format!(" endpoint={}", s3.endpoint.trim()),
-        };
-        let region = match s3.region.trim().is_empty() {
-            true => String::new(),
-            false => format!(" region={}", s3.region.trim()),
-        };
-        output.push_str(&format!("s3 on{endpoint}{region}\n"));
+        output.push_str(&format!("s3     on  {}", s3.endpoint.trim()));
+        if !s3.region.trim().is_empty() {
+            output.push_str(&format!("  {}", s3.region.trim()));
+        }
+        output.push('\n');
     } else {
-        output.push_str("s3 off\n");
+        output.push_str("s3     off\n");
     }
     Ok(output)
 }
@@ -53,13 +49,13 @@ fn s3(command: S3Command) -> Result<String, Error> {
                 ));
             }
             config.save().map_err(Error::failed)?;
-            Ok("saved\n".to_string())
+            Ok("s3 saved\n".to_string())
         }
         S3Command::Clear => {
             grana_net::s3::Config::default()
                 .save()
                 .map_err(Error::failed)?;
-            Ok("cleared\n".to_string())
+            Ok("s3 cleared\n".to_string())
         }
     }
 }

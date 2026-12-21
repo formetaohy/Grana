@@ -270,7 +270,7 @@ pub(crate) fn run(
         .step(
             "open",
             format!(
-                "{} plate {} fields {}",
+                "{} plate {}, {} fields",
                 request.input,
                 plate.name(),
                 plate.len()
@@ -279,7 +279,7 @@ pub(crate) fn run(
         .step(
             "layout",
             format!(
-                "{} cells={} rendered={rendered_count}",
+                "{} layout, {} cells, {rendered_count} rendered",
                 layout.name(),
                 plans.len()
             ),
@@ -288,13 +288,13 @@ pub(crate) fn run(
             "render",
             format!("{rendered_count} thumbnails {cell_width}x{cell_height}"),
         )
-        .step("resources", format!("gpu_mib={}", budget >> 20))
+        .step("resources", format!("gpu {} MiB", budget >> 20))
         .step(
             "write",
             format!("{} {}", format.extension(), request.output.display()),
         );
     stream.stage_detail(Stage::Prepare, format!("plate {}", layout.name()));
-    stream.emit("plan", preview.event());
+    stream.emit("plan", crate::plan::event(&preview));
     if request.dry_run {
         return Ok(RenderRun::Planned(preview));
     }

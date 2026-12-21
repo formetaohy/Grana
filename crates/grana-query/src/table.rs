@@ -15,13 +15,13 @@ pub struct Query {
     pub output: Option<PathBuf>,
 }
 
-pub(crate) struct TableData {
+pub struct TableData {
     pub(crate) columns: Vec<String>,
     pub(crate) rows: Vec<Vec<String>>,
 }
 
 impl TableData {
-    pub(crate) fn load(path: &Path) -> Result<Self, String> {
+    pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
         let parsed = grana_measure::csv::parse(&text)
@@ -47,6 +47,14 @@ impl TableData {
             columns,
             rows: data,
         })
+    }
+
+    pub fn columns(&self) -> &[String] {
+        &self.columns
+    }
+
+    pub fn rows(&self) -> &[Vec<String>] {
+        &self.rows
     }
 }
 
@@ -297,7 +305,7 @@ pub(crate) fn run(input: &str, query: &Query) -> Result<String, String> {
         Some(path) => {
             grana_file::write(path, text.as_bytes())
                 .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
-            Ok(format!("{} rows={}\n", path.display(), rows.len()))
+            Ok(format!("{} ({} rows)\n", path.display(), rows.len()))
         }
         None => Ok(text),
     }

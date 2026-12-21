@@ -8,14 +8,8 @@ repository.workspace = true
 
 [dependencies]
 grana-file = { workspace = true }
-grana-image = { workspace = true }
 grana-measure = { workspace = true }
 grana-pipeline = { workspace = true }
-grana-project = { workspace = true }
-grana-scene = { workspace = true }
-grana-store = { workspace = true }
-grana-sync = { workspace = true }
-grana-volume = { workspace = true }
 
 [lints]
 workspace = true

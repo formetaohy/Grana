@@ -13,5 +13,5 @@ fn clear() -> Result<String, Error> {
         .and_then(|derived| grana_net::clear_cache().map(|network| derived + network))
         .map_err(|error| Error::failed(format!("failed to clear the derived cache: {error}")))?;
     grana_log::info!(target: "grana::cache", bytes, "cleared the derived cache");
-    Ok(format!("cleared bytes={bytes}\n"))
+    Ok(format!("cleared {}\n", crate::format::bytes(bytes)))
 }

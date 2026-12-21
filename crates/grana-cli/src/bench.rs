@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use grana_bench::{
-    AnalyzeScenario, BenchReport, BenchRun, CacheScenario, Convention as SuiteConvention,
-    DeconvolveScenario, HttpCacheScenario, PlateLayout, Projection as SuiteProjection,
-    RenderScenario, S3Scenario, Scenario, StitchScenario, Suite, SuiteReport, Thresholds,
-    Transport,
+    AnalyzeScenario, BenchReport, BenchRun, CacheScenario, CheckOutcome, CheckedReport,
+    CompareOutcome, Convention as SuiteConvention, DeconvolveScenario, HttpCacheScenario,
+    PlateLayout, Projection as SuiteProjection, RenderScenario, S3Scenario, Scenario,
+    StitchScenario, Suite, SuiteCheckOutcome, SuiteReport, Thresholds, Transport,
 };
 use grana_event::{Control as Input, Stage, Stream};
 use grana_pipeline::{Batch, BatchEvent, BatchPoll, Outcome, Plan, discover};
@@ -20,6 +20,7 @@ use crate::command::{
     BenchAnalyzeArgs, BenchBaselineCommand, BenchCheckArgs, BenchCommand, BenchCompareArgs,
     BenchRenderArgs, BenchStitchArgs, BenchSuiteArgs, ConventionArg, PlateLayoutArg, ProjectionArg,
 };
+use crate::format::Table;
 
 struct Scratch {
     path: PathBuf,
@@ -1495,23 +1496,24 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
     if let Some(path) = &arguments.output {
         write_text(&text, path)?;
     }
+    let report_prefix = arguments
+        .output
+        .as_ref()
+        .map(|path| format!("{}\n", path.display()));
     let mut output = String::new();
     for path in &updated {
         output.push_str(&format!("updated {}\n", path.display()));
     }
     if let Some(thresholds) = &thresholds {
-        let comparison = match grana_bench::check_suite(&report, thresholds) {
-            Ok(comparison) => comparison,
+        let outcome = match grana_bench::check_suite(&report, thresholds) {
+            Ok(outcome) => outcome,
             Err(detail) => {
                 return Err(abort_error(stream, &mut input, Error::failed(detail)));
             }
         };
-        for line in comparison.lines() {
-            output.push_str(line);
-            output.push('\n');
-        }
-        if !comparison.ok() {
-            let detail = format!("{} threshold violations", comparison.regressions());
+        output.push_str(&render_suite_check(&outcome));
+        if !outcome.ok() {
+            let detail = format!("{} threshold violations", outcome.failed());
             stream.failed(&detail);
             if stream.streaming() {
                 stream.line(output);
@@ -1521,8 +1523,8 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
         }
     }
     match &arguments.output {
-        Some(path) => {
-            output = format!("{}\n{output}", path.display());
+        Some(_) => {
+            output = format!("{}{output}", report_prefix.unwrap_or_default());
         }
         None => {
             let mut raw = text;
@@ -1567,11 +1569,10 @@ fn compare(arguments: BenchCompareArgs) -> Result<String, Error> {
             ));
         }
     };
-    let comparison =
+    let outcome =
         grana_bench::compare(&baseline, &candidate, arguments.tolerance).map_err(Error::failed)?;
-    let mut output = comparison.lines().join("\n");
-    output.push('\n');
-    if comparison.ok() {
+    let mut output = render_compare(&outcome);
+    if outcome.ok() {
         if arguments.update {
             let path = store.save(&candidate).map_err(Error::failed)?;
             output.push_str(&format!("baseline {}\n", path.display()));
@@ -1579,7 +1580,7 @@ fn compare(arguments: BenchCompareArgs) -> Result<String, Error> {
         Ok(output)
     } else {
         Err(Error::failed_with(
-            format!("{} benchmark regressions", comparison.regressions()),
+            format!("{} benchmark regressions", outcome.failed()),
             output,
         )
         .coded(crate::Code::Check))
@@ -1597,18 +1598,163 @@ fn baseline(command: BenchBaselineCommand) -> Result<String, Error> {
         BenchBaselineCommand::List => {
             let machine = grana_bench::machine_class();
             let entries = store.list(&machine).map_err(Error::failed)?;
-            let mut output = String::new();
+            let mut table = Table::new(&["kind", "target", "path"]);
             for entry in entries {
-                output.push_str(&format!(
-                    "baseline {} {} {}\n",
-                    entry.kind,
-                    entry.target,
-                    entry.path.display()
-                ));
+                table.push([entry.kind, entry.target, entry.path.display().to_string()]);
             }
-            Ok(output)
+            Ok(table.render())
         }
     }
+}
+
+fn percent(value: f64) -> String {
+    if value.is_infinite() {
+        return if value.is_sign_positive() {
+            "+inf%".to_string()
+        } else {
+            "-inf%".to_string()
+        };
+    }
+    format!("{:+.2}%", value * 100.0)
+}
+
+fn limit_text(min: Option<f64>, max: Option<f64>) -> String {
+    match (min, max) {
+        (Some(min), Some(max)) => format!("[{min}, {max}]"),
+        (Some(min), None) => format!(">= {min}"),
+        (None, Some(max)) => format!("<= {max}"),
+        (None, None) => unreachable!("a threshold bounds at least one side"),
+    }
+}
+
+fn render_check(outcome: &CheckOutcome) -> String {
+    let mut output = String::new();
+    for skipped in &outcome.skipped {
+        output.push_str(&format!("skip {} {}\n", skipped.run, skipped.metric));
+    }
+    if !outcome.violations.is_empty() {
+        let mut table = Table::new(&["run", "metric", "value", "limit"]);
+        for violation in &outcome.violations {
+            table.push([
+                violation.run.clone(),
+                violation.metric.clone(),
+                format!("{:.4}", violation.value),
+                limit_text(violation.min, violation.max),
+            ]);
+        }
+        output.push_str(&table.render());
+    }
+    let summary = match outcome.ok() {
+        true => format!("thresholds ok: {} checked, 0 failed", outcome.checked),
+        false => format!(
+            "thresholds failed: {} of {} checked",
+            outcome.failed(),
+            outcome.checked
+        ),
+    };
+    output.push_str(&summary);
+    output.push('\n');
+    output
+}
+
+fn render_suite_check(outcome: &SuiteCheckOutcome) -> String {
+    let mut output = String::new();
+    let mut table = Table::new(&["scenario", "run", "metric", "value", "limit"]);
+    for scenario in &outcome.scenarios {
+        for skipped in &scenario.outcome.skipped {
+            output.push_str(&format!(
+                "skip {} {} {}\n",
+                scenario.scenario, skipped.run, skipped.metric
+            ));
+        }
+        for violation in &scenario.outcome.violations {
+            table.push([
+                scenario.scenario.clone(),
+                violation.run.clone(),
+                violation.metric.clone(),
+                format!("{:.4}", violation.value),
+                limit_text(violation.min, violation.max),
+            ]);
+        }
+    }
+    if !table.is_empty() {
+        output.push_str(&table.render());
+    }
+    let summary = match outcome.ok() {
+        true => format!(
+            "suite ok: {} scenarios, {} checked, 0 failed",
+            outcome.scenarios.len(),
+            outcome.checked()
+        ),
+        false => format!(
+            "suite failed: {} scenarios, {} of {} checks failed",
+            outcome.scenarios.len(),
+            outcome.failed(),
+            outcome.checked()
+        ),
+    };
+    output.push_str(&summary);
+    output.push('\n');
+    output
+}
+
+fn render_checked(checked: &CheckedReport) -> String {
+    match checked {
+        CheckedReport::Single(outcome) => render_check(outcome),
+        CheckedReport::Suite(outcome) => render_suite_check(outcome),
+    }
+}
+
+fn checked_failed(checked: &CheckedReport) -> usize {
+    match checked {
+        CheckedReport::Single(outcome) => outcome.failed(),
+        CheckedReport::Suite(outcome) => outcome.failed(),
+    }
+}
+
+fn render_compare(outcome: &CompareOutcome) -> String {
+    let mut output = String::new();
+    if !outcome.added.is_empty() {
+        output.push_str("new metrics\n");
+        let mut table = Table::new(&["run", "metric", "value"]);
+        for metric in &outcome.added {
+            table.push([
+                metric.run.clone(),
+                metric.metric.clone(),
+                format!("{:.4}", metric.value),
+            ]);
+        }
+        output.push_str(&table.render());
+    }
+    if !outcome.regressions.is_empty() {
+        let mut table = Table::new(&["run", "metric", "change", "baseline", "candidate"]);
+        for regression in &outcome.regressions {
+            table.push([
+                regression.run.clone(),
+                regression.metric.clone(),
+                percent(regression.delta),
+                format!("{:.4}", regression.baseline),
+                format!("{:.4}", regression.candidate),
+            ]);
+        }
+        output.push_str(&table.render());
+    }
+    let summary = match outcome.ok() {
+        true => format!(
+            "compare ok: {} compared, tolerance {:.2}%",
+            outcome.compared,
+            outcome.tolerance * 100.0
+        ),
+        false => format!(
+            "compare failed: {} of {} regressed, tolerance {:.2}%",
+            outcome.failed(),
+            outcome.compared,
+            outcome.tolerance * 100.0
+        ),
+    };
+    output.push_str(&summary);
+    output.push('\n');
+    output
 }
 
 fn check(arguments: BenchCheckArgs) -> Result<String, Error> {
@@ -1619,15 +1765,14 @@ fn check(arguments: BenchCheckArgs) -> Result<String, Error> {
         ))
     })?;
     let thresholds = Thresholds::read(&arguments.thresholds).map_err(Error::failed)?;
-    let comparison = grana_bench::check_text(&text, &thresholds)
+    let checked = grana_bench::check_text(&text, &thresholds)
         .map_err(|detail| Error::failed(format!("{}: {detail}", arguments.report.display())))?;
-    let mut output = comparison.lines().join("\n");
-    output.push('\n');
-    if comparison.ok() {
+    let output = render_checked(&checked);
+    if checked_failed(&checked) == 0 {
         Ok(output)
     } else {
         Err(Error::failed_with(
-            format!("{} threshold violations", comparison.regressions()),
+            format!("{} threshold violations", checked_failed(&checked)),
             output,
         )
         .coded(crate::Code::Check))

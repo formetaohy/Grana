@@ -1,7 +1,7 @@
 use crate::{Code, Error};
 
 struct Report {
-    lines: Vec<String>,
+    rows: Vec<(&'static str, String, String)>,
     ok: usize,
     warn: usize,
     fail: usize,
@@ -10,23 +10,22 @@ struct Report {
 impl Report {
     fn new() -> Self {
         Self {
-            lines: Vec::new(),
+            rows: Vec::new(),
             ok: 0,
             warn: 0,
             fail: 0,
         }
     }
 
-    fn row(&mut self, status: &str, area: &str, detail: impl std::fmt::Display) {
+    fn row(&mut self, status: &'static str, area: &str, detail: impl std::fmt::Display) {
         let detail = detail.to_string().replace(['\r', '\n'], " ");
-        self.lines
-            .push(format!("{status} {area} {}", detail.trim()));
+        self.rows
+            .push((status, area.to_string(), detail.trim().to_string()));
     }
 
     fn ok(&mut self, area: &str, detail: impl std::fmt::Display) {
         self.ok += 1;
-        let detail = detail.to_string().replace(['\r', '\n'], " ");
-        self.lines.push(format!("{area} {}", detail.trim()));
+        self.row("ok", area, detail);
     }
 
     fn warn(&mut self, area: &str, detail: impl std::fmt::Display) {
@@ -40,8 +39,7 @@ impl Report {
     }
 
     fn fix(&mut self, area: &str, command: impl std::fmt::Display) {
-        let command = command.to_string().replace(['\r', '\n'], " ");
-        self.lines.push(format!("fix {area} {}", command.trim()));
+        self.row("fix", area, command);
     }
 }
 
@@ -193,27 +191,29 @@ fn check_plugins(report: &mut Report) {
             && invalid == 0
             && !(policy.require_signature() && unsigned > 0);
         if healthy {
-            report.ok += 4;
-            report.lines.push(format!(
-                "plugins installed={} wasmtime channels={} locks={} keys={} require_signature={}",
-                entries.len(),
-                channels.len(),
-                locks.len(),
-                policy.keys(),
-                policy.require_signature()
-            ));
+            report.ok(
+                "plugins",
+                format!(
+                    "installed {}, wasmtime, channels {}, locks {}, keys {}, require_signature {}",
+                    entries.len(),
+                    channels.len(),
+                    locks.len(),
+                    policy.keys(),
+                    policy.require_signature()
+                ),
+            );
             return;
         }
     }
     if diagnostics.is_empty() {
         report.ok(
             "plugin-runtime",
-            format!("installed={} wasmtime", entries.len()),
+            format!("installed {}, wasmtime", entries.len()),
         );
     } else {
         report.warn(
             "plugin-runtime",
-            format!("installed={} broken={}", entries.len(), diagnostics.len()),
+            format!("installed {}, {} broken", entries.len(), diagnostics.len()),
         );
         for diagnostic in &diagnostics {
             report.row("plugin", diagnostic.path(), diagnostic.reason());
@@ -225,7 +225,7 @@ fn check_plugins(report: &mut Report) {
     }
     let root = registry.root();
     match channels {
-        Ok(channels) => report.ok("plugin-channel", format!("channels={}", channels.len())),
+        Ok(channels) => report.ok("plugin-channel", format!("{} channels", channels.len())),
         Err(error) => {
             report.fail("plugin-channel", &error);
             match &root {
@@ -238,7 +238,7 @@ fn check_plugins(report: &mut Report) {
         }
     }
     match locks {
-        Ok(locks) => report.ok("plugin-lock", format!("locks={}", locks.len())),
+        Ok(locks) => report.ok("plugin-lock", format!("{} locks", locks.len())),
         Err(error) => {
             report.fail("plugin-lock", &error);
             match &root {
@@ -258,7 +258,7 @@ fn check_plugins(report: &mut Report) {
                 .filter(|entry| entry.signature().status() == "unsigned")
                 .count();
             if policy.require_signature() && policy.keys() == 0 {
-                report.fail("trust", "require_signature=true keys=0");
+                report.fail("trust", "signature required with 0 keys");
                 report.fix(
                     "trust",
                     "grana plugin trust add <name> <public-key> --channels stable",
@@ -267,9 +267,10 @@ fn check_plugins(report: &mut Report) {
                 report.fail(
                     "trust",
                     format!(
-                        "keys={} require_signature={} invalid={invalid}",
+                        "{} keys, require signature {}, {} invalid",
                         policy.keys(),
-                        policy.require_signature()
+                        policy.require_signature(),
+                        invalid
                     ),
                 );
                 report.fix("trust", "grana plugin list");
@@ -277,8 +278,9 @@ fn check_plugins(report: &mut Report) {
                 report.warn(
                     "trust",
                     format!(
-                        "keys={} require_signature=true unsigned={unsigned}",
-                        policy.keys()
+                        "{} keys, signature required, {} unsigned",
+                        policy.keys(),
+                        unsigned
                     ),
                 );
                 report.fix("trust", "grana plugin list");
@@ -286,7 +288,7 @@ fn check_plugins(report: &mut Report) {
                 report.ok(
                     "trust",
                     format!(
-                        "keys={} require_signature={}",
+                        "{} keys, require signature {}",
                         policy.keys(),
                         policy.require_signature()
                     ),
@@ -314,16 +316,12 @@ fn check_remote(report: &mut Report) {
     if config.ready() {
         report.ok(
             "remote",
-            format!(
-                "s3=on endpoint={} region={}",
-                config.endpoint.trim(),
-                config.region.trim()
-            ),
+            format!("s3 on {} {}", config.endpoint.trim(), config.region.trim()),
         );
     } else if fields.iter().all(|field| field.trim().is_empty()) {
-        report.ok("remote", "s3=off");
+        report.ok("remote", "s3 off");
     } else {
-        report.warn("remote", "s3=incomplete");
+        report.warn("remote", "s3 incomplete");
         report.fix(
             "remote",
             "grana config s3 set --endpoint <url> --region <region> --access-key <key> --secret-key <secret>",
@@ -339,18 +337,19 @@ pub(crate) fn run() -> Result<String, Error> {
     check_plugins(&mut report);
     check_remote(&mut report);
     let checks = report.ok + report.warn + report.fail;
-    let header = match report.fail > 0 {
-        true => format!(
-            "failed checks={checks} warn={} fail={}",
-            report.warn, report.fail
-        ),
-        false => format!("ok checks={checks} warn={}", report.warn),
+    let warnings = match report.warn {
+        1 => "1 warning".to_string(),
+        count => format!("{count} warnings"),
     };
-    let mut output = format!("{header}\n");
-    for line in report.lines {
-        output.push_str(&line);
-        output.push('\n');
+    let header = format!(
+        "doctor: {} checks, {warnings}, {} failed",
+        checks, report.fail
+    );
+    let mut table = crate::format::Table::new(&["status", "area", "detail"]);
+    for (status, area, detail) in report.rows {
+        table.push([status.to_string(), area, detail]);
     }
+    let output = format!("{header}\n{}", table.render());
     if report.fail > 0 {
         return Err(
             Error::failed_with(format!("{} failed checks", report.fail), output).coded(Code::Check),

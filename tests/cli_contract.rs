@@ -6,12 +6,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-const HELP_SECTION_BUDGET: usize = 653;
-const HELP_TOTAL_BUDGET: usize = 10958;
-const COMPACT_SECTION_BUDGET: usize = 185;
-const COMPACT_TOTAL_BUDGET: usize = 1434;
+const HELP_SECTION_BUDGET: usize = 690;
+const HELP_TOTAL_BUDGET: usize = 11020;
+const COMPACT_SECTION_BUDGET: usize = 190;
+const COMPACT_TOTAL_BUDGET: usize = 1495;
 const ERROR_SECTION_BUDGET: usize = 88;
-const ERROR_TOTAL_BUDGET: usize = 1488;
+const ERROR_TOTAL_BUDGET: usize = 1520;
 const EVENT_SECTION_BUDGET: usize = 122;
 const EVENT_TOTAL_BUDGET: usize = 645;
 
@@ -108,10 +108,14 @@ impl Workspace {
             .replace("<tmp>/localappdata/grana", "<cache>")
             .replace("<tmp>/cache/grana", "<cache>");
         normalized = scrub_hashes(&normalized);
+        normalized = scrub_bytes(&normalized);
         let mut lines = Vec::new();
         for line in normalized.lines() {
-            if line.starts_with("gpu ") && !line.starts_with("gpu_") {
-                lines.push("gpu <adapter>".to_string());
+            let parts = line.split_whitespace().collect::<Vec<_>>();
+            if parts.first() == Some(&"ok") && parts.get(1) == Some(&"gpu") {
+                lines.push("ok gpu <adapter>".to_string());
+            } else if line.starts_with("  metrics ") {
+                lines.push("  metrics <volatile>".to_string());
             } else if line.contains('=') && !line.starts_with("  ") {
                 lines.push(scrub_values(line));
             } else {
@@ -235,6 +239,43 @@ fn volatile_key(key: &str) -> bool {
             | "retries"
     ) || key.ends_with("_bytes")
         || key.ends_with("_ms")
+}
+
+fn scrub_bytes(text: &str) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut output = String::new();
+    for line in text.split('\n') {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        let mut words = line.split(' ').peekable();
+        let mut rebuilt = String::new();
+        while let Some(word) = words.next() {
+            let number = !word.is_empty()
+                && word
+                    .chars()
+                    .all(|character| character.is_ascii_digit() || character == '.');
+            if number
+                && let Some(next) = words.peek()
+                && UNITS.contains(&next.trim_end_matches(','))
+            {
+                rebuilt.push_str("<bytes>");
+                if next.ends_with(',') {
+                    rebuilt.push(',');
+                }
+                rebuilt.push(' ');
+                words.next();
+                continue;
+            }
+            rebuilt.push_str(word);
+            rebuilt.push(' ');
+        }
+        if rebuilt.ends_with(' ') && !line.ends_with(' ') {
+            rebuilt.pop();
+        }
+        output.push_str(&rebuilt);
+    }
+    output
 }
 
 fn scrub_values(line: &str) -> String {

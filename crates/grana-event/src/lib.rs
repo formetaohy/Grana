@@ -119,7 +119,18 @@ impl Stream {
 
     pub fn metrics(&mut self) {
         let metrics = grana_metric::Metrics::capture();
-        self.emit("metrics", metrics.event());
+        self.emit(
+            "metrics",
+            format!(
+                "ms={:.1} mem_peak={} gpu_peak={} cache_hits={} retries={} evict_bytes={}",
+                metrics.elapsed_ms(),
+                metrics.peak_memory_bytes(),
+                metrics.peak_gpu_bytes(),
+                metrics.cache_hits(),
+                metrics.retries(),
+                metrics.evicted_bytes()
+            ),
+        );
     }
 
     pub fn done(&mut self, cancelled: bool) {

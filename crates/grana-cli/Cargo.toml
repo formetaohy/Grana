@@ -25,6 +25,7 @@ grana-gpu = { workspace = true }
 grana-fault = { workspace = true }
 grana-image = { workspace = true }
 grana-log = { workspace = true }
+grana-measure = { workspace = true }
 grana-metric = { workspace = true }
 grana-net = { workspace = true }
 grana-offline = { workspace = true }
@@ -42,6 +43,7 @@ grana-recipe = { workspace = true }
 grana-render = { workspace = true }
 grana-restore = { workspace = true }
 grana-scene = { workspace = true }
+grana-store = { workspace = true }
 grana-workspace = { workspace = true }
 grana-stitch = { workspace = true }
 grana-sync = { workspace = true }
@@ -52,6 +54,7 @@ grana-volume = { workspace = true }
 grana-warp = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
+time = { workspace = true }
 toml = { workspace = true }
 
 [lints]

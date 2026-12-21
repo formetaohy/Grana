@@ -14,22 +14,35 @@ pub(crate) fn run(arguments: VerifyArgs) -> Result<String, Error> {
     })?;
     let report = located.verify();
     if report.ok() {
-        let metrics = located
-            .manifest()
-            .metrics()
-            .map(|held| format!("metrics {}\n", held.event()))
-            .unwrap_or_default();
-        return Ok(format!(
-            "{} files={} bytes={}\n{metrics}",
+        let mut output = format!(
+            "ok {} {}\n  {}, {}\n",
             report.kind(),
-            report.file_count(),
-            report.bytes()
-        ));
+            target.display(),
+            crate::format::noun(report.file_count(), "file"),
+            crate::format::bytes(report.bytes())
+        );
+        if let Some(metrics) = located.manifest().metrics() {
+            output.push_str(&format!(
+                "  metrics {:.1} ms, peak memory {}, peak gpu {}, {} cache hits, {} retries, {} evicted\n",
+                metrics.elapsed_ms(),
+                crate::format::bytes(metrics.peak_memory_bytes()),
+                crate::format::bytes(metrics.peak_gpu_bytes()),
+                metrics.cache_hits(),
+                metrics.retries(),
+                crate::format::bytes(metrics.evicted_bytes())
+            ));
+        }
+        return Ok(output);
     }
-    let mut output = String::new();
+    let mut output = format!("failed {} {}\n", report.kind(), target.display());
     for check in report.failures() {
-        output.push_str(&format!("failed {} {}\n", check.path(), check.state()));
+        output.push_str(&format!("  {}: {}\n", check.path(), check.state()));
     }
+    output.push_str(&format!(
+        "  {} of {} files failed\n",
+        report.failed_count(),
+        report.file_count()
+    ));
     Err(Error::failed_with(
         format!(
             "artifact verification failed: {} of {} files at {}",

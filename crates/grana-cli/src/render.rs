@@ -204,8 +204,8 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
             stream.line(format!("{}\n", path.display()));
             Ok(stream.finish())
         }
-        Ok(RenderRun::Planned(plan)) => Ok(plan.dry_run()),
-        Ok(RenderRun::UpToDate(plan)) => Ok(plan.up_to_date()),
+        Ok(RenderRun::Planned(plan)) => Ok(crate::plan::dry_run(&plan)),
+        Ok(RenderRun::UpToDate(plan)) => Ok(crate::plan::up_to_date(&plan)),
         Err(fault) => {
             input.poll_cancel(&mut stream);
             if fault == Fault::Cancelled {
@@ -584,25 +584,32 @@ pub(crate) fn run_measured_with(
     let state = grana_plan::State::of("render", &request.output, &fingerprint);
     let size = plan.output_size();
     let mut resources = format!(
-        "gpu_mib={}",
+        "gpu {} MiB",
         request.budget.unwrap_or(grana_render::DEFAULT_BUDGET) >> 20
     );
     if let Some(memory) = request.memory_budget {
-        resources.push_str(&format!(" mem_mib={}", memory >> 20));
+        resources.push_str(&format!(", memory {} MiB", memory >> 20));
     }
     if let Some(jobs) = request.jobs {
-        resources.push_str(&format!(" jobs={jobs}"));
+        resources.push_str(&format!(", jobs {jobs}"));
     }
     let mut preview = grana_plan::Plan::new("render", &request.output, fingerprint.clone(), state)
         .step(
             "open",
-            format!("{} series {}", request.input, request.series),
+            format!("{} (series {})", request.input, request.series),
         )
         .step(
             "prepare",
             format!("{} {}x{}", kind.name(), size[0], size[1]),
         )
-        .step("render", format!("{} frames", plan.frame_count()))
+        .step(
+            "render",
+            format!(
+                "{} frame{}",
+                plan.frame_count(),
+                if plan.frame_count() == 1 { "" } else { "s" }
+            ),
+        )
         .step("resources", resources)
         .step(
             "write",
@@ -614,7 +621,7 @@ pub(crate) fn run_measured_with(
     if let Some((name, _)) = &view_save {
         preview = preview.step("view", format!("save named view {name}"));
     }
-    stream.emit("plan", preview.event());
+    stream.emit("plan", crate::plan::event(&preview));
     if request.dry_run {
         return Ok(RenderRun::Planned(preview));
     }

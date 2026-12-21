@@ -86,12 +86,12 @@ fn execute(
     if saved > 0 {
         plan = plan.step("resume", format!("chunks={saved}"));
     }
-    stream.emit("plan", plan.event());
+    stream.emit("plan", crate::plan::event(&plan));
     if arguments.dry_run {
-        return Ok(plan.dry_run());
+        return Ok(crate::plan::dry_run(&plan));
     }
     if state == grana_plan::State::UpToDate {
-        return Ok(plan.up_to_date());
+        return Ok(crate::plan::up_to_date(&plan));
     }
     stream.stage(Stage::Prepare);
     let cancel = input.cancel().clone();

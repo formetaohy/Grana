@@ -132,7 +132,9 @@ fn plate_overview_and_analysis_trace_wells() {
     assert!(plate_csv.contains("plate_labels,B03,0,0,nuclei,Nuclei,Surfaces,1,1,0,0,1,1497,"));
     let inspect = workspace.run_str(&["inspect", &results_text]);
     assert!(inspect.status.success(), "{}", text(&inspect));
-    assert!(text(&inspect).contains("well=B03 row=0 column=0 field=0"));
+    let inspect_text = text(&inspect);
+    assert!(inspect_text.contains("well  row  column  field"));
+    assert!(inspect_text.contains("plate_labels  B03   0    0       0"));
     let query = workspace.run_str(&[
         "inspect",
         &results_text,
@@ -151,7 +153,7 @@ fn plate_overview_and_analysis_trace_wells() {
     let folder = find_result(&results).expect("the analysis wrote a result folder");
     let result = workspace.run_str(&["inspect", &folder.display().to_string()]);
     assert!(result.status.success(), "{}", text(&result));
-    assert!(text(&result).contains("plate plate_labels well B03 row=0 column=0 field=0"));
+    assert!(text(&result).contains("plate plate_labels, well B03, row 0, column 0, field 0"));
     let filtered = workspace.run_str(&[
         "analyze",
         &protocol,

@@ -2,6 +2,7 @@ use crate::command::{
     PluginChannelCommand, PluginCommand, PluginInitArgs, PluginLockArgs, PluginSchemaArgs,
     PluginTrustCommand,
 };
+use crate::format::Table;
 use crate::{Code, Error};
 
 fn plugin_error(error: grana_plugin_host::PluginError) -> Error {
@@ -22,7 +23,7 @@ fn capabilities(entry: &grana_plugin_host::Entry) -> String {
     }
     match parts.is_empty() {
         true => "-".to_string(),
-        false => parts.join(","),
+        false => parts.join(", "),
     }
 }
 
@@ -33,9 +34,9 @@ fn parameter_counts(entry: &grana_plugin_host::Entry) -> String {
         ("measure", grana_plugin_api::Capability::Measure),
     ]
     .into_iter()
-    .map(|(label, capability)| format!("{label}={}", entry.parameters(capability).len()))
+    .map(|(label, capability)| format!("{label} {}", entry.parameters(capability).len()))
     .collect::<Vec<_>>()
-    .join(" ")
+    .join(", ")
 }
 
 fn digest(text: Option<String>) -> Result<Option<grana_plugin_api::Digest>, Error> {
@@ -52,33 +53,39 @@ fn digest(text: Option<String>) -> Result<Option<grana_plugin_api::Digest>, Erro
     }
 }
 
-fn preview_line(preview: &grana_plugin_host::UpdatePreview) -> String {
-    let lock = preview
-        .locked()
-        .map(|version| format!(" locked={version}"))
-        .unwrap_or_default();
-    if preview.changed() {
-        format!(
-            "preview {} {}->{} {} sig={}{} src={}\n",
-            preview.name(),
-            preview.previous(),
-            preview.current(),
-            preview.digest(),
-            preview.signature(),
-            lock,
-            preview.source()
-        )
-    } else {
-        format!(
-            "preview {} up-to-date {} {} sig={}{} src={}\n",
-            preview.name(),
-            preview.current(),
-            preview.digest(),
-            preview.signature(),
-            lock,
-            preview.source()
-        )
+fn signature_text(entry: &grana_plugin_host::Entry) -> String {
+    let status = entry.signature();
+    match status.status() {
+        "verified" => format!(
+            "verified by {} on channel {}",
+            status.key().unwrap_or("-"),
+            status.channel().unwrap_or("-")
+        ),
+        other => other.to_string(),
     }
+}
+
+fn signature_notes(entry: &grana_plugin_host::Entry) -> String {
+    let status = entry.signature();
+    let mut output = String::new();
+    if let Some(detail) = status.detail() {
+        output.push_str(&format!("  reason {}: {detail}\n", entry.name()));
+    }
+    if let Some(hint) = status.hint() {
+        output.push_str(&format!("  hint {}: {hint}\n", entry.name()));
+    }
+    output
+}
+
+fn version_change(previous: u32, current: u32, changed: bool) -> String {
+    match changed {
+        true => format!("{previous} -> {current}"),
+        false => format!("{current} (up to date)"),
+    }
+}
+
+fn locked(value: Option<u32>) -> String {
+    value.map_or_else(|| "-".to_string(), |version| version.to_string())
 }
 
 fn schema(arguments: PluginSchemaArgs) -> Result<String, Error> {
@@ -108,33 +115,11 @@ fn init(arguments: PluginInitArgs) -> Result<String, Error> {
     let files = grana_plugin_api::scaffold(&arguments.directory, &name)
         .map_err(|error| Error::failed(error.to_string()))?;
     Ok(format!(
-        "init {} files={}\nnext grana plugin dev {}\n",
+        "created {} ({})\nnext: grana plugin dev {}\n",
         arguments.directory.display(),
-        files.len(),
+        crate::format::noun(files.len(), "file"),
         arguments.directory.display()
     ))
-}
-
-fn signature_fields(entry: &grana_plugin_host::Entry) -> String {
-    let status = entry.signature();
-    format!(
-        "sig={} ch={} key={}",
-        status.status(),
-        status.channel().unwrap_or("-"),
-        status.key().unwrap_or("-")
-    )
-}
-
-fn signature_notes(entry: &grana_plugin_host::Entry) -> String {
-    let status = entry.signature();
-    let mut output = String::new();
-    if let Some(detail) = status.detail() {
-        output.push_str(&format!("reason {} {detail}\n", entry.name()));
-    }
-    if let Some(hint) = status.hint() {
-        output.push_str(&format!("hint {} {hint}\n", entry.name()));
-    }
-    output
 }
 
 fn trust(
@@ -153,8 +138,8 @@ fn trust(
             Ok(format!(
                 "{} {} {}\n",
                 key.name(),
-                key.public_key(),
-                key.channels().join(",")
+                key.channels().join(","),
+                key.public_key()
             ))
         }
         PluginTrustCommand::Remove { name } => {
@@ -163,16 +148,15 @@ fn trust(
         }
         PluginTrustCommand::List => {
             let keys = registry.trust_list().map_err(plugin_error)?;
-            let mut output = String::new();
+            let mut table = Table::new(&["name", "channels", "public_key"]);
             for key in keys {
-                output.push_str(&format!(
-                    "{} {} {}\n",
-                    key.name(),
-                    key.public_key(),
-                    key.channels().join(",")
-                ));
+                table.push([
+                    key.name().to_string(),
+                    key.channels().join(","),
+                    key.public_key().to_string(),
+                ]);
             }
-            Ok(output)
+            Ok(table.render())
         }
     }
 }
@@ -192,11 +176,11 @@ fn channel(
         }
         PluginChannelCommand::List => {
             let channels = registry.channel_list().map_err(plugin_error)?;
-            let mut output = String::new();
+            let mut table = Table::new(&["name", "source"]);
             for channel in channels {
-                output.push_str(&format!("{} {}\n", channel.name(), channel.source()));
+                table.push([channel.name().to_string(), channel.source().to_string()]);
             }
-            Ok(output)
+            Ok(table.render())
         }
     }
 }
@@ -207,16 +191,31 @@ fn locks(
 ) -> Result<String, Error> {
     let Some(name) = arguments.name else {
         let locks = registry.lock_list().map_err(plugin_error)?;
-        let mut output = String::new();
+        let mut table = Table::new(&["name", "version"]);
         for lock in locks {
-            output.push_str(&format!("{} {}\n", lock.name(), lock.version()));
+            table.push([lock.name().to_string(), lock.version().to_string()]);
         }
-        return Ok(output);
+        return Ok(table.render());
     };
     let lock = registry
         .lock_set(&name, arguments.version)
         .map_err(plugin_error)?;
     Ok(format!("{} {}\n", lock.name(), lock.version()))
+}
+
+fn timestamp(seconds: u64) -> String {
+    let Ok(datetime) = time::OffsetDateTime::from_unix_timestamp(seconds as i64) else {
+        return seconds.to_string();
+    };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}Z",
+        datetime.year(),
+        datetime.month() as u8,
+        datetime.day(),
+        datetime.hour(),
+        datetime.minute(),
+        datetime.second()
+    )
 }
 
 pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
@@ -227,28 +226,61 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
             let locks = registry.lock_list().map_err(plugin_error)?;
             let diagnostics = registry.diagnostics();
             let mut output = String::new();
-            for entry in &entries {
-                output.push_str(&format!(
-                    "{} {} {} caps={} {}\n",
-                    entry.name(),
-                    entry.version(),
-                    entry.digest(),
-                    capabilities(entry),
-                    signature_fields(entry)
-                ));
-                output.push_str(&signature_notes(entry));
+            if !entries.is_empty() {
+                let mut table = Table::new(&[
+                    "name",
+                    "version",
+                    "capabilities",
+                    "signature",
+                    "channel",
+                    "key",
+                    "digest",
+                ]);
+                for entry in &entries {
+                    let status = entry.signature();
+                    table.push([
+                        entry.name().to_string(),
+                        entry.version().to_string(),
+                        capabilities(entry),
+                        status.status().to_string(),
+                        status.channel().unwrap_or("-").to_string(),
+                        status.key().unwrap_or("-").to_string(),
+                        entry.digest().to_string(),
+                    ]);
+                }
+                output.push_str(&table.render());
+                for entry in &entries {
+                    output.push_str(&signature_notes(entry));
+                }
             }
-            for lock in locks {
-                output.push_str(&format!("lock {} {}\n", lock.name(), lock.version()));
+            if !locks.is_empty() {
+                if !output.is_empty() {
+                    output.push('\n');
+                }
+                let mut table = Table::new(&["name", "version"]);
+                for lock in locks {
+                    table.push([lock.name().to_string(), lock.version().to_string()]);
+                }
+                output.push_str(&table.render());
             }
-            for diagnostic in diagnostics {
-                output.push_str(&format!(
-                    "broken {} {}\nfix {} {}\n",
-                    diagnostic.path(),
-                    diagnostic.reason(),
-                    diagnostic.path(),
-                    diagnostic.hint()
-                ));
+            if !diagnostics.is_empty() {
+                if !output.is_empty() {
+                    output.push('\n');
+                }
+                let mut table = Table::new(&["status", "path", "detail"]);
+                for diagnostic in diagnostics {
+                    table.push([
+                        "broken".to_string(),
+                        diagnostic.path().to_string(),
+                        diagnostic.reason().to_string(),
+                    ]);
+                    table.push([
+                        "fix".to_string(),
+                        diagnostic.path().to_string(),
+                        diagnostic.hint().to_string(),
+                    ]);
+                }
+                output.push_str(&table.render());
             }
             Ok(output)
         }
@@ -257,13 +289,13 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
         PluginCommand::Validate { source } => {
             let entry = grana_plugin_host::Registry::check(&source).map_err(plugin_error)?;
             let mut output = format!(
-                "{} {} {}\ncaps {} params {}\n{}\n",
+                "ok plugin {} {} {}\n  capabilities {}\n  parameters {}\n  signature {}\n",
                 entry.name(),
                 entry.version(),
                 entry.digest(),
                 capabilities(&entry),
                 parameter_counts(&entry),
-                signature_fields(&entry)
+                signature_text(&entry)
             );
             output.push_str(&signature_notes(&entry));
             Ok(output)
@@ -292,14 +324,19 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                         archive.as_deref(),
                     )
                     .map_err(plugin_error)?;
-                if previews.is_empty() {
-                    return Ok(String::new());
-                }
-                let mut output = String::new();
+                let mut table =
+                    Table::new(&["name", "version", "digest", "signature", "locked", "source"]);
                 for preview in &previews {
-                    output.push_str(&preview_line(preview));
+                    table.push([
+                        preview.name().to_string(),
+                        version_change(preview.previous(), preview.current(), preview.changed()),
+                        preview.digest().to_string(),
+                        preview.signature().to_string(),
+                        locked(preview.locked()),
+                        preview.source().to_string(),
+                    ]);
                 }
-                return Ok(output);
+                return Ok(table.render());
             }
             let batch = registry
                 .update_batch(
@@ -310,35 +347,17 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                     archive.as_deref(),
                 )
                 .map_err(plugin_error)?;
-            if batch.outcomes().is_empty() {
-                return Ok(String::new());
-            }
-            let mut output = String::new();
+            let mut table = Table::new(&["name", "version", "digest", "signature", "locked"]);
             for outcome in batch.outcomes() {
-                let lock = outcome
-                    .locked()
-                    .map(|version| format!(" locked={version}"))
-                    .unwrap_or_default();
-                if outcome.changed() {
-                    output.push_str(&format!(
-                        "update {} {}->{} {} sig={}{}\n",
-                        outcome.name(),
-                        outcome.previous(),
-                        outcome.current(),
-                        outcome.digest(),
-                        outcome.signature(),
-                        lock
-                    ));
-                } else {
-                    output.push_str(&format!(
-                        "up-to-date {} {}{}\n",
-                        outcome.name(),
-                        outcome.current(),
-                        lock
-                    ));
-                }
+                table.push([
+                    outcome.name().to_string(),
+                    version_change(outcome.previous(), outcome.current(), outcome.changed()),
+                    outcome.digest().to_string(),
+                    outcome.signature().to_string(),
+                    locked(outcome.locked()),
+                ]);
             }
-            Ok(output)
+            Ok(table.render())
         }
         PluginCommand::Channel { command } => channel(registry, command),
         PluginCommand::Lock(arguments) => locks(registry, arguments),
@@ -359,16 +378,15 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
             }
             None => {
                 let entries = registry.dev(None).map_err(plugin_error)?;
-                let mut output = String::new();
+                let mut table = Table::new(&["name", "version", "digest"]);
                 for entry in &entries {
-                    output.push_str(&format!(
-                        "{} {} {}\n",
-                        entry.name(),
-                        entry.version(),
-                        entry.digest()
-                    ));
+                    table.push([
+                        entry.name().to_string(),
+                        entry.version().to_string(),
+                        entry.digest().to_string(),
+                    ]);
                 }
-                Ok(output)
+                Ok(table.render())
             }
         },
         PluginCommand::Install {
@@ -451,20 +469,27 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                 ));
             }
             let entries = registry.audit(limit).map_err(plugin_error)?;
-            let mut output = String::new();
+            let mut table = Table::new(&[
+                "at",
+                "action",
+                "name",
+                "version",
+                "signature",
+                "source",
+                "digest",
+            ]);
             for entry in entries {
-                output.push_str(&format!(
-                    "{} {} {} {} {} {} {}\n",
-                    entry.at(),
-                    entry.action(),
-                    entry.name(),
-                    entry.version(),
-                    entry.digest(),
-                    entry.signature(),
-                    entry.source()
-                ));
+                table.push([
+                    timestamp(entry.at()),
+                    entry.action().to_string(),
+                    entry.name().to_string(),
+                    entry.version().to_string(),
+                    entry.signature().to_string(),
+                    entry.source().to_string(),
+                    entry.digest().to_string(),
+                ]);
             }
-            Ok(output)
+            Ok(table.render())
         }
     }
 }

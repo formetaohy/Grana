@@ -272,6 +272,14 @@ fn execute(
                 .summary(*channel, spacing, extent.z())
         })
         .collect::<Vec<_>>();
+    let optics_steps = selected
+        .iter()
+        .map(|channel| {
+            psfs.get(channel)
+                .expect("every selected channel has a point spread function")
+                .describe(*channel, spacing, extent.z())
+        })
+        .collect::<Vec<_>>();
     let fingerprint = grana_plan::Fingerprint::new("deconvolve")
         .field("xml", xml_digest)
         .field("timepoint", arguments.timepoint.to_string())
@@ -323,28 +331,31 @@ fn execute(
     let mut plan =
         grana_plan::Plan::new("deconvolve", &arguments.output, fingerprint.clone(), state).step(
             "open",
-            format!("{views} views t={} ch={channel_list}", arguments.timepoint),
+            format!(
+                "{views} views, timepoint {}, channels {channel_list}",
+                arguments.timepoint
+            ),
         );
-    for summary in &optics_summaries {
-        plan = plan.step("optics", summary.clone());
+    for step in &optics_steps {
+        plan = plan.step("optics", step.clone());
     }
     let mut plan = plan
         .step(
             "prepare",
             format!(
-                "{} iterations damping={}",
+                "{} iterations, damping {}",
                 arguments.iterations, arguments.tikhonov
             ),
         )
         .step("register", "map views onto joint grid")
         .step("restore", "joint Richardson-Lucy")
         .step("resources", {
-            let mut resources = format!("gpu_mib={}", gpu_budget >> 20);
+            let mut resources = format!("gpu {} MiB", gpu_budget >> 20);
             if let Some(memory) = memory_budget {
-                resources.push_str(&format!(" mem_mib={}", memory >> 20));
+                resources.push_str(&format!(", memory {} MiB", memory >> 20));
             }
             if let Some(jobs) = jobs {
-                resources.push_str(&format!(" jobs={jobs}"));
+                resources.push_str(&format!(", jobs {jobs}"));
             }
             resources
         })
@@ -352,28 +363,28 @@ fn execute(
             "write",
             match arguments.scene {
                 true => format!(
-                    "scene views={views} channels={} {}",
+                    "scene with {views} views and {} channels to {}",
                     selected.len(),
                     arguments.output.display()
                 ),
-                false => format!("ome-zarr {}", arguments.output.display()),
+                false => format!("ome-zarr to {}", arguments.output.display()),
             },
         );
     if saved > 0 {
         plan = plan.step(
             "resume",
-            format!("chunks={chunks} iterations={}", iterations.unwrap_or(0)),
+            format!("chunks {}, iterations {}", chunks, iterations.unwrap_or(0)),
         );
     }
-    stream.emit("plan", plan.event());
+    stream.emit("plan", crate::plan::event(&plan));
     for summary in &optics_summaries {
         stream.emit("optics", summary);
     }
     if arguments.dry_run {
-        return Ok(plan.dry_run());
+        return Ok(crate::plan::dry_run(&plan));
     }
     if state == grana_plan::State::UpToDate {
-        return Ok(plan.up_to_date());
+        return Ok(crate::plan::up_to_date(&plan));
     }
     let mut current: Option<grana_stitch::Stage> = None;
     let mut budget_failure: Option<String> = None;
@@ -527,12 +538,14 @@ fn execute(
     grana_artifact::record_path_with("deconvolve", &arguments.output, Some(&fingerprint))
         .map_err(|error| Error::failed(format!("the deconvolution finished but {error}")))?;
     Ok(format!(
-        "{} size={}x{}x{} ch={channel_list} views={views} levels={} bytes={}\n",
+        "{}\n  {}x{}x{} voxels, channels {}, {}, {}, {}\n",
         arguments.output.display(),
         summary.width(),
         summary.height(),
         summary.depth(),
-        summary.levels(),
-        summary.bytes()
+        channel_list,
+        crate::format::noun(views, "view"),
+        crate::format::noun(summary.levels(), "level"),
+        crate::format::bytes(summary.bytes())
     ))
 }

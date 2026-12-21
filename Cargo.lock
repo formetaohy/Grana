@@ -3925,6 +3925,7 @@ dependencies = [
  "grana-gpu",
  "grana-image",
  "grana-log",
+ "grana-measure",
  "grana-metric",
  "grana-net",
  "grana-offline",
@@ -3943,6 +3944,7 @@ dependencies = [
  "grana-restore",
  "grana-scene",
  "grana-stitch",
+ "grana-store",
  "grana-sync",
  "grana-synth",
  "grana-update",
@@ -3952,6 +3954,7 @@ dependencies = [
  "grana-workspace",
  "serde",
  "thiserror 2.0.21",
+ "time",
  "toml",
 ]
 
@@ -4513,14 +4516,8 @@ name = "grana-query"
 version = "0.2.3"
 dependencies = [
  "grana-file",
- "grana-image",
  "grana-measure",
  "grana-pipeline",
- "grana-project",
- "grana-scene",
- "grana-store",
- "grana-sync",
- "grana-volume",
 ]
 
 [[package]]

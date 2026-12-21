@@ -112,47 +112,64 @@ impl BenchReport {
     }
 }
 
-pub struct Comparison {
-    lines: Vec<String>,
-    regressions: usize,
-    compared: usize,
+pub struct ThresholdViolation {
+    pub run: String,
+    pub metric: String,
+    pub value: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
 }
 
-impl Comparison {
-    pub(crate) fn assembled(lines: Vec<String>, regressions: usize, compared: usize) -> Self {
-        Self {
-            lines,
-            regressions,
-            compared,
-        }
-    }
+pub struct SkippedCheck {
+    pub run: String,
+    pub metric: String,
+}
 
-    pub fn lines(&self) -> &[String] {
-        &self.lines
-    }
+pub struct CheckOutcome {
+    pub checked: usize,
+    pub violations: Vec<ThresholdViolation>,
+    pub skipped: Vec<SkippedCheck>,
+}
 
-    pub fn regressions(&self) -> usize {
-        self.regressions
-    }
-
-    pub fn compared(&self) -> usize {
-        self.compared
+impl CheckOutcome {
+    pub fn failed(&self) -> usize {
+        self.violations.len()
     }
 
     pub fn ok(&self) -> bool {
-        self.regressions == 0
+        self.violations.is_empty()
     }
 }
 
-fn percent(value: f64) -> String {
-    if value.is_infinite() {
-        return if value.is_sign_positive() {
-            "+inf%".to_string()
-        } else {
-            "-inf%".to_string()
-        };
+pub struct Regression {
+    pub run: String,
+    pub metric: String,
+    pub delta: f64,
+    pub baseline: f64,
+    pub candidate: f64,
+}
+
+pub struct NewMetric {
+    pub run: String,
+    pub metric: String,
+    pub value: f64,
+}
+
+pub struct CompareOutcome {
+    pub compared: usize,
+    pub tolerance: f64,
+    pub regressions: Vec<Regression>,
+    pub added: Vec<NewMetric>,
+}
+
+impl CompareOutcome {
+    pub fn failed(&self) -> usize {
+        self.regressions.len()
     }
-    format!("{:+.2}%", value * 100.0)
+
+    pub fn ok(&self) -> bool {
+        self.regressions.is_empty()
+    }
 }
 
 fn regression(baseline: f64, candidate: f64, better: Better, tolerance: f64) -> bool {
@@ -201,7 +218,7 @@ impl Thresholds {
     }
 }
 
-pub fn check(report: &BenchReport, thresholds: &Thresholds) -> Result<Comparison, String> {
+pub fn check(report: &BenchReport, thresholds: &Thresholds) -> Result<CheckOutcome, String> {
     let matching = thresholds
         .checks
         .iter()
@@ -213,8 +230,8 @@ pub fn check(report: &BenchReport, thresholds: &Thresholds) -> Result<Comparison
             report.kind
         ));
     }
-    let mut lines = Vec::new();
-    let mut violations = 0usize;
+    let mut violations = Vec::new();
+    let mut skipped = Vec::new();
     let mut checked = 0usize;
     for check in matching {
         if check.min.is_none() && check.max.is_none() {
@@ -237,7 +254,10 @@ pub fn check(report: &BenchReport, thresholds: &Thresholds) -> Result<Comparison
         for run in runs {
             let Some(metric) = run.metric(&check.metric) else {
                 if check.optional {
-                    lines.push(format!("skip {} {}", run.label, check.metric));
+                    skipped.push(SkippedCheck {
+                        run: run.label.clone(),
+                        metric: check.metric.clone(),
+                    });
                     continue;
                 }
                 return Err(format!(
@@ -248,26 +268,21 @@ pub fn check(report: &BenchReport, thresholds: &Thresholds) -> Result<Comparison
             checked += 1;
             let below = check.min.is_some_and(|minimum| metric.value < minimum);
             let above = check.max.is_some_and(|maximum| metric.value > maximum);
-            let bounds = match (check.min, check.max) {
-                (Some(minimum), Some(maximum)) => format!("[{minimum}, {maximum}]"),
-                (Some(minimum), None) => format!(">= {minimum}"),
-                (None, Some(maximum)) => format!("<= {maximum}"),
-                (None, None) => unreachable!("a threshold bounds at least one side"),
-            };
             if below || above {
-                violations += 1;
-                lines.push(format!(
-                    "fail {} {}={:.4} {bounds}",
-                    run.label, check.metric, metric.value
-                ));
+                violations.push(ThresholdViolation {
+                    run: run.label.clone(),
+                    metric: check.metric.clone(),
+                    value: metric.value,
+                    min: check.min,
+                    max: check.max,
+                });
             }
         }
     }
-    lines.push(format!("thresholds checked={checked} failed={violations}"));
-    Ok(Comparison {
-        lines,
-        regressions: violations,
-        compared: checked,
+    Ok(CheckOutcome {
+        checked,
+        violations,
+        skipped,
     })
 }
 
@@ -275,7 +290,7 @@ pub fn compare(
     baseline: &BenchReport,
     candidate: &BenchReport,
     tolerance: f64,
-) -> Result<Comparison, String> {
+) -> Result<CompareOutcome, String> {
     if !tolerance.is_finite() || tolerance < 0.0 {
         return Err("the tolerance is a non-negative fraction such as 0.1".to_string());
     }
@@ -288,8 +303,8 @@ pub fn compare(
     if candidate.runs.is_empty() {
         return Err("the candidate report holds no run".to_string());
     }
-    let mut lines = Vec::new();
-    let mut regressions = 0usize;
+    let mut regressions = Vec::new();
+    let mut added = Vec::new();
     let mut compared = 0usize;
     for run in &candidate.runs {
         let Some(reference) = baseline.runs.iter().find(|held| held.label == run.label) else {
@@ -297,10 +312,11 @@ pub fn compare(
         };
         for metric in &run.metrics {
             let Some(held) = reference.metric(&metric.name) else {
-                lines.push(format!(
-                    "new {} {}={:.4}",
-                    run.label, metric.name, metric.value
-                ));
+                added.push(NewMetric {
+                    run: run.label.clone(),
+                    metric: metric.name.clone(),
+                    value: metric.value,
+                });
                 continue;
             };
             if held.better != metric.better {
@@ -322,16 +338,13 @@ pub fn compare(
             };
             compared += 1;
             if regression(held.value, metric.value, metric.better, tolerance) {
-                regressions += 1;
-                lines.push(format!(
-                    "fail {} {} {} tol={:.2}% base={:.4} new={:.4}",
-                    run.label,
-                    metric.name,
-                    percent(delta),
-                    tolerance * 100.0,
-                    held.value,
-                    metric.value
-                ));
+                regressions.push(Regression {
+                    run: run.label.clone(),
+                    metric: metric.name.clone(),
+                    delta,
+                    baseline: held.value,
+                    candidate: metric.value,
+                });
             }
         }
         for held in &reference.metrics {
@@ -343,13 +356,10 @@ pub fn compare(
             }
         }
     }
-    lines.push(format!(
-        "compare metrics={compared} regressions={regressions} tolerance={:.2}%",
-        tolerance * 100.0
-    ));
-    Ok(Comparison {
-        lines,
-        regressions,
+    Ok(CompareOutcome {
         compared,
+        tolerance,
+        regressions,
+        added,
     })
 }

@@ -1,3 +1,5 @@
+mod report;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -7,6 +9,7 @@ use grana_protocol::Protocol;
 
 use crate::Error;
 use crate::command::AnalyzeArgs;
+use report::{ComparisonRow, DatasetRow};
 
 pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     if arguments.jobs == Some(0) {
@@ -95,25 +98,29 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     let mut preview = grana_plan::Plan::new("analyze", &plan.output, fingerprint.clone(), state)
         .step(
             "protocol",
-            format!("digest {} jobs {}", plan.protocol.digest(), plan.jobs),
+            format!("digest {}, jobs {}", plan.protocol.digest(), plan.jobs),
         )
         .step(
             "options",
-            format!("project={} channels={}", plan.project, plan.channels),
+            format!(
+                "project {}, channels {}",
+                crate::format::on_off(plan.project),
+                crate::format::on_off(plan.channels)
+            ),
         );
     if let Some(mib) = arguments.memory_budget {
-        preview = preview.step("memory", format!("mem_mib={mib}"));
+        preview = preview.step("memory", format!("{mib} MiB"));
     }
     for (index, dataset) in plan.datasets.iter().enumerate() {
         preview = preview.step("dataset", format!("{index} {}", dataset.label()));
     }
     let mut stream = Stream::new(arguments.events, arguments.control);
-    stream.emit("plan", preview.event());
+    stream.emit("plan", crate::plan::event(&preview));
     if arguments.dry_run {
-        return Ok(preview.dry_run());
+        return Ok(crate::plan::dry_run(&preview));
     }
     if state == grana_plan::State::UpToDate {
-        return Ok(preview.up_to_date());
+        return Ok(crate::plan::up_to_date(&preview));
     }
     let dataset_count = plan.datasets.len();
     let running = Batch::start(plan);
@@ -122,6 +129,9 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     let mut names = Vec::new();
     let mut failures = 0usize;
     let mut over_budget = false;
+    let mut datasets = Vec::new();
+    let mut comparisons = Vec::new();
+    let mut significance = Vec::new();
     loop {
         input.poll(&mut stream, &mut |line| {
             apply_control(line, &control, dataset_count)
@@ -161,11 +171,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                             resumed,
                             ..
                         } => {
-                            let suffix = match resumed {
-                                true => " resumed",
-                                false => "",
-                            };
-                            let detail = detail.trim();
+                            let detail = detail.trim().to_string();
                             if arguments.events {
                                 let status = match resumed {
                                     true => "resumed",
@@ -182,11 +188,15 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                                     ),
                                 }
                             } else {
-                                let detail = match detail.is_empty() {
-                                    true => String::new(),
-                                    false => format!(" {detail}"),
-                                };
-                                stream.line(format!("{name} objects={objects}{suffix}{detail}\n"));
+                                datasets.push(DatasetRow {
+                                    name,
+                                    status: match resumed {
+                                        true => "resumed",
+                                        false => "ok",
+                                    },
+                                    objects: Some(objects),
+                                    detail,
+                                });
                             }
                         }
                         Outcome::Failed { detail } => {
@@ -195,7 +205,12 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                             if arguments.events {
                                 stream.emit("dataset", format!("{index} {name} failed {detail}"));
                             } else {
-                                stream.line(format!("failed {name} {detail}\n"));
+                                datasets.push(DatasetRow {
+                                    name,
+                                    status: "failed",
+                                    objects: None,
+                                    detail,
+                                });
                             }
                         }
                     }
@@ -203,11 +218,11 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 BatchEvent::Comparison(report) => {
                     for row in &report.groups {
                         let kind = &row.kind;
-                        let group = match row.group.is_empty() {
-                            true => String::new(),
-                            false => format!("group={} ", row.group),
-                        };
                         if arguments.events {
+                            let group = match row.group.is_empty() {
+                                true => String::new(),
+                                false => format!("group={} ", row.group),
+                            };
                             stream.emit(
                                 "comparison",
                                 format!(
@@ -216,18 +231,21 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                                 ),
                             );
                         } else {
-                            stream.line(format!(
-                                "comparison {group}{} kind={kind} objects={} images={}\n",
-                                row.name, row.objects, row.images
-                            ));
+                            comparisons.push(ComparisonRow {
+                                group: row.group.clone(),
+                                name: row.name.clone(),
+                                kind: row.kind.clone(),
+                                objects: row.objects,
+                                images: row.images,
+                            });
                         }
                     }
                     for test in report.tests.iter().filter(|test| test.significant()) {
-                        let line = grana_workspace::significance_test(&test.group_a, test);
+                        let line = report::significance_line(&test.group_a, test);
                         if arguments.events {
                             stream.emit("significance", line.trim());
                         } else {
-                            stream.line(format!("{line}\n"));
+                            significance.push(line);
                         }
                     }
                 }
@@ -237,7 +255,12 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                     if arguments.events {
                         stream.emit("failed", &detail);
                     } else {
-                        stream.line(format!("failed {detail}\n"));
+                        datasets.push(DatasetRow {
+                            name: "batch".to_string(),
+                            status: "failed",
+                            objects: None,
+                            detail,
+                        });
                     }
                 }
                 BatchEvent::Done { cancelled } => {
@@ -267,6 +290,9 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 .with_hint(hint));
             }
         }
+    }
+    if !arguments.events {
+        stream.line(report::render(&datasets, &comparisons, &significance));
     }
     if failures > 0 {
         let detail = format!("{failures} batch item(s) failed");

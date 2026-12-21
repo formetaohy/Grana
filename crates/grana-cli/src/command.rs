@@ -4,14 +4,17 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 const GUIDE: &str = "\
 Output:
-  stdout: result records only, one per line, single spaces, no prose; exit 0 means success.
+  inspect: cards and tables; --table csv; --tables names.
+  validate, verify, doctor: check reports; failures exit 1.
+  protocol diff: changed fields; schema: json; bench reports: toml.
+  render, synthesize, project: path; stitch, deconvolve: path and volume.
+  lists: aligned tables; empty lists print nothing.
   stderr: error <code> <message>, hint <message>, warn <message>.
   exit: 0 ok, 1 failed, 2 usage.
-  lists: one row per item; empty lists print nothing.
-  dry-run: plan <op> <state> <fingerprint>, target <path>, step <label> <detail>.
+  dry-run: plan <op> <target> (<state>, <fingerprint>) with steps.
   events: --events streams event <kind> ...; --control answers control ok|error ...
   budgets: --gpu-budget <MiB> (alias --budget), --memory-budget <MiB>, --jobs <1..8>.
-  artifacts: outputs carry an artifact manifest; grana verify checks it.
+  artifacts: outputs carry a manifest; grana verify checks it.
 
 Examples:
   grana inspect data.ome.zarr

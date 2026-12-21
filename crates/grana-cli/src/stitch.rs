@@ -136,7 +136,7 @@ fn execute(
         .step(
             "prepare",
             format!(
-                "{} tiles {}x{} ch={} series={}",
+                "{} tiles, grid {}x{}, channel {}, series {}",
                 folder.count(),
                 rows,
                 columns,
@@ -150,11 +150,11 @@ fn execute(
             "write",
             match arguments.scene {
                 true => format!(
-                    "scene {} members {}",
+                    "scene {} members to {}",
                     folder.count(),
                     request.output.display()
                 ),
-                false => format!("ome-zarr {}", request.output.display()),
+                false => format!("ome-zarr to {}", request.output.display()),
             },
         );
     if saved > 0 {
@@ -163,12 +163,12 @@ fn execute(
             format!("{chunks} verified chunks and {registration} verified frames"),
         );
     }
-    stream.emit("plan", plan.event());
+    stream.emit("plan", crate::plan::event(&plan));
     if arguments.dry_run {
-        return Ok(plan.dry_run());
+        return Ok(crate::plan::dry_run(&plan));
     }
     if state == grana_plan::State::UpToDate {
-        return Ok(plan.up_to_date());
+        return Ok(crate::plan::up_to_date(&plan));
     }
     let mut stage = None;
     let mut progress = |current: grana_stitch::Stage, done: usize, total: usize| {
@@ -238,15 +238,15 @@ fn execute(
     grana_artifact::record_path_with("stitch", &arguments.output, Some(&fingerprint))
         .map_err(|error| Error::failed(format!("the stitch finished but {error}")))?;
     Ok(format!(
-        "{} size={}x{}x{} ch={} frames={} levels={} bytes={}\n",
+        "{}\n  {}x{}x{} voxels, {}, {}, {}, {}\n",
         arguments.output.display(),
         summary.width(),
         summary.height(),
         summary.depth(),
-        summary.channels(),
-        summary.frames(),
-        summary.levels(),
-        summary.bytes()
+        crate::format::noun(summary.channels(), "channel"),
+        crate::format::noun(summary.frames() as usize, "frame"),
+        crate::format::noun(summary.levels(), "level"),
+        crate::format::bytes(summary.bytes())
     ))
 }
 

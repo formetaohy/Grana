@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::command::ValidateArgs;
+use crate::format::{bytes, noun};
 use crate::{Code, Error};
 
 const ZARR_HINT: &str =
@@ -16,10 +17,7 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
     let target = &arguments.target;
     if grana_project::is_project(target) {
         if arguments.base.is_some() {
-            return Err(Error::invalid_hint(
-                "--base only compares protocol files",
-                "pass a protocol toml with --base",
-            ));
+            return Err(base_only());
         }
         if arguments.headers_only {
             return Err(headers_only_target());
@@ -28,10 +26,7 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
     }
     if is_zarr(target) {
         if arguments.base.is_some() {
-            return Err(Error::invalid_hint(
-                "--base only compares protocol files",
-                "pass a protocol toml with --base",
-            ));
+            return Err(base_only());
         }
         if arguments.headers_only {
             return Err(headers_only_target());
@@ -70,81 +65,95 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         return Err(headers_only_target());
     }
     let protocol = grana_protocol::Protocol::read(target)?;
-    let mut output = format!("{}\n", protocol.digest());
-    if let Some(base) = &arguments.base {
-        let base = grana_protocol::Protocol::read(base)?;
+    if let Some(base_path) = &arguments.base {
+        let base = grana_protocol::Protocol::read(base_path)?;
         let changes = base.changes(&protocol);
         if changes.is_empty() {
-            output = format!("identical {}\n", protocol.digest());
-        } else {
-            output = format!("changes={}\n", changes.len());
-            output.push_str(&crate::protocol::change_lines(&changes));
+            return Ok(format!(
+                "ok {} matches {} {}\n",
+                target.display(),
+                base_path.display(),
+                protocol.digest()
+            ));
         }
+        let mut output = format!(
+            "{} differs from {}: {}\n",
+            target.display(),
+            base_path.display(),
+            noun(changes.len(), "change")
+        );
+        output.push_str(&crate::protocol::diff_lines(&changes));
+        return Ok(output);
     }
-    Ok(output)
+    Ok(format!("ok {} {}\n", target.display(), protocol.digest()))
+}
+
+fn base_only() -> Error {
+    Error::invalid_hint(
+        "--base only compares protocol files",
+        "pass a protocol toml with --base",
+    )
 }
 
 fn validate_raw(target: &Path, report: grana_format::validate::Report) -> Result<String, Error> {
-    let state = if report.ok() { "" } else { "failed " };
-    let mut lines = vec![format!("{state}{} {}", report.format(), target.display())];
+    let state = match report.ok() {
+        true => "ok",
+        false => "failed",
+    };
+    let mut lines = vec![format!("{state} {} {}", report.format(), target.display())];
     if let Some(summary) = report.summary() {
-        let spacing = summary.spacing().map_or_else(String::new, |spacing| {
-            format!(" spacing={}x{}x{}", spacing[0], spacing[1], spacing[2])
-        });
+        lines.push(volume_line(
+            summary.extent(),
+            summary.spacing(),
+            summary.channels(),
+            summary.frames(),
+            summary.levels(),
+        ));
         let names = summary.channel_names();
         let named = names
             .iter()
             .enumerate()
             .any(|(index, name)| name != &format!("channel {index}"));
         let names = match named {
-            true => format!(" names={}", names.join(",")),
+            true => format!(", channels {}", names.join(", ")),
             false => String::new(),
         };
-        lines.push(format!(
-            "scenes={} size={}x{}x{}{spacing} channels={} frames={} levels={}{names}",
-            summary.scenes(),
-            summary.extent()[0],
-            summary.extent()[1],
-            summary.extent()[2],
-            summary.channels(),
-            summary.frames(),
-            summary.levels()
-        ));
-    } else if let Some(summary) = image_summary(target) {
-        lines.push(summary);
+        lines.push(format!("  scenes {}{names}", summary.scenes()));
+    } else if let Some(facts) = image_facts(target) {
+        lines.extend(facts);
     }
     if let Some(acquisition) = report.acquisition() {
         let expected = acquisition
             .expected_planes
             .map_or_else(|| "?".to_string(), |expected| expected.to_string());
         lines.push(format!(
-            "acquisition {} planes={}/{expected} tail={}",
+            "  acquisition {}: {}/{} planes complete, {} tail",
             acquisition.state.as_str(),
             acquisition.complete_planes,
-            acquisition.tail_bytes
+            expected,
+            bytes(acquisition.tail_bytes)
         ));
     }
     if let Ok(Some(plate)) = grana_image::plate_at(target) {
-        lines.push(grana_query::plate_line(&plate));
+        lines.push(plate_fact(&plate));
     }
-    lines.push(format!("checks={}", report.checks().len()));
     for check in report.checks() {
-        lines.push(format!("check {check}"));
+        lines.push(format!("  check {check}"));
     }
     for finding in report.findings() {
         let offset = finding
             .offset
-            .map_or_else(String::new, |offset| format!(" offset={offset}"));
+            .map_or_else(String::new, |offset| format!(" (offset {offset})"));
         lines.push(format!(
-            "finding {} {} {}{offset}",
+            "  {} {} {}{offset}",
             finding.severity.as_str(),
             finding.code,
             finding.message
         ));
     }
-    let output = format!("{}\n", lines.join("\n"));
     if report.ok() {
-        return Ok(output);
+        lines.push(format!("  {} passed", noun(report.checks().len(), "check")));
+        return Ok(format!("{}\n", lines.join("\n")));
     }
     let errors = report
         .findings()
@@ -156,6 +165,8 @@ fn validate_raw(target: &Path, report: grana_format::validate::Report) -> Result
         .iter()
         .filter(|finding| finding.severity == grana_format::core::Severity::Warning)
         .count();
+    lines.push(format!("  {errors} errors, {warnings} warnings"));
+    let output = format!("{}\n", lines.join("\n"));
     Err(Error::failed_with(
         format!(
             "{} validation failed: {errors} errors, {warnings} warnings at {}",
@@ -168,7 +179,27 @@ fn validate_raw(target: &Path, report: grana_format::validate::Report) -> Result
     .with_hint(report.repair_hint()))
 }
 
-fn image_summary(target: &Path) -> Option<String> {
+fn volume_line(
+    extent: [u32; 3],
+    spacing: Option<[f32; 3]>,
+    channels: usize,
+    frames: u32,
+    levels: usize,
+) -> String {
+    let mut parts = vec![format!("{}x{}x{} voxels", extent[0], extent[1], extent[2])];
+    if let Some(spacing) = spacing {
+        parts.push(format!(
+            "spacing {}x{}x{}",
+            spacing[0], spacing[1], spacing[2]
+        ));
+    }
+    parts.push(noun(channels, "channel"));
+    parts.push(noun(frames as usize, "frame"));
+    parts.push(noun(levels, "level"));
+    format!("  volume {}", parts.join(", "))
+}
+
+fn image_facts(target: &Path) -> Option<Vec<String>> {
     let source = grana_image::Source::file_series(target.to_path_buf(), 0);
     let image = grana_image::Image::open_stored_with_cache(&source, None).ok()?;
     let pyramid = image.pyramid();
@@ -179,48 +210,56 @@ fn image_summary(target: &Path) -> Option<String> {
         .iter()
         .map(|channel| channel.name().to_string())
         .collect::<Vec<_>>();
-    Some(format!(
-        "scenes={} size={}x{}x{} spacing={}x{}x{} channels={} frames={} levels={} names={}",
-        image.series().len(),
-        extent.x(),
-        extent.y(),
-        extent.z(),
-        spacing.x(),
-        spacing.y(),
-        spacing.z(),
-        pyramid.channel_count(),
-        pyramid.frame_count(),
-        pyramid.level_count(),
-        names.join(",")
-    ))
+    let named = names
+        .iter()
+        .enumerate()
+        .any(|(index, name)| name != &format!("channel {index}"));
+    let names = match named {
+        true => format!(", channels {}", names.join(", ")),
+        false => String::new(),
+    };
+    let frames = pyramid.frame_count();
+    let dt = match frames > 1 {
+        true => format!(", dt {}", pyramid.frame_interval()),
+        false => String::new(),
+    };
+    Some(vec![
+        format!(
+            "  volume {}x{}x{} voxels, spacing {}x{}x{}, {}, {}{dt}, {}",
+            extent.x(),
+            extent.y(),
+            extent.z(),
+            spacing.x(),
+            spacing.y(),
+            spacing.z(),
+            noun(pyramid.channel_count(), "channel"),
+            noun(frames as usize, "frame"),
+            noun(pyramid.level_count(), "level"),
+        ),
+        format!("  scenes {}{names}", image.series().len()),
+    ])
 }
 
-fn validate_artifact(target: &Path, located: grana_artifact::Located) -> Result<String, Error> {
-    let report = located.verify();
-    if report.ok() {
-        return Ok(format!(
-            "{} {}\nfiles={} bytes={}\n",
-            report.kind(),
-            target.display(),
-            report.file_count(),
-            report.bytes()
-        ));
+fn plate_fact(plate: &grana_image::Plate) -> String {
+    let mut parts = vec![
+        format!("{} rows x {} columns", plate.rows(), plate.columns()),
+        noun(plate.wells().len(), "well"),
+        noun(plate.len(), "field"),
+    ];
+    if plate.planes_expected() > 0 {
+        parts.push(noun(plate.planes_expected() as usize, "plane"));
+        if plate.planes_absent() > 0 {
+            parts.push(format!("{} absent", plate.planes_absent()));
+        }
+        if plate.planes_missing() > 0 {
+            parts.push(format!("{} missing", plate.planes_missing()));
+        }
     }
-    let mut output = String::new();
-    for check in report.failures() {
-        output.push_str(&format!("failed {} {}\n", check.path(), check.state()));
-    }
-    Err(Error::failed_with(
-        format!(
-            "artifact verification failed: {} of {} files at {}",
-            report.failed_count(),
-            report.file_count(),
-            target.display()
-        ),
-        output,
-    )
-    .coded(Code::Check)
-    .with_hint(Some(DIGEST_HINT)))
+    parts.push(match plate.complete() {
+        true => "complete".to_string(),
+        false => "incomplete".to_string(),
+    });
+    format!("  plate {}: {}", plate.name(), parts.join(", "))
 }
 
 fn headers_only_target() -> Error {
@@ -250,10 +289,9 @@ fn validate_zarr(target: &Path) -> Result<String, Error> {
     })?;
     let extent = validation.extent();
     let spacing = validation.spacing();
-    let mut output = format!(
-        "{} {}\nv={} series={} size={}x{}x{} spacing={}x{}x{} cal={} dt={} channels={} frames={}\n",
-        validation.kind().name(),
-        target.display(),
+    let mut output = format!("ok {} {}\n", validation.kind().name(), target.display());
+    output.push_str(&format!(
+        "  version {}, {} series, {}x{}x{} voxels, spacing {}x{}x{}, {} calibration, dt {}\n",
         validation.version(),
         validation.series(),
         extent[0],
@@ -263,36 +301,37 @@ fn validate_zarr(target: &Path) -> Result<String, Error> {
         spacing[1],
         spacing[2],
         validation.calibration(),
-        validation.frame_interval(),
-        validation.channels(),
-        validation.frames()
-    );
+        validation.frame_interval()
+    ));
+    output.push_str(&format!(
+        "  {}, {}, {}\n",
+        noun(validation.channels(), "channel"),
+        noun(validation.frames() as usize, "frame"),
+        noun(validation.levels(), "level")
+    ));
     if validation.orientation().iter().any(Option::is_some) {
         output.push_str(&format!(
-            "orientation x={} y={} z={}\n",
+            "  orientation x={} y={} z={}\n",
             validation.orientation()[0].unwrap_or("-"),
             validation.orientation()[1].unwrap_or("-"),
             validation.orientation()[2].unwrap_or("-")
         ));
     }
-    if validation.systems() > 0 || validation.transforms() > 0 {
-        let systems = match validation.systems() {
-            0 => String::new(),
-            count => format!(" systems={count}"),
-        };
-        output.push_str(&format!(
-            "transforms={}{systems}\n",
-            validation.transforms()
-        ));
-    }
     if let Some(scene) = validation.scene() {
-        for line in scene.lines() {
-            output.push_str(&format!("{line}\n"));
+        crate::scene::append(&mut output, "  ", scene);
+    } else if validation.systems() > 0 || validation.transforms() > 0 {
+        let mut parts = Vec::new();
+        if validation.transforms() > 0 {
+            parts.push(noun(validation.transforms(), "transform"));
         }
+        if validation.systems() > 0 {
+            parts.push(noun(validation.systems(), "coordinate system"));
+        }
+        output.push_str(&format!("  {}\n", parts.join(", ")));
     }
     if validation.kind() == grana_format::zarr::ValidationKind::SpatialData {
         output.push_str(&format!(
-            "elements images={} labels={} shapes={} points={} tables={}\n",
+            "  elements: {} images, {} labels, {} shapes, {} points, {} tables\n",
             validation.images(),
             validation.labels(),
             validation.shapes(),
@@ -301,15 +340,15 @@ fn validate_zarr(target: &Path) -> Result<String, Error> {
         ));
     }
     if let Ok(Some(plate)) = grana_image::plate_at(target) {
-        output.push_str(&grana_query::plate_line(&plate));
+        output.push_str(&plate_fact(&plate));
         output.push('\n');
     }
     output.push_str(match validation.consolidated() {
-        true => "consolidated=verified\n",
-        false => "consolidated=none\n",
+        true => "  consolidated metadata verified\n",
+        false => "  consolidated metadata absent\n",
     });
     for notice in validation.notices() {
-        output.push_str(&format!("notice {notice}\n"));
+        output.push_str(&format!("  notice {notice}\n"));
     }
     verify_manifest(target)?;
     Ok(output)
@@ -320,9 +359,9 @@ fn validate_project(target: &Path) -> Result<String, Error> {
         .map_err(|error| Error::hinted(error.to_string(), PROJECT_HINT).coded(Code::Check))?;
     let extent = validation.extent();
     let spacing = validation.spacing();
-    let mut output = format!(
-        "project {}\nsize={}x{}x{} spacing={}x{}x{} cal={} dt={}\n",
-        target.display(),
+    let mut output = format!("ok project {}\n", target.display());
+    output.push_str(&format!(
+        "  volume {}x{}x{} voxels, spacing {}x{}x{}, {} calibration, dt {}\n",
         extent[0],
         extent[1],
         extent[2],
@@ -331,20 +370,57 @@ fn validate_project(target: &Path) -> Result<String, Error> {
         spacing[2],
         grana_format::zarr::calibration_name(validation.calibration()),
         validation.frame_interval()
-    );
-    output.push_str(&format!(
-        "frames={} sets={} objects={} tracks={} localizations={} views={}\nsource={} fp={}\n",
-        validation.frames(),
-        validation.sets(),
-        validation.objects(),
-        validation.tracks(),
-        validation.localizations(),
-        validation.views(),
-        validation.source(),
-        validation.fingerprint()
     ));
+    output.push_str(&format!(
+        "  {}, {}, {} objects, {}, {}, {}\n",
+        noun(validation.frames() as usize, "frame"),
+        noun(validation.sets(), "set"),
+        validation.objects(),
+        noun(validation.tracks(), "track"),
+        noun(validation.localizations(), "localization"),
+        noun(validation.views(), "view")
+    ));
+    output.push_str(&format!("  source {}\n", validation.source()));
+    output.push_str(&format!("  fingerprint {}\n", validation.fingerprint()));
     verify_manifest(target)?;
     Ok(output)
+}
+
+fn validate_artifact(target: &Path, located: grana_artifact::Located) -> Result<String, Error> {
+    let report = located.verify();
+    if report.ok() {
+        return Ok(format!(
+            "ok {} {}\n  {}, {}\n",
+            report.kind(),
+            target.display(),
+            noun(report.file_count(), "file"),
+            bytes(report.bytes())
+        ));
+    }
+    Err(artifact_failure(&report, target))
+}
+
+fn artifact_failure(report: &grana_artifact::Report, target: &Path) -> Error {
+    let mut output = format!("failed {} {}\n", report.kind(), target.display());
+    for check in report.failures() {
+        output.push_str(&format!("  {}: {}\n", check.path(), check.state()));
+    }
+    output.push_str(&format!(
+        "  {} of {} files failed\n",
+        report.failed_count(),
+        report.file_count()
+    ));
+    Error::failed_with(
+        format!(
+            "artifact verification failed: {} of {} files at {}",
+            report.failed_count(),
+            report.file_count(),
+            target.display()
+        ),
+        output,
+    )
+    .coded(Code::Check)
+    .with_hint(Some(DIGEST_HINT))
 }
 
 fn verify_manifest(target: &Path) -> Result<(), Error> {
@@ -357,21 +433,7 @@ fn verify_manifest(target: &Path) -> Result<(), Error> {
     if report.ok() {
         return Ok(());
     }
-    let mut output = String::new();
-    for check in report.failures() {
-        output.push_str(&format!("failed {} {}\n", check.path(), check.state()));
-    }
-    Err(Error::failed_with(
-        format!(
-            "artifact verification failed: {} of {} files at {}",
-            report.failed_count(),
-            report.file_count(),
-            target.display()
-        ),
-        output,
-    )
-    .coded(Code::Check)
-    .with_hint(Some(DIGEST_HINT)))
+    Err(artifact_failure(&report, target))
 }
 
 fn zarr_hint(detail: &str) -> &'static str {

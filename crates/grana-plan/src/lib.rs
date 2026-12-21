@@ -142,9 +142,19 @@ pub fn validate_target(operation: &str, target: &Path, shape: Shape) -> Result<(
     Ok(())
 }
 
-struct Step {
+pub struct Step {
     label: String,
     detail: String,
+}
+
+impl Step {
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
 }
 
 pub struct Plan {
@@ -166,6 +176,14 @@ impl Plan {
         }
     }
 
+    pub fn operation(&self) -> &str {
+        &self.operation
+    }
+
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
     pub fn state(&self) -> State {
         self.state
     }
@@ -174,43 +192,15 @@ impl Plan {
         &self.fingerprint
     }
 
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
     pub fn step(mut self, label: &str, detail: impl Into<String>) -> Self {
         self.steps.push(Step {
             label: label.to_string(),
             detail: detail.into(),
         });
         self
-    }
-
-    pub fn event(&self) -> String {
-        format!(
-            "op={} state={} target={} fp={} steps={}",
-            self.operation,
-            self.state.name(),
-            self.target,
-            self.fingerprint,
-            self.steps.len()
-        )
-    }
-
-    pub fn dry_run(&self) -> String {
-        let mut output = format!(
-            "plan {} {} {}\ntarget {}\n",
-            self.operation,
-            self.state.name(),
-            self.fingerprint,
-            self.target
-        );
-        for step in &self.steps {
-            output.push_str(&format!("step {} {}\n", step.label, step.detail));
-        }
-        output
-    }
-
-    pub fn up_to_date(&self) -> String {
-        format!(
-            "{} up-to-date {} {}\n",
-            self.operation, self.target, self.fingerprint
-        )
     }
 }

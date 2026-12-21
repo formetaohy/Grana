@@ -44,12 +44,15 @@ err error conflict no checkpoint for missing.grana matches this input and recipe
 err hint run grana project build without --resume to start from step 1
 === check bench threshold ===
 exit=1
-out fail run-1 wall_ms=? <= 10
-out thresholds checked=1 failed=1
+out run    metric   value    limit
+out run-1  wall_ms  12.5000  <= 10
+out thresholds failed: 1 of 1 checked
 err error check 1 threshold violations
 === check verify ===
 exit=1
-out failed 0/zarr.json size expected 1433 found 18
+out failed synthesize out.ome.zarr
+out   0/zarr.json: size expected 1433 found 18
+out   1 of 3 files failed
 err error check artifact verification failed: 1 of 3 files at out.ome.zarr
 err hint re-run the command that wrote the artifact or remove the corrupted output
 === budget stitch memory ===

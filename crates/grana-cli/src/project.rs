@@ -157,7 +157,7 @@ fn execute(
     };
     let start = resume_steps.unwrap_or(0);
     let mut preview = grana_plan::Plan::new("project", &output, fingerprint.clone(), state)
-        .step("open", format!("{} series={series}", arguments.input));
+        .step("open", format!("{} (series {series})", arguments.input));
     if start > 0 {
         preview = preview.step("resume", format!("step {start}/{total}"));
     }
@@ -166,12 +166,12 @@ fn execute(
         preview = preview.step("recipe", format!("{} {label}", position + 1));
     }
     preview = preview.step("save", format!("project {}", output.display()));
-    stream.emit("plan", preview.event());
+    stream.emit("plan", crate::plan::event(&preview));
     if arguments.dry_run {
-        return Ok(preview.dry_run());
+        return Ok(crate::plan::dry_run(&preview));
     }
     if state == grana_plan::State::UpToDate {
-        return Ok(preview.up_to_date());
+        return Ok(crate::plan::up_to_date(&preview));
     }
     if let Some(parent) = output.parent()
         && !parent.as_os_str().is_empty()

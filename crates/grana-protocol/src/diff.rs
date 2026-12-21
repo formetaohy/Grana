@@ -21,15 +21,6 @@ impl ProtocolChange {
     pub fn after(&self) -> Option<&str> {
         self.after.as_deref()
     }
-
-    pub fn line(&self) -> String {
-        match (&self.before, &self.after) {
-            (None, Some(after)) => format!("+ {} = {after}", self.path),
-            (Some(before), None) => format!("- {} = {before}", self.path),
-            (Some(before), Some(after)) => format!("~ {}: {before} -> {after}", self.path),
-            (None, None) => String::new(),
-        }
-    }
 }
 
 impl Protocol {
@@ -104,6 +95,14 @@ fn diff_value(path: &str, left: &Value, right: &Value, changes: &mut Vec<Protoco
 fn text(value: &Value) -> String {
     let text = match value {
         Value::String(text) => format!("{text:?}"),
+        Value::Float(number) => {
+            let narrow = *number as f32;
+            if f64::from(narrow) == *number {
+                format!("{narrow:?}")
+            } else {
+                number.to_string()
+            }
+        }
         value => value.to_string(),
     };
     let limit = 160;

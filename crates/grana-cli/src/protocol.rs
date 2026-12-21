@@ -18,11 +18,17 @@ pub(crate) fn run(command: ProtocolCommand) -> Result<String, Error> {
     }
 }
 
-pub(crate) fn change_lines(changes: &[ProtocolChange]) -> String {
+pub(crate) fn diff_lines(changes: &[ProtocolChange]) -> String {
     let mut text = String::new();
     for change in changes {
-        text.push_str(&change.line());
-        text.push('\n');
+        match (change.before(), change.after()) {
+            (None, Some(after)) => text.push_str(&format!("  + {} = {after}\n", change.path())),
+            (Some(before), None) => text.push_str(&format!("  - {} = {before}\n", change.path())),
+            (Some(before), Some(after)) => {
+                text.push_str(&format!("  ~ {}: {before} -> {after}\n", change.path()))
+            }
+            (None, None) => {}
+        }
     }
     text
 }
@@ -93,10 +99,20 @@ fn diff(arguments: ProtocolDiffArgs) -> Result<String, Error> {
     let candidate = Protocol::read(&arguments.candidate)?;
     let changes = base.changes(&candidate);
     if changes.is_empty() {
-        return Ok(format!("identical {}\n", candidate.digest()));
+        return Ok(format!(
+            "identical {} {} {}\n",
+            arguments.base.display(),
+            arguments.candidate.display(),
+            candidate.digest()
+        ));
     }
-    let mut output = format!("changes={}\n", changes.len());
-    output.push_str(&change_lines(&changes));
+    let mut output = format!(
+        "diff {} {}: {}\n",
+        arguments.base.display(),
+        arguments.candidate.display(),
+        crate::format::noun(changes.len(), "change")
+    );
+    output.push_str(&diff_lines(&changes));
     Ok(output)
 }
 
@@ -122,7 +138,7 @@ fn sweep(arguments: ProtocolSweepArgs) -> Result<String, Error> {
     })?;
     let step = sanitize(&arguments.step);
     let parameter = sanitize(&arguments.parameter);
-    let mut output = String::new();
+    let mut table = crate::format::Table::new(&["#", "value", "path"]);
     for (index, value) in arguments.values.iter().enumerate() {
         if !value.is_finite() {
             return Err(Error::invalid_hint(
@@ -138,9 +154,13 @@ fn sweep(arguments: ProtocolSweepArgs) -> Result<String, Error> {
             .output
             .join(format!("{step}-{parameter}-{index}.toml"));
         variant.write(&path)?;
-        output.push_str(&format!("variant {index} {value} {}\n", path.display()));
+        table.push([
+            index.to_string(),
+            value.to_string(),
+            path.display().to_string(),
+        ]);
     }
-    Ok(output)
+    Ok(table.render())
 }
 
 fn sanitize(value: &str) -> String {

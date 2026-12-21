@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::report::{BenchReport, Comparison, Thresholds, check};
+use crate::report::{BenchReport, CheckOutcome, Thresholds, check};
 
 const FORMAT: u32 = 1;
 
@@ -633,41 +633,75 @@ impl SuiteReport {
     }
 }
 
-pub fn check_suite(suite: &SuiteReport, thresholds: &Thresholds) -> Result<Comparison, String> {
+pub struct ScenarioCheck {
+    pub scenario: String,
+    pub outcome: CheckOutcome,
+}
+
+pub struct SuiteCheckOutcome {
+    pub scenarios: Vec<ScenarioCheck>,
+}
+
+impl SuiteCheckOutcome {
+    pub fn checked(&self) -> usize {
+        self.scenarios
+            .iter()
+            .map(|scenario| scenario.outcome.checked)
+            .sum()
+    }
+
+    pub fn failed(&self) -> usize {
+        self.scenarios
+            .iter()
+            .map(|scenario| scenario.outcome.failed())
+            .sum()
+    }
+
+    pub fn skipped(&self) -> usize {
+        self.scenarios
+            .iter()
+            .map(|scenario| scenario.outcome.skipped.len())
+            .sum()
+    }
+
+    pub fn ok(&self) -> bool {
+        self.failed() == 0
+    }
+}
+
+pub enum CheckedReport {
+    Single(CheckOutcome),
+    Suite(SuiteCheckOutcome),
+}
+
+pub fn check_suite(
+    suite: &SuiteReport,
+    thresholds: &Thresholds,
+) -> Result<SuiteCheckOutcome, String> {
     if suite.scenarios.is_empty() {
         return Err("the suite report holds no scenario".to_string());
     }
-    let mut lines = Vec::new();
-    let mut regressions = 0usize;
-    let mut compared = 0usize;
+    let mut scenarios = Vec::with_capacity(suite.scenarios.len());
     for scenario in &suite.scenarios {
-        let checked = check(&scenario.report, thresholds)
+        let outcome = check(&scenario.report, thresholds)
             .map_err(|error| format!("scenario {}: {error}", scenario.name))?;
-        for line in checked.lines() {
-            if line.starts_with("thresholds ") {
-                continue;
-            }
-            lines.push(format!("scenario {} {line}", scenario.name));
-        }
-        regressions += checked.regressions();
-        compared += checked.compared();
+        scenarios.push(ScenarioCheck {
+            scenario: scenario.name.clone(),
+            outcome,
+        });
     }
-    lines.push(format!(
-        "suite scenarios={} failed={regressions}",
-        suite.scenarios.len()
-    ));
-    Ok(Comparison::assembled(lines, regressions, compared))
+    Ok(SuiteCheckOutcome { scenarios })
 }
 
-pub fn check_text(text: &str, thresholds: &Thresholds) -> Result<Comparison, String> {
+pub fn check_text(text: &str, thresholds: &Thresholds) -> Result<CheckedReport, String> {
     let value = toml::from_str::<toml::Value>(text)
         .map_err(|error| format!("failed to parse benchmark report: {error}"))?;
     let suite = value.get("format").is_some() || value.get("scenario").is_some();
     if suite {
         let suite = SuiteReport::from_toml(text)?;
-        check_suite(&suite, thresholds)
+        Ok(CheckedReport::Suite(check_suite(&suite, thresholds)?))
     } else {
         let report = BenchReport::from_toml(text)?;
-        check(&report, thresholds)
+        Ok(CheckedReport::Single(check(&report, thresholds)?))
     }
 }

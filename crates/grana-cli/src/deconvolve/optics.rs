@@ -51,6 +51,29 @@ impl Channel {
             ),
         }
     }
+
+    pub(super) fn describe(&self, channel: u32, spacing: Spacing, planes: u32) -> String {
+        let bank = self.psf.bank(spacing, planes);
+        let layers = bank.layers();
+        let band = bank.band();
+        match self.params {
+            Some(params) => format!(
+                "channel {channel}: {} source, na {}, wavelength {} um, immersion {}, sample {}, depth {} um, {planes} planes, {}, band {band}",
+                self.source,
+                params.numerical_aperture(),
+                params.wavelength(),
+                params.immersion(),
+                params.sample(),
+                params.depth(),
+                crate::format::noun(layers as usize, "layer")
+            ),
+            None => format!(
+                "channel {channel}: {} source, {planes} planes, {}, band {band}",
+                self.source,
+                crate::format::noun(layers as usize, "layer")
+            ),
+        }
+    }
 }
 
 pub(super) type Table = BTreeMap<u32, Channel>;

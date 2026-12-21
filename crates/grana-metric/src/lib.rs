@@ -76,16 +76,4 @@ impl Metrics {
     pub fn evicted_bytes(&self) -> u64 {
         self.evicted_bytes
     }
-
-    pub fn event(&self) -> String {
-        format!(
-            "ms={:.1} mem_peak={} gpu_peak={} cache_hits={} retries={} evict_bytes={}",
-            self.elapsed_ms,
-            self.peak_memory_bytes,
-            self.peak_gpu_bytes,
-            self.cache_hits,
-            self.retries,
-            self.evicted_bytes
-        )
-    }
 }
