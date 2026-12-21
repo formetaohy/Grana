@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use grana_object::{SpotWeight, SpotWeightSampler};
 use grana_render::{Digest, SplatChunk, SplatGeometry, SplatLevel, SplatStyle};
-use grana_scene::{Item, ObjectSet, ObjectSetId, Scene, SelectionIndex};
+use grana_scene::{ObjectSet, ObjectSetId, Scene};
 
 use crate::spot::{self, Choice, Frame, LEVEL_COUNT};
 
@@ -525,17 +525,6 @@ fn stamp_of(words: &[u64]) -> u64 {
     let mut digest = Digest::new();
     for word in words {
         digest.mix(*word);
-    }
-    digest.finish()
-}
-
-pub(crate) fn selection_digest(index: &SelectionIndex, set: &ObjectSet) -> u64 {
-    let mut digest = Digest::new();
-    for held in index.in_set(set.id()) {
-        digest.mix(match held.item {
-            Item::Object(id) => u64::from(id.raw()) * 2,
-            Item::Track(id) => u64::from(id.raw()) * 2 + 1,
-        });
     }
     digest.finish()
 }

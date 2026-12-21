@@ -33,12 +33,11 @@ use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec,
     ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, ColumnKey, Criteria,
     Curation, DerivedSpec, DistanceProfileEntry, DistanceSpec, Drift, Drifts, ExternalColumn,
-    FilterRange, ItemState, LabelExport, LassoPath, LinearSpec, LocalizationSource, MaskFilter,
-    MeasureState, MorphProfile, ObjectAnchor, ObjectFrame, ObjectKind, ObjectParams, ObjectSetId,
-    ObjectSetKey, Operation, Presentation, Provenance, RatioSpec, Recipe, Registration,
-    RelationState, RestoreSpec, SceneState, SceneStateParts, Seeds, SelectionState, SetOperator,
-    SetState, SetStateParts, SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackEdit,
-    TrackStyle, Visibility,
+    FilterRange, LabelExport, LassoPath, LinearSpec, LocalizationSource, MaskFilter, MeasureState,
+    MorphProfile, ObjectAnchor, ObjectFrame, ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey,
+    Operation, Presentation, Provenance, RatioSpec, Recipe, Registration, RelationState,
+    RestoreSpec, SceneState, SceneStateParts, Seeds, SetOperator, SetState, SetStateParts,
+    SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
@@ -749,7 +748,6 @@ impl Decode for SceneState {
         let mask_radius = non_negative(reader.f32()?)?;
         let mask_filter = decode_mask_filter(reader)?;
         let time = reader.u32()?;
-        let selections = Vec::<SelectionState>::decode(reader)?;
         let sets = Vec::<SetState>::decode(reader)?;
         let coloc = ColocState::decode(reader)?;
         let drifts = Drifts::decode(reader)?;
@@ -775,7 +773,6 @@ impl Decode for SceneState {
             profiles,
             distance_profiles,
             time,
-            selections,
             sets,
             coloc,
             calibration,
@@ -837,27 +834,11 @@ fn decode_distance_bins(
 impl Decode for AnnotationState {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let entries = Vec::<Annotation>::decode(reader)?;
-        let selected = decode_index(reader)?;
-        if selected.is_some_and(|index| index >= entries.len()) {
-            return Err(FAULT_SHAPE);
-        }
         let mut counts = [0u32; 5];
         for count in &mut counts {
             *count = reader.u32()?;
         }
-        Ok(Self {
-            entries,
-            selected,
-            counts,
-        })
-    }
-}
-
-fn decode_index(reader: &mut Reader<'_>) -> Result<Option<usize>, &'static str> {
-    match reader.u8()? {
-        0 => Ok(None),
-        1 => Ok(Some(reader.count(0)?)),
-        _ => Err(FAULT_TAG),
+        Ok(Self { entries, counts })
     }
 }
 
@@ -1279,26 +1260,6 @@ impl Decode for Clip {
         }
         let offset = finite(reader.f32()?)?;
         Self::restore(normal, offset).ok_or(FAULT_VALUE)
-    }
-}
-
-impl Decode for SelectionState {
-    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        let set = reader.u64()?;
-        if set == 0 {
-            return Err(FAULT_VALUE);
-        }
-        Ok(Self::new(set, ItemState::decode(reader)?))
-    }
-}
-
-impl Decode for ItemState {
-    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        match reader.u8()? {
-            0 => Ok(Self::Object(decode_id(reader)?)),
-            1 => Ok(Self::Track(decode_track_id(reader)?)),
-            _ => Err(FAULT_SHAPE),
-        }
     }
 }
 

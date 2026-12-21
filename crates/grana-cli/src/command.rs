@@ -9,10 +9,9 @@ Output:
   writes: written path first, then optional indented facts.
   lists: aligned tables; empty lists print nothing.
   data: query prints csv, schema json, bench reports toml.
-  stderr: error <code> <message>, hint, note, warn.
+  stderr: error <code> <message>, hint, note, warn, progress.
   exit: 0 ok, 1 failed, 2 usage.
   dry-run: plan <op> <target> (<state>, <fingerprint>) and steps.
-  events: --events streams event <kind> key=value ...; --control answers control ok|error ...
   budgets: --gpu-budget <MiB>, --memory-budget <MiB>, --jobs <1..16>.
   artifacts: outputs carry a manifest; grana verify checks it.
 
@@ -52,7 +51,7 @@ pub(crate) enum Command {
     Query(QueryArgs),
     #[command(
         about = "Render a dataset or project to an image, figure, movie or frame sequence",
-        after_help = "Examples:\n  grana render data.ome.zarr out.png --width 1024 --frame 0\n  grana render data.ome.zarr movie.mp4 --resume --events"
+        after_help = "Examples:\n  grana render data.ome.zarr out.png --width 1024 --frame 0\n  grana render data.ome.zarr movie.mp4 --resume"
     )]
     Render(RenderArgs),
     #[command(
@@ -62,7 +61,7 @@ pub(crate) enum Command {
     Project(ProjectArgs),
     #[command(
         about = "Run an analysis protocol across datasets",
-        after_help = "Examples:\n  grana analyze protocol.toml datasets/ results/ --jobs 4\n  grana analyze protocol.toml datasets/ results/ --resume --events"
+        after_help = "Examples:\n  grana analyze protocol.toml datasets/ results/ --jobs 4\n  grana analyze protocol.toml datasets/ results/ --resume"
     )]
     Analyze(AnalyzeArgs),
     #[command(
@@ -80,7 +79,7 @@ pub(crate) enum Command {
     },
     #[command(
         about = "Stitch tiled images into an ome-zarr dataset",
-        after_help = "Examples:\n  grana stitch tiles/ stitched.ome.zarr 2x3 --channel 0\n  grana stitch tiles/ stitched.ome.zarr 2x3 --scene --resume --events"
+        after_help = "Examples:\n  grana stitch tiles/ stitched.ome.zarr 2x3 --channel 0\n  grana stitch tiles/ stitched.ome.zarr 2x3 --scene --resume"
     )]
     Stitch(StitchArgs),
     #[command(
@@ -152,18 +151,6 @@ pub(crate) struct ExecutionArgs {
         help = "Print the validated plan and fingerprint without writing"
     )]
     pub dry_run: bool,
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read control commands from stdin")]
-    pub control: bool,
-}
-
-#[derive(Args, Clone, Default)]
-pub(crate) struct StreamArgs {
-    #[arg(long, help = "Stream progress as line oriented events")]
-    pub events: bool,
-    #[arg(long, help = "Read control commands from stdin")]
-    pub control: bool,
 }
 
 #[derive(Args, Clone, Default)]
@@ -422,7 +409,7 @@ pub(crate) enum ProtocolCommand {
     )]
     Init(ProtocolInitArgs),
     #[command(
-        about = "Capture a protocol from a project or open document state",
+        about = "Capture a protocol from a project or dataset",
         after_help = "Example:\n  grana protocol capture project.grana --output protocol.toml"
     )]
     Capture(ProtocolCaptureArgs),
@@ -828,8 +815,6 @@ pub(crate) struct BenchRenderArgs {
         help = "Graphics memory budget in MiB; repeat or comma separate to sweep budgets"
     )]
     pub gpu_budget: Vec<u64>,
-    #[command(flatten)]
-    pub stream: StreamArgs,
     #[arg(long, help = "Destination report toml file; stdout when omitted")]
     pub output: Option<PathBuf>,
 }
@@ -848,8 +833,6 @@ pub(crate) struct BenchAnalyzeArgs {
         help = "Timed repetitions; later ones resume (at least 1)"
     )]
     pub repeats: usize,
-    #[command(flatten)]
-    pub stream: StreamArgs,
     #[arg(long, help = "Destination report toml file; stdout when omitted")]
     pub output: Option<PathBuf>,
     #[command(flatten)]
@@ -872,8 +855,6 @@ pub(crate) struct BenchStitchArgs {
         help = "Number of timed repetitions (at least 1)"
     )]
     pub repeats: usize,
-    #[command(flatten)]
-    pub stream: StreamArgs,
     #[arg(long, help = "Destination report toml file; stdout when omitted")]
     pub output: Option<PathBuf>,
 }
@@ -935,8 +916,6 @@ pub(crate) struct BenchSuiteArgs {
         help = "Write golden baselines and reference images from actual results"
     )]
     pub update_golden: bool,
-    #[command(flatten)]
-    pub stream: StreamArgs,
 }
 
 #[derive(Args)]

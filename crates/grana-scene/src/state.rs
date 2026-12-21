@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use grana_display::Shading;
 use grana_measure::{Grouping, ObjectColoc};
-use grana_object::{ObjectId, ObjectIds, RelationFrame, TrackId, TrackSet};
+use grana_object::{ObjectIds, RelationFrame, TrackSet};
 use grana_volume::{
     CalibrationOrigin, ChannelInfo, Clip, Intensity, Projection, Region, TransferFunction,
 };
@@ -26,7 +26,7 @@ use crate::object_set::{ObjectSetId, Visibility};
 use crate::provenance::Provenance;
 use crate::registration::Registration;
 use crate::revision::Revision;
-use crate::scene::{Item, Scene, Selection};
+use crate::scene::Scene;
 use crate::seed::Seeds;
 use crate::validate::SceneShape;
 use grana_display::{ColorState, Material};
@@ -52,7 +52,6 @@ pub struct SceneState {
     profiles: Vec<MorphProfile>,
     distance_profiles: Vec<DistanceProfileEntry>,
     time: u32,
-    selections: Vec<SelectionState>,
     sets: Vec<SetState>,
     coloc: ColocState,
     calibration: CalibrationOrigin,
@@ -76,7 +75,6 @@ pub struct SceneStateParts {
     pub profiles: Vec<MorphProfile>,
     pub distance_profiles: Vec<DistanceProfileEntry>,
     pub time: u32,
-    pub selections: Vec<SelectionState>,
     pub sets: Vec<SetState>,
     pub coloc: ColocState,
     pub calibration: CalibrationOrigin,
@@ -101,7 +99,6 @@ impl SceneState {
             profiles,
             distance_profiles,
             time,
-            selections,
             sets,
             coloc,
             calibration,
@@ -123,7 +120,6 @@ impl SceneState {
             profiles,
             distance_profiles,
             time,
-            selections,
             sets,
             coloc,
             calibration,
@@ -194,10 +190,6 @@ impl SceneState {
         self.time
     }
 
-    pub fn selections(&self) -> &[SelectionState] {
-        &self.selections
-    }
-
     pub fn sets(&self) -> &[SetState] {
         &self.sets
     }
@@ -228,7 +220,6 @@ impl SceneState {
             profiles: self.profiles,
             distance_profiles: self.distance_profiles,
             time: self.time,
-            selections: self.selections,
             sets: self.sets,
             coloc: self.coloc,
             calibration: self.calibration,
@@ -315,32 +306,6 @@ impl ChannelState {
     pub fn transfer(&self) -> Option<&TransferFunction> {
         self.transfer.as_ref()
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SelectionState {
-    set: u64,
-    item: ItemState,
-}
-
-impl SelectionState {
-    pub fn new(set: u64, item: ItemState) -> Self {
-        Self { set, item }
-    }
-
-    pub fn set(&self) -> u64 {
-        self.set
-    }
-
-    pub fn item(&self) -> ItemState {
-        self.item
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ItemState {
-    Object(ObjectId),
-    Track(TrackId),
 }
 
 #[derive(Debug, PartialEq)]
@@ -780,19 +745,6 @@ impl Scene {
             profiles: self.profiles.state(),
             distance_profiles: self.distance_profiles.state(),
             time: self.time(),
-            selections: self
-                .selections()
-                .iter()
-                .map(|selection| {
-                    SelectionState::new(
-                        selection.set.raw(),
-                        match selection.item {
-                            Item::Object(index) => ItemState::Object(index),
-                            Item::Track(track) => ItemState::Track(track),
-                        },
-                    )
-                })
-                .collect(),
             sets: self.objects.iter().map(|set| set.state()).collect(),
             coloc: self.coloc.state(),
             calibration: self.calibration_origin(),
@@ -959,20 +911,6 @@ impl Scene {
         self.coloc
             .restore(state.coloc, self.channels.len(), self.frame_count(), mask);
         self.set_time(state.time);
-        self.select_many(
-            state
-                .selections
-                .into_iter()
-                .map(|selection| Selection {
-                    set: ObjectSetId::new(selection.set()),
-                    item: match selection.item() {
-                        ItemState::Object(index) => Item::Object(index),
-                        ItemState::Track(track) => Item::Track(track),
-                    },
-                })
-                .collect(),
-        );
-        self.validate_selections();
         self.sync_masks();
         let mut cache = self.table_cache.lock_or_reset(|cache| cache.clear());
         cache.clear();
@@ -1207,26 +1145,6 @@ impl Scene {
         hash = mix(hash, self.registration().digest());
         hash = mix(hash, self.coloc.revision().raw());
         hash
-    }
-
-    pub(crate) fn validate_selections(&mut self) {
-        let held = self.selections.len();
-        let objects = &self.objects;
-        self.selections.retain(|selection| {
-            objects
-                .get(selection.set)
-                .is_some_and(|set| match selection.item {
-                    Item::Object(id) => (0..set.frame_count())
-                        .filter_map(|time| set.frame_handle(time))
-                        .any(|frame| frame.index_of(id).is_some()),
-                    Item::Track(track) => set
-                        .tracks()
-                        .is_some_and(|layer| layer.set().contains(track)),
-                })
-        });
-        if self.selections.len() != held {
-            self.bump_selections();
-        }
     }
 }
 

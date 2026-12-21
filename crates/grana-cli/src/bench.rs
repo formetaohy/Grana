@@ -9,7 +9,6 @@ use grana_bench::{
     PlateLayout, Projection as SuiteProjection, RenderScenario, S3Scenario, Scenario,
     StitchScenario, Suite, SuiteCheckOutcome, SuiteReport, Thresholds, Transport,
 };
-use grana_event::{Control as Input, Event, Stage, Stream};
 use grana_pipeline::{Batch, BatchEvent, BatchPoll, Outcome, Plan, discover};
 use grana_protocol::Protocol;
 use grana_quality::{golden, image, preview};
@@ -18,7 +17,7 @@ use grana_sync::Cancel;
 use crate::command::{
     BenchAnalyzeArgs, BenchBaselineCommand, BenchCheckArgs, BenchCommand, BenchCompareArgs,
     BenchRenderArgs, BenchStitchArgs, BenchSuiteArgs, ConventionArg, JobArgs, PlateLayoutArg,
-    ProjectionArg, StreamArgs,
+    ProjectionArg,
 };
 use crate::format::Table;
 use crate::{Code, Error};
@@ -128,37 +127,6 @@ fn cancelled() -> Error {
     Error::failed("cancelled").coded(Code::Cancelled)
 }
 
-fn abort_error(mut stream: Stream, input: &mut Input, error: Error) -> Error {
-    let cancelled = input.cancelled();
-    let detail = error.to_string();
-    if cancelled {
-        stream.done(true);
-    } else {
-        stream.failed(&detail);
-    }
-    match error {
-        Error::Failed { code, .. } => match stream.streaming() {
-            true => Error::failed(detail).coded(code),
-            false => Error::failed_with(detail, stream.finish()).coded(code),
-        },
-        other => other,
-    }
-}
-
-fn finished(
-    mut stream: Stream,
-    report: &BenchReport,
-    output: Option<PathBuf>,
-) -> Result<String, Error> {
-    let result = emit(report, output)?;
-    if stream.streaming() {
-        stream.line(result);
-        Ok(stream.finish())
-    } else {
-        Ok(result)
-    }
-}
-
 pub(crate) fn run(command: BenchCommand) -> Result<String, Error> {
     match command {
         BenchCommand::Render(arguments) => render(arguments),
@@ -198,23 +166,9 @@ fn validate_render(arguments: &BenchRenderArgs) -> Result<Vec<Option<u64>>, Erro
 }
 
 fn render(arguments: BenchRenderArgs) -> Result<String, Error> {
-    let mut stream = Stream::new(arguments.stream.events, arguments.stream.control);
-    let mut input = Input::new(arguments.stream.control, Cancel::new());
-    stream.start("bench-render", &arguments.input);
-    match render_report(
-        &arguments,
-        &mut stream,
-        &mut input,
-        "render.png",
-        None,
-        None,
-    ) {
-        Ok(report) => {
-            stream.done(false);
-            finished(stream, &report, arguments.output)
-        }
-        Err(error) => Err(abort_error(stream, &mut input, error)),
-    }
+    let output = arguments.output.clone();
+    let report = render_report(&arguments, "render.png", None, None)?;
+    emit(&report, output)
 }
 
 fn append_preview_metrics(
@@ -343,8 +297,6 @@ fn output_orientation(path: &Path) -> Result<Option<String>, Error> {
 
 fn render_report(
     arguments: &BenchRenderArgs,
-    stream: &mut Stream,
-    input: &mut Input,
     output_name: &str,
     reference: Option<&Path>,
     update_reference: Option<&Path>,
@@ -356,17 +308,14 @@ fn render_report(
     let total = budgets.len() * arguments.repeats;
     let scratch = Scratch::new("render")?;
     let mut report = BenchReport::new("render", arguments.input.clone(), total);
+    let mut progress = crate::progress::Progress::new();
     let mut ordinal = 0usize;
     for budget in budgets {
         let budget_bytes =
             crate::resources::mib_bytes(budget, "--gpu-budget", "pass --gpu-budget 512")?;
         for index in 0..arguments.repeats {
             ordinal += 1;
-            input.poll_cancel(stream);
-            if input.cancelled() {
-                return Err(cancelled());
-            }
-            stream.stage_detail(Stage::Render, format!("{} {}", ordinal, total));
+            progress.update("bench render", ordinal, total);
             let repeat = scratch.path().join(format!("run-{ordinal}"));
             std::fs::create_dir_all(&repeat)
                 .map_err(|error| Error::failed(format!("failed to prepare the render: {error}")))?;
@@ -399,22 +348,21 @@ fn render_report(
                 await_identity: true,
             };
             let started = Instant::now();
-            let (rendered, metrics) =
-                match crate::render::run_measured_with(&request, stream, input) {
-                    Ok(crate::render::RenderRun::Rendered { path, metrics, .. }) => (path, metrics),
-                    Ok(_) => return Err(Error::failed("the benchmark render returned no metrics")),
-                    Err(fault) => {
-                        if fault == grana_fault::Fault::Cancelled || input.cancelled() {
-                            return Err(cancelled());
-                        }
-                        return Err(Error::failed(fault.to_string())
-                            .coded(crate::recovery::fault_code(&fault))
-                            .with_hint(crate::recovery::fault_hint(
-                                crate::recovery::Command::Render,
-                                &fault,
-                            )));
+            let (rendered, metrics) = match crate::render::run_measured_with(&request) {
+                Ok(crate::render::RenderRun::Rendered { path, metrics, .. }) => (path, metrics),
+                Ok(_) => return Err(Error::failed("the benchmark render returned no metrics")),
+                Err(fault) => {
+                    if fault == grana_fault::Fault::Cancelled {
+                        return Err(cancelled());
                     }
-                };
+                    return Err(Error::failed(fault.to_string())
+                        .coded(crate::recovery::fault_code(&fault))
+                        .with_hint(crate::recovery::fault_hint(
+                            crate::recovery::Command::Render,
+                            &fault,
+                        )));
+                }
+            };
             let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
             let label = match (matrix, budget) {
                 (true, Some(mib)) => format!("run-{}-budget-{mib}", index + 1),
@@ -496,29 +444,20 @@ fn render_report(
                 append_preview_metrics(&mut run, &rendered, reference)?;
             }
             report.push(run);
-            stream.progress("bench", ordinal, total);
         }
     }
+    progress.finish();
     Ok(report)
 }
 
 fn analyze(arguments: BenchAnalyzeArgs) -> Result<String, Error> {
-    let mut stream = Stream::new(arguments.stream.events, arguments.stream.control);
-    let mut input = Input::new(arguments.stream.control, Cancel::new());
-    stream.start("bench-analyze", arguments.protocol.display());
-    match analyze_report(&arguments, &mut stream, &mut input, None, None, None, None) {
-        Ok(report) => {
-            stream.done(false);
-            finished(stream, &report, arguments.output)
-        }
-        Err(error) => Err(abort_error(stream, &mut input, error)),
-    }
+    let output = arguments.output.clone();
+    let report = analyze_report(&arguments, None, None, None, None)?;
+    emit(&report, output)
 }
 
 fn analyze_report(
     arguments: &BenchAnalyzeArgs,
-    stream: &mut Stream,
-    input: &mut Input,
     golden: Option<&golden::Golden>,
     reference: Option<(&Path, &str)>,
     update_golden: Option<&Path>,
@@ -582,16 +521,11 @@ fn analyze_report(
     );
     let mut active_golden = golden.cloned();
     for index in 0..arguments.repeats {
-        input.poll_cancel(stream);
-        if input.cancelled() {
-            return Err(cancelled());
-        }
         let label = if index == 0 {
             "cold".to_string()
         } else {
             format!("warm-{}", index)
         };
-        stream.stage_detail(Stage::Analyze, &label);
         let started = Instant::now();
         let running = Batch::start(Plan {
             protocol: protocol.clone(),
@@ -612,7 +546,6 @@ fn analyze_report(
             capture: Some(Arc::new(crate::capture::OfflineCapture::new())),
             clock: grana_pipeline::Clock::default(),
         });
-        let control = running.control();
         let mut objects = 0usize;
         let mut resumed = 0usize;
         let mut failed = 0usize;
@@ -621,10 +554,6 @@ fn analyze_report(
         let mut requested = 0u64;
         let mut blocks = 0u64;
         let cancelled_run = loop {
-            input.poll_cancel(stream);
-            if input.cancelled() {
-                control.cancel();
-            }
             match running.poll() {
                 BatchPoll::Event(event) => match event {
                     BatchEvent::Dataset { outcome, .. } => match outcome {
@@ -644,7 +573,6 @@ fn analyze_report(
                                 requested += decode.requested_bytes;
                                 blocks += decode.blocks;
                             }
-                            stream.progress("analyze", completed, dataset_count);
                         }
                         Outcome::Failed { .. } => failed += 1,
                     },
@@ -660,7 +588,7 @@ fn analyze_report(
                 }
             }
         };
-        if cancelled_run || input.cancelled() {
+        if cancelled_run {
             return Err(cancelled());
         }
         let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
@@ -731,28 +659,18 @@ fn analyze_report(
                 "the benchmark batch failed on {failed} dataset(s)"
             )));
         }
-        stream.progress("bench", index + 1, arguments.repeats);
     }
     Ok(report)
 }
 
 fn stitch(arguments: BenchStitchArgs) -> Result<String, Error> {
-    let mut stream = Stream::new(arguments.stream.events, arguments.stream.control);
-    let mut input = Input::new(arguments.stream.control, Cancel::new());
-    stream.start("bench-stitch", &arguments.folder);
-    match stitch_report(&arguments, &mut stream, &mut input, false, None, None) {
-        Ok(report) => {
-            stream.done(false);
-            finished(stream, &report, arguments.output)
-        }
-        Err(error) => Err(abort_error(stream, &mut input, error)),
-    }
+    let output = arguments.output.clone();
+    let report = stitch_report(&arguments, false, None, None)?;
+    emit(&report, output)
 }
 
 fn stitch_report(
     arguments: &BenchStitchArgs,
-    stream: &mut Stream,
-    input: &mut Input,
     scene_output: bool,
     reference: Option<&Path>,
     update_reference: Option<&Path>,
@@ -811,15 +729,9 @@ fn stitch_report(
         format!("{} {}", arguments.folder, arguments.grid),
         arguments.repeats,
     );
+    let mut progress = crate::progress::Progress::new();
     for index in 0..arguments.repeats {
-        input.poll_cancel(stream);
-        if input.cancelled() {
-            return Err(cancelled());
-        }
-        stream.stage_detail(
-            Stage::Render,
-            format!("{} {}", index + 1, arguments.repeats),
-        );
+        progress.update("bench stitch", index + 1, arguments.repeats);
         let scratch = Scratch::new("stitch")?;
         let output = scratch.path().join("stitched.ome.zarr");
         let request = grana_stitch::Request {
@@ -832,29 +744,11 @@ fn stitch_report(
             scene: scene_output,
         };
         let started = Instant::now();
-        let cancel = input.cancel().clone();
-        let mut current = None;
-        let mut progress = |stage: grana_stitch::Stage, done: usize, total: usize| {
-            input.poll_cancel(stream);
-            if current != Some(stage) {
-                current = Some(stage);
-                stream.stage(match stage {
-                    grana_stitch::Stage::Prepare => Stage::Prepare,
-                    grana_stitch::Stage::Register => Stage::Register,
-                    grana_stitch::Stage::Restore => Stage::Restore,
-                    grana_stitch::Stage::Write => Stage::Write,
-                });
-            }
-            stream.progress(stage.name(), done, total);
-        };
-        let summary = grana_stitch::stitch(&request, &cancel, &mut progress);
-        drop(progress);
+        let cancel = Cancel::new();
+        let summary = grana_stitch::stitch(&request, &cancel, &mut |_, _, _| {});
         let summary = match summary {
             Ok(summary) => summary,
             Err(error) => {
-                if cancel.cancelled() {
-                    return Err(cancelled());
-                }
                 let detail = format!("the stitch failed: {error}");
                 return Err(Error::hinted(
                     detail.clone(),
@@ -863,10 +757,6 @@ fn stitch_report(
                 .coded(crate::recovery::text_code(&detail)));
             }
         };
-        input.poll_cancel(stream);
-        if cancel.cancelled() {
-            return Err(cancelled());
-        }
         let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
         let mut run = BenchRun::new(format!("run-{}", index + 1));
         run.lower("wall_ms", wall_ms, "ms");
@@ -953,7 +843,7 @@ fn stitch_report(
                 dry_run: false,
                 await_identity: true,
             };
-            match crate::render::run_measured_with(&render, stream, input) {
+            match crate::render::run_measured_with(&render) {
                 Ok(crate::render::RenderRun::Rendered { path: rendered, .. }) => {
                     if let Some(target) = update_reference
                         && index == 0
@@ -979,8 +869,8 @@ fn stitch_report(
             }
         }
         report.push(run);
-        stream.progress("bench", index + 1, arguments.repeats);
     }
+    progress.finish();
     Ok(report)
 }
 
@@ -1007,8 +897,6 @@ fn resolve_local(base: &Path, path: &Path) -> PathBuf {
 fn render_scenario(
     scenario: &RenderScenario,
     base: &Path,
-    stream: &mut Stream,
-    input: &mut Input,
     update_golden: bool,
 ) -> Result<BenchReport, Error> {
     let mut budgets = Vec::new();
@@ -1067,7 +955,6 @@ fn render_scenario(
             .map(|path| resolve_local(base, path)),
         repeats: scenario.repeats,
         gpu_budget: budgets,
-        stream: StreamArgs::default(),
         output: None,
     };
     let reference = scenario
@@ -1077,8 +964,6 @@ fn render_scenario(
     let output = scenario.output.as_deref().unwrap_or("render.png");
     let mut report = render_report(
         &arguments,
-        stream,
-        input,
         output,
         reference.as_deref(),
         if update_golden {
@@ -1102,8 +987,6 @@ fn render_scenario(
 fn analyze_scenario(
     scenario: &AnalyzeScenario,
     base: &Path,
-    stream: &mut Stream,
-    input: &mut Input,
     update_golden: bool,
 ) -> Result<BenchReport, Error> {
     let datasets = resolve_text(base, &scenario.datasets);
@@ -1114,7 +997,6 @@ fn analyze_scenario(
             jobs: scenario.jobs,
         },
         repeats: scenario.repeats,
-        stream: StreamArgs::default(),
         output: None,
         selection: crate::command::SelectionArgs {
             group: scenario.group.clone(),
@@ -1147,8 +1029,6 @@ fn analyze_scenario(
     });
     let mut report = analyze_report(
         &arguments,
-        stream,
-        input,
         golden.as_ref(),
         reference
             .as_ref()
@@ -1173,8 +1053,6 @@ fn analyze_scenario(
 fn stitch_scenario(
     scenario: &StitchScenario,
     base: &Path,
-    stream: &mut Stream,
-    input: &mut Input,
     update_golden: bool,
 ) -> Result<BenchReport, Error> {
     let arguments = BenchStitchArgs {
@@ -1183,7 +1061,6 @@ fn stitch_scenario(
         channel: scenario.channel,
         series: scenario.series,
         repeats: scenario.repeats,
-        stream: StreamArgs::default(),
         output: None,
     };
     let reference = scenario
@@ -1192,8 +1069,6 @@ fn stitch_scenario(
         .map(|path| resolve_local(base, path));
     stitch_report(
         &arguments,
-        stream,
-        input,
         scenario.scene,
         reference.as_deref(),
         if update_golden {
@@ -1204,15 +1079,7 @@ fn stitch_scenario(
     )
 }
 
-fn cache_scenario(
-    scenario: &CacheScenario,
-    stream: &mut Stream,
-    input: &mut Input,
-) -> Result<BenchReport, Error> {
-    input.poll_cancel(stream);
-    if input.cancelled() {
-        return Err(cancelled());
-    }
+fn cache_scenario(scenario: &CacheScenario) -> Result<BenchReport, Error> {
     grana_bench::run_cache(scenario).map_err(Error::failed)
 }
 
@@ -1226,16 +1093,7 @@ fn local_input(base: &Path, value: &str, scenario: &str) -> Result<PathBuf, Erro
     Ok(resolve_local(base, Path::new(value)))
 }
 
-fn http_cache_scenario(
-    scenario: &HttpCacheScenario,
-    base: &Path,
-    stream: &mut Stream,
-    input: &mut Input,
-) -> Result<BenchReport, Error> {
-    input.poll_cancel(stream);
-    if input.cancelled() {
-        return Err(cancelled());
-    }
+fn http_cache_scenario(scenario: &HttpCacheScenario, base: &Path) -> Result<BenchReport, Error> {
     let path = local_input(base, &scenario.input, &scenario.name)?;
     let executable = std::env::current_exe().ok();
     grana_bench::run_http_cache(scenario, &path, executable.as_deref()).map_err(Error::failed)
@@ -1288,8 +1146,6 @@ fn s3_repeat(
     root: &Path,
     bucket: &str,
     prefix: &str,
-    stream: &mut Stream,
-    input: &mut Input,
 ) -> Result<BenchRun, Error> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1377,10 +1233,9 @@ fn s3_repeat(
         params: None,
         repeats: 1,
         gpu_budget: Vec::new(),
-        stream: StreamArgs::default(),
         output: None,
     };
-    let render_ok = match render_report(&arguments, stream, input, "render.png", None, None) {
+    let render_ok = match render_report(&arguments, "render.png", None, None) {
         Ok(_) => 1u64,
         Err(error) => return Err(error),
     };
@@ -1409,16 +1264,7 @@ fn s3_repeat(
     Ok(run)
 }
 
-fn s3_scenario(
-    scenario: &S3Scenario,
-    base: &Path,
-    stream: &mut Stream,
-    input: &mut Input,
-) -> Result<BenchReport, Error> {
-    input.poll_cancel(stream);
-    if input.cancelled() {
-        return Err(cancelled());
-    }
+fn s3_scenario(scenario: &S3Scenario, base: &Path) -> Result<BenchReport, Error> {
     let root = local_input(base, &scenario.input, &scenario.name)?;
     if !root.is_dir() {
         return Err(Error::invalid_hint(
@@ -1437,11 +1283,7 @@ fn s3_scenario(
     let prefix = "dataset";
     let mut report = BenchReport::new("s3", format!("s3://{bucket}/{prefix}"), scenario.repeats);
     for repeat in 0..scenario.repeats {
-        input.poll_cancel(stream);
-        if input.cancelled() {
-            return Err(cancelled());
-        }
-        let mut run = s3_repeat(scenario, &root, &bucket, prefix, stream, input)?;
+        let mut run = s3_repeat(scenario, &root, &bucket, prefix)?;
         run.label = format!("run-{}", repeat + 1);
         report.push(run);
     }
@@ -1495,69 +1337,32 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
             .unwrap_or("suite")
             .to_string()
     });
-    let mut stream = Stream::new(arguments.stream.events, arguments.stream.control);
-    let mut input = Input::new(arguments.stream.control, Cancel::new());
-    stream.start("bench-suite", arguments.manifest.display());
     let total = suite.scenarios.len();
     let mut report = SuiteReport::new(name);
     let mut updated = Vec::new();
+    let mut progress = crate::progress::Progress::new();
     for (index, scenario) in suite.scenarios.iter().enumerate() {
-        input.poll_cancel(&mut stream);
-        if input.cancelled() {
-            return Err(abort_error(stream, &mut input, cancelled()));
-        }
-        stream.emit(
-            Event::new("step")
-                .field("stage", "scenario")
-                .field("index", index + 1)
-                .field("total", total)
-                .field("name", scenario.name()),
-        );
+        progress.update("bench suite", index + 1, total);
         let cache = Scratch::new("suite-cache")?;
         let _cache_env = CacheEnv::isolate(cache.path());
         let outcome = match scenario {
-            Scenario::Render(render) => render_scenario(
-                render,
-                &base,
-                &mut stream,
-                &mut input,
-                arguments.update_golden,
-            ),
-            Scenario::Analyze(analyze) => analyze_scenario(
-                analyze,
-                &base,
-                &mut stream,
-                &mut input,
-                arguments.update_golden,
-            ),
-            Scenario::Stitch(stitch) => stitch_scenario(
-                stitch,
-                &base,
-                &mut stream,
-                &mut input,
-                arguments.update_golden,
-            ),
-            Scenario::Deconvolve(deconvolve) => {
-                deconvolve_scenario(deconvolve, &base, &mut stream, &mut input)
-            }
-            Scenario::Cache(cache) => cache_scenario(cache, &mut stream, &mut input),
-            Scenario::HttpCache(cache) => {
-                http_cache_scenario(cache, &base, &mut stream, &mut input)
-            }
-            Scenario::S3(s3) => s3_scenario(s3, &base, &mut stream, &mut input),
+            Scenario::Render(render) => render_scenario(render, &base, arguments.update_golden),
+            Scenario::Analyze(analyze) => analyze_scenario(analyze, &base, arguments.update_golden),
+            Scenario::Stitch(stitch) => stitch_scenario(stitch, &base, arguments.update_golden),
+            Scenario::Deconvolve(deconvolve) => deconvolve_scenario(deconvolve, &base),
+            Scenario::Cache(cache) => cache_scenario(cache),
+            Scenario::HttpCache(cache) => http_cache_scenario(cache, &base),
+            Scenario::S3(s3) => s3_scenario(s3, &base),
         };
-        let scenario_report = match outcome {
-            Ok(report) => report,
-            Err(error) => return Err(abort_error(stream, &mut input, error)),
-        };
+        let scenario_report = outcome?;
         report.push(scenario.name(), scenario_report);
         if arguments.update_golden
             && let Some(path) = scenario_baseline(scenario, &base)
         {
             updated.push(path);
         }
-        stream.progress("suite", index + 1, total);
     }
+    progress.finish();
     let mut text = report
         .to_toml()
         .map_err(|detail| Error::failed(detail).coded(Code::Failed))?;
@@ -1575,12 +1380,10 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
         let outcome = match grana_bench::check_suite(&report, thresholds) {
             Ok(outcome) => outcome,
             Err(detail) => {
-                return Err(abort_error(
-                    stream,
-                    &mut input,
+                return Err(
                     Error::hinted(detail, "fix the thresholds toml or suite reports")
                         .coded(Code::Input),
-                ));
+                );
             }
         };
         if !outcome.ok() {
@@ -1594,24 +1397,13 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
         }
     };
     if let Some(detail) = failure {
-        stream.failed(&detail);
-        if stream.streaming() {
-            stream.line(output);
-            return Err(Error::failed(detail).coded(Code::Check));
-        }
         return Err(Error::failed_with(detail, output)
             .coded(Code::Check)
             .with_hint(Some(
                 "adjust the scenario or thresholds, then rerun grana bench check",
             )));
     }
-    stream.done(false);
-    if stream.streaming() {
-        stream.line(output);
-        Ok(stream.finish())
-    } else {
-        Ok(output)
-    }
+    Ok(output)
 }
 
 fn compare(arguments: BenchCompareArgs) -> Result<String, Error> {
@@ -1923,16 +1715,7 @@ fn scenario_updatable(scenario: &Scenario) -> bool {
     )
 }
 
-fn deconvolve_scenario(
-    scenario: &DeconvolveScenario,
-    base: &Path,
-    stream: &mut Stream,
-    input: &mut Input,
-) -> Result<BenchReport, Error> {
-    input.poll_cancel(stream);
-    if input.cancelled() {
-        return Err(cancelled());
-    }
+fn deconvolve_scenario(scenario: &DeconvolveScenario, base: &Path) -> Result<BenchReport, Error> {
     let scratch = Scratch::new("deconvolve")?;
     let xml = resolve_local(base, Path::new(&scenario.xml));
     let output = scratch.path().join(if scenario.scene {
@@ -1944,11 +1727,7 @@ fn deconvolve_scenario(
         Error::failed(format!("failed to locate the grana executable: {error}"))
     })?;
     let mut command = Command::new(executable);
-    command
-        .arg("deconvolve")
-        .arg(&xml)
-        .arg(&output)
-        .arg("--events");
+    command.arg("deconvolve").arg(&xml).arg(&output);
     for value in &scenario.channel {
         command.arg("--channel").arg(value);
     }
@@ -2011,26 +1790,22 @@ fn deconvolve_scenario(
         )));
     }
     let stdout = String::from_utf8_lossy(&completed.stdout);
-    let lines: Vec<&str> = stdout.lines().collect();
-    let optics: Vec<&str> = lines
-        .iter()
-        .copied()
-        .filter(|line| line.starts_with("event optics "))
+    let stderr = String::from_utf8_lossy(&completed.stderr);
+    let optics: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("optics "))
         .collect();
-    let chunk_lines: Vec<&str> = lines
-        .iter()
-        .copied()
-        .filter(|line| line.starts_with("event chunk "))
-        .collect();
-    let chunks = chunk_lines.len();
-    let budget_fields = chunk_lines.iter().all(|line| line.contains("budget="));
-    let budget_shrinks = lines
-        .iter()
-        .filter(|line| line.starts_with("event budget ") && line.contains("action=shrink"))
-        .count();
-    let failed_events = lines
-        .iter()
-        .filter(|line| line.starts_with("event failed "))
+    let chunks = stdout
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("chunks ")
+                .and_then(|value| value.parse::<usize>().ok())
+        })
+        .unwrap_or(0);
+    let budget_shrinks = stderr
+        .lines()
+        .filter(|line| line.starts_with("warn deconvolve channel ") && line.contains(" shrunk "))
         .count();
     let missing = scenario
         .expect_optics
@@ -2038,10 +1813,7 @@ fn deconvolve_scenario(
         .filter(|expected| !optics.iter().any(|line| line.contains(expected.as_str())))
         .collect::<Vec<_>>();
     let optics_ok = missing.is_empty() && !optics.is_empty();
-    let budget_ok = chunks > 0
-        && budget_fields
-        && budget_shrinks >= scenario.expect_budget_shrinks
-        && failed_events == 0;
+    let budget_ok = chunks > 0 && budget_shrinks >= scenario.expect_budget_shrinks;
     let mut run = BenchRun::new("run-1");
     run.lower("wall_ms", wall_ms, "ms");
     run.higher("event_optics", optics.len() as f64, "events");

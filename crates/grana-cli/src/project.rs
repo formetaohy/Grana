@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use grana_display::{Camera, OutputSize};
-use grana_event::{Control as Input, Event, Stage, Stream};
 use grana_project::ViewState;
 use grana_workspace::Workspace;
 
@@ -9,29 +8,7 @@ use crate::command::ProjectArgs;
 use crate::{Code, Error};
 
 pub(crate) fn run(arguments: ProjectArgs) -> Result<String, Error> {
-    let events = arguments.execution.events;
-    let control = arguments.execution.control;
-    let mut stream = Stream::new(events, control);
-    let mut input = Input::new(control, grana_sync::Cancel::new());
-    match execute(arguments, &mut stream, &mut input) {
-        Ok(output) => {
-            stream.done(false);
-            stream.line(output);
-            Ok(stream.finish())
-        }
-        Err(error) => {
-            input.poll_cancel(&mut stream);
-            if input.cancelled() {
-                stream.done(true);
-            } else {
-                stream.failed(&error);
-            }
-            let detail = error.to_string();
-            let streaming = stream.streaming();
-            let output = stream.finish();
-            Err(error.streamed(detail, output, streaming))
-        }
-    }
+    execute(arguments)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -51,12 +28,7 @@ fn checkpoint_directory(output: &Path) -> PathBuf {
     output.with_file_name(format!(".{stem}.checkpoint"))
 }
 
-fn execute(
-    arguments: ProjectArgs,
-    stream: &mut Stream,
-    input: &mut Input,
-) -> Result<String, Error> {
-    stream.start("project", &arguments.input);
+fn execute(arguments: ProjectArgs) -> Result<String, Error> {
     let output = arguments.output;
     if !grana_project::is_project(&output) {
         return Err(Error::invalid_hint(
@@ -163,7 +135,6 @@ fn execute(
         preview = preview.step("recipe", format!("{} {label}", position + 1));
     }
     preview = preview.step("save", format!("project {}", output.display()));
-    stream.emit(crate::plan::event(&preview));
     if arguments.execution.dry_run {
         return Ok(crate::plan::dry_run(&preview));
     }
@@ -181,7 +152,8 @@ fn execute(
             .coded(Code::Output)
         })?;
     }
-    let cancel = input.cancel().clone();
+    let cancel = grana_sync::Cancel::new();
+    let mut progress = crate::progress::Progress::new();
     let mut checkpoint =
         grana_checkpoint::Checkpoint::open(&directory, &directory, &fingerprint, arguments.resume)
             .map_err(|error| Error::failed(error.to_string()).coded(Code::Conflict))?;
@@ -202,46 +174,35 @@ fn execute(
         .coded(Code::Conflict));
     }
     let start = resume_file.as_ref().map_or(start, |(steps, _)| *steps);
-    let mut workspace =
-        if let Some((steps, path)) = resume_file {
-            stream.emit(Event::new("resumed").field("count", steps));
-            stream.stage(Stage::Open);
-            let loaded = crate::open::open_cancelled(&path.to_string_lossy(), 0, &cancel).map_err(
-                |fault| {
-                    let code = crate::recovery::fault_code(&fault);
-                    Error::failed(fault.to_string()).coded(code).with_hint(
-                        crate::recovery::fault_hint(crate::recovery::Command::Project, &fault),
-                    )
-                },
-            )?;
-            input.poll_cancel(stream);
-            if cancel.cancelled() {
-                return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
-            }
-            loaded
-        } else {
-            stream.stage(Stage::Open);
-            let (group, selection) = crate::selection::resolve(arguments.selection)?;
-            let loaded =
-                crate::open::open_cancelled_selected(
-                    &arguments.input,
-                    series,
-                    group.as_deref(),
-                    &selection,
-                    &cancel,
-                )
-                .map_err(|fault| {
-                    let code = crate::recovery::fault_code(&fault);
-                    Error::failed(fault.to_string()).coded(code).with_hint(
-                        crate::recovery::fault_hint(crate::recovery::Command::Project, &fault),
-                    )
-                })?;
-            input.poll_cancel(stream);
-            if cancel.cancelled() {
-                return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
-            }
-            loaded
-        };
+    let mut workspace = if let Some((_, path)) = resume_file {
+        crate::open::open_cancelled(&path.to_string_lossy(), 0, &cancel).map_err(|fault| {
+            let code = crate::recovery::fault_code(&fault);
+            Error::failed(fault.to_string())
+                .coded(code)
+                .with_hint(crate::recovery::fault_hint(
+                    crate::recovery::Command::Project,
+                    &fault,
+                ))
+        })?
+    } else {
+        let (group, selection) = crate::selection::resolve(arguments.selection)?;
+        crate::open::open_cancelled_selected(
+            &arguments.input,
+            series,
+            group.as_deref(),
+            &selection,
+            &cancel,
+        )
+        .map_err(|fault| {
+            let code = crate::recovery::fault_code(&fault);
+            Error::failed(fault.to_string())
+                .coded(code)
+                .with_hint(crate::recovery::fault_hint(
+                    crate::recovery::Command::Project,
+                    &fault,
+                ))
+        })?
+    };
     crate::open::await_identity_cancelled(&mut workspace, &arguments.input, &cancel).map_err(
         |fault| {
             let code = crate::recovery::fault_code(&fault);
@@ -256,12 +217,7 @@ fn execute(
     for position in start..total {
         let index = position + 1;
         let label = recipe.step_label(position).expect("a recipe step exists");
-        input.poll_cancel(stream);
-        if cancel.cancelled() {
-            return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
-        }
-        stream.stage_detail(Stage::Recipe, format!("{index} {label}"));
-        stream.progress("recipe", position, total);
+        progress.stage(format!("{index}/{total} {label}"));
         recipe
             .apply_step(&mut workspace, position, &cancel)
             .map_err(|error| {
@@ -277,10 +233,6 @@ fn execute(
                     .coded(code)
                 }
             })?;
-        input.poll_cancel(stream);
-        if cancel.cancelled() {
-            return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
-        }
         let snapshot = directory.join(format!("step-{index:04}.grana"));
         let view = default_view(&workspace);
         crate::open::save_project_cancelled(&mut workspace, &snapshot, view, &cancel).map_err(
@@ -296,12 +248,7 @@ fn execute(
             .retain_last()
             .map_err(|error| Error::failed(error.to_string()).coded(Code::Output))?;
     }
-    stream.progress("recipe", total, total);
-    input.poll_cancel(stream);
-    if cancel.cancelled() {
-        return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
-    }
-    stream.stage(Stage::Save);
+    progress.stage(format!("save {}", output.display()));
     crate::open::await_identity_cancelled(&mut workspace, &arguments.input, &cancel).map_err(
         |fault| {
             let code = crate::recovery::fault_code(&fault);
@@ -325,10 +272,6 @@ fn execute(
                 .with_hint(Some("choose a writable output path ending in .grana"))
         },
     )?;
-    input.poll_cancel(stream);
-    if cancel.cancelled() {
-        return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
-    }
     checkpoint
         .complete()
         .map_err(|error| Error::failed(error.to_string()).coded(Code::Output))?;

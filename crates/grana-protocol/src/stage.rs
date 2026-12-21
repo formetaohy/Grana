@@ -472,11 +472,9 @@ impl Protocol {
             }
             entries.push(annotation);
         }
-        scene.annotations.restore(AnnotationState {
-            entries,
-            selected: None,
-            counts,
-        });
+        scene
+            .annotations
+            .restore(AnnotationState { entries, counts });
     }
 
     pub fn stage(&self, scene: &mut Scene) -> Result<Staged, ProtocolError> {

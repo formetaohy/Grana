@@ -27,38 +27,27 @@ pub(crate) fn label_capacity(pyramid: &Pyramid) -> usize {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Label {
     alpha: f32,
-    selected: bool,
 }
 
 impl Label {
-    pub fn new(alpha: f32, selected: bool) -> Self {
+    pub fn new(alpha: f32) -> Self {
         assert!(
             (0.0..=1.0).contains(&alpha),
             "a label opacity lies in the unit interval"
         );
-        Self { alpha, selected }
+        Self { alpha }
     }
 
     pub fn hidden() -> Self {
-        Self {
-            alpha: 0.0,
-            selected: false,
-        }
+        Self { alpha: 0.0 }
     }
 
     fn default_row() -> Self {
-        Self {
-            alpha: 1.0,
-            selected: false,
-        }
+        Self { alpha: 1.0 }
     }
 
     pub fn alpha(self) -> f32 {
         self.alpha
-    }
-
-    pub fn selected(self) -> bool {
-        self.selected
     }
 }
 
@@ -119,7 +108,6 @@ impl Labels {
         for (label, row) in &overrides {
             digest.mix(u64::from(*label));
             digest.real(row.alpha());
-            digest.flag(row.selected());
         }
         Self {
             span,

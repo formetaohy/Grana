@@ -29,7 +29,6 @@ use crate::registration::Registration;
 use crate::segment::SegmentParams;
 use crate::state::{ChannelState, ChannelStateParts, HASH_OFFSET, SetState, mix};
 use crate::table_request::TableRequest;
-use crate::track_layer::TrackLayer;
 use glam::Vec3;
 use grana_animation::{ChannelLook, Look, SetLook};
 use grana_display::{Coloring, Extent, Material, Shading, identity};
@@ -40,7 +39,7 @@ use grana_measure::{
 };
 use grana_object::{
     MaskEdit, ObjectId, ObjectIds, RelationFrame, SurfaceEdit, SurfaceFilter, SurfaceParams,
-    Threshold, TrackId, TrackParams, TrackSet,
+    Threshold, TrackParams, TrackSet,
 };
 use grana_optics::Psf;
 use grana_profile::SampleContext;
@@ -88,35 +87,6 @@ impl RetentionBlock {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Selection {
-    pub set: ObjectSetId,
-    pub item: Item,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Item {
-    Object(ObjectId),
-    Track(TrackId),
-}
-
-#[derive(Clone)]
-pub struct SelectionIndex {
-    sorted: Arc<[Selection]>,
-}
-
-impl SelectionIndex {
-    pub fn contains(&self, selection: &Selection) -> bool {
-        self.sorted.binary_search(selection).is_ok()
-    }
-
-    pub fn in_set(&self, set: ObjectSetId) -> &[Selection] {
-        let start = self.sorted.partition_point(|held| held.set < set);
-        let end = self.sorted.partition_point(|held| held.set <= set);
-        &self.sorted[start..end]
-    }
-}
-
 pub struct Scene {
     pub dataset: Dataset,
     pub channels: Vec<Channel>,
@@ -140,9 +110,6 @@ pub struct Scene {
     base_channels: usize,
     time: u32,
     pub(crate) calibration_origin: CalibrationOrigin,
-    pub(crate) selections: Vec<Selection>,
-    selections_epoch: u64,
-    selection_cache: grana_sync::Mutex<Option<(u64, usize, SelectionIndex)>>,
     pub(crate) table_cache: grana_sync::Mutex<HashMap<(ObjectSetId, u8, u8), CachedTable>>,
 }
 
@@ -179,9 +146,6 @@ impl Scene {
             base_channels: channel_count,
             time: 0,
             calibration_origin: CalibrationOrigin::Metadata,
-            selections: Vec::new(),
-            selections_epoch: 0,
-            selection_cache: grana_sync::Mutex::new(None),
             table_cache: grana_sync::Mutex::new(HashMap::new()),
         };
         scene.ensure_traced_objects();
@@ -1146,15 +1110,6 @@ impl Scene {
             return;
         }
         self.time = time;
-        if self
-            .selections
-            .iter()
-            .any(|selection| matches!(selection.item, Item::Object(_)))
-        {
-            self.selections
-                .retain(|selection| matches!(selection.item, Item::Track(_)));
-            self.bump_selections();
-        }
     }
 
     pub fn select_channel(&mut self, index: usize) {
@@ -1526,7 +1481,6 @@ impl Scene {
         self.prune_mask_filter();
         self.sync_masks();
         self.sync_coloc_mask();
-        self.validate_selections();
         Ok(true)
     }
 
@@ -1539,9 +1493,6 @@ impl Scene {
             return;
         }
         self.objects.remove(id);
-        self.selections
-            .retain(|selection| self.objects.get(selection.set).is_some());
-        self.bump_selections();
         if self
             .mask
             .is_some_and(|mask| self.objects.get(mask).is_none())
@@ -1580,8 +1531,6 @@ impl Scene {
         self.ensure_traced_objects();
         self.mask = None;
         self.mask_filter = None;
-        self.selections.clear();
-        self.bump_selections();
         self.set_derived_layout(Vec::new())
             .expect("the base channels fit the channel limit");
     }
@@ -1630,7 +1579,7 @@ impl Scene {
         if self.objects.retain_objects(id, &keeps)? == 0 {
             return Ok(false);
         }
-        self.settle_install(id);
+        self.settle_install();
         self.prune_morph_profiles();
         self.distance_profiles.remove(id);
         self.sync_coloc_mask();
@@ -1754,8 +1703,6 @@ impl Scene {
         let Some(masked) = self.objects.masked(source, suffix, strokes)? else {
             return Ok(None);
         };
-        self.selections.clear();
-        self.bump_selections();
         self.sync_coloc_mask();
         self.sync_masks();
         Ok(Some(masked))
@@ -1852,8 +1799,6 @@ impl Scene {
         if self.mask == Some(source) {
             self.mask = None;
         }
-        self.selections.retain(|selection| selection.set != source);
-        self.bump_selections();
         self.prune_mask_filter();
         self.sync_coloc_mask();
         self.sync_masks();
@@ -1872,8 +1817,6 @@ impl Scene {
         let Some(edited) = self.objects.edited(source, suffix, edits)? else {
             return Ok(None);
         };
-        self.selections.clear();
-        self.bump_selections();
         self.sync_coloc_mask();
         self.sync_masks();
         Ok(Some(edited))
@@ -1897,8 +1840,6 @@ impl Scene {
         let Some(edited) = self.objects.filament_edited(source, suffix, edits)? else {
             return Ok(None);
         };
-        self.selections.clear();
-        self.bump_selections();
         self.sync_coloc_mask();
         self.sync_masks();
         Ok(Some(edited))
@@ -1926,8 +1867,6 @@ impl Scene {
         let Some(spines) = self.objects.spined(source, suffix, edits)? else {
             return Ok(None);
         };
-        self.selections.clear();
-        self.bump_selections();
         self.sync_coloc_mask();
         self.sync_masks();
         Ok(Some(spines))
@@ -1955,8 +1894,6 @@ impl Scene {
         let Some(edited) = self.objects.spot_edited(source, suffix, edits)? else {
             return Ok(None);
         };
-        self.selections.clear();
-        self.bump_selections();
         self.sync_coloc_mask();
         self.sync_masks();
         Ok(Some(edited))
@@ -3310,7 +3247,7 @@ impl Scene {
 
     pub fn end_replace(&mut self, id: ObjectSetId) {
         if self.objects.get_mut(id).is_some_and(ObjectSet::end_replace) {
-            self.settle_install(id);
+            self.settle_install();
             self.sync_masks();
         }
     }
@@ -3326,7 +3263,7 @@ impl Scene {
             return Ok(None);
         };
         if !self.replacing(id) {
-            self.settle_install(id);
+            self.settle_install();
         }
         Ok(Some(report))
     }
@@ -3346,7 +3283,7 @@ impl Scene {
             return Ok(None);
         };
         if !self.replacing(id) {
-            self.settle_install(id);
+            self.settle_install();
         }
         Ok(Some(report))
     }
@@ -3364,34 +3301,12 @@ impl Scene {
             return Ok(None);
         };
         if !self.replacing(id) {
-            self.settle_install(id);
+            self.settle_install();
         }
         Ok(Some(report))
     }
 
-    fn settle_install(&mut self, id: ObjectSetId) {
-        let held = self
-            .objects
-            .get(id)
-            .map(|set| (0..set.frame_count()).map(|time| set.frame_handle(time)))
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
-        self.selections.retain(|selection| {
-            if selection.set != id {
-                return true;
-            }
-            let Item::Object(id) = selection.item else {
-                return true;
-            };
-            held.iter().any(|frame| {
-                frame
-                    .as_ref()
-                    .is_some_and(|frame| frame.index_of(id).is_some())
-            })
-        });
-        self.bump_selections();
-        self.retain_track_selection(id);
+    fn settle_install(&mut self) {
         self.sync_coloc_mask();
         self.sync_masks();
     }
@@ -3399,8 +3314,6 @@ impl Scene {
     pub fn clear_object(&mut self, id: ObjectSetId) {
         self.objects.clear(id);
         self.objects.clear_relations(id);
-        self.selections.retain(|selection| selection.set != id);
-        self.bump_selections();
         self.prune_mask_filter();
         self.sync_coloc_mask();
         self.prune_morph_profiles();
@@ -3412,9 +3325,7 @@ impl Scene {
         id: ObjectSetId,
         set: TrackSet,
     ) -> Result<(), grana_fault::Fault> {
-        if self.objects.install_tracks(id, set)? {
-            self.retain_track_selection(id);
-        }
+        self.objects.install_tracks(id, set)?;
         Ok(())
     }
 
@@ -3529,7 +3440,6 @@ impl Scene {
 
     pub fn apply_curation(&mut self, id: ObjectSetId) -> Result<usize, grana_fault::Fault> {
         let applied = self.objects.apply_curation(id)?;
-        self.retain_track_selection(id);
         self.sync_masks();
         Ok(applied)
     }
@@ -3577,7 +3487,6 @@ impl Scene {
 
     pub fn clear_tracks(&mut self, id: ObjectSetId) {
         self.objects.clear_tracks(id);
-        self.retain_track_selection(id);
     }
 
     pub fn cut_track(
@@ -3586,11 +3495,7 @@ impl Scene {
         time: u32,
         object: ObjectId,
     ) -> Result<bool, grana_fault::Fault> {
-        if !self.objects.cut_track(id, time, object)? {
-            return Ok(false);
-        }
-        self.retain_track_selection(id);
-        Ok(true)
+        self.objects.cut_track(id, time, object)
     }
 
     pub fn join_tracks(
@@ -3599,11 +3504,7 @@ impl Scene {
         source: (u32, ObjectId),
         target: (u32, ObjectId),
     ) -> Result<bool, grana_fault::Fault> {
-        if !self.objects.join_tracks(id, source, target)? {
-            return Ok(false);
-        }
-        self.retain_track_selection(id);
-        Ok(true)
+        self.objects.join_tracks(id, source, target)
     }
 
     pub fn divide_tracks(
@@ -3613,11 +3514,7 @@ impl Scene {
         first: (u32, ObjectId),
         second: (u32, ObjectId),
     ) -> Result<bool, grana_fault::Fault> {
-        if !self.objects.divide_tracks(id, parent, first, second)? {
-            return Ok(false);
-        }
-        self.retain_track_selection(id);
-        Ok(true)
+        self.objects.divide_tracks(id, parent, first, second)
     }
 
     pub fn merge_tracks(
@@ -3627,11 +3524,7 @@ impl Scene {
         second: (u32, ObjectId),
         child: (u32, ObjectId),
     ) -> Result<bool, grana_fault::Fault> {
-        if !self.objects.merge_tracks(id, first, second, child)? {
-            return Ok(false);
-        }
-        self.retain_track_selection(id);
-        Ok(true)
+        self.objects.merge_tracks(id, first, second, child)
     }
 
     pub fn reparent_track(
@@ -3640,11 +3533,7 @@ impl Scene {
         child: (u32, ObjectId),
         parent: (u32, ObjectId),
     ) -> Result<bool, grana_fault::Fault> {
-        if !self.objects.reparent_track(id, child, parent)? {
-            return Ok(false);
-        }
-        self.retain_track_selection(id);
-        Ok(true)
+        self.objects.reparent_track(id, child, parent)
     }
 
     pub fn detach_track(
@@ -3652,11 +3541,7 @@ impl Scene {
         id: ObjectSetId,
         child: (u32, ObjectId),
     ) -> Result<bool, grana_fault::Fault> {
-        if !self.objects.detach_track(id, child)? {
-            return Ok(false);
-        }
-        self.retain_track_selection(id);
-        Ok(true)
+        self.objects.detach_track(id, child)
     }
 
     pub fn set_track_thickness(&mut self, id: ObjectSetId, thickness: f32) {
@@ -3807,109 +3692,6 @@ impl Scene {
         Ok(nearest)
     }
 
-    fn retain_track_selection(&mut self, id: ObjectSetId) {
-        let held = self
-            .objects
-            .get(id)
-            .and_then(ObjectSet::tracks)
-            .map(TrackLayer::set);
-        self.selections.retain(|selection| {
-            if !matches!(selection.item, Item::Track(_)) {
-                return true;
-            }
-            if selection.set != id {
-                return true;
-            }
-            match selection.item {
-                Item::Track(track) => held.is_some_and(|set| set.contains(track)),
-                Item::Object(_) => true,
-            }
-        });
-        self.bump_selections();
-    }
-
-    pub fn selection(&self) -> Option<Selection> {
-        self.selections.last().copied()
-    }
-
-    pub fn selections(&self) -> &[Selection] {
-        &self.selections
-    }
-
-    pub fn selections_epoch(&self) -> u64 {
-        self.selections_epoch
-    }
-
-    pub(crate) fn bump_selections(&mut self) {
-        self.selections_epoch = self.selections_epoch.wrapping_add(1);
-    }
-
-    pub fn selection_index(&self) -> SelectionIndex {
-        let epoch = self.selections_epoch;
-        let len = self.selections.len();
-        if let Ok(cache) = self.selection_cache.lock()
-            && let Some((held_epoch, held_len, index)) = cache.as_ref()
-            && *held_epoch == epoch
-            && *held_len == len
-        {
-            return index.clone();
-        }
-        let mut sorted = self.selections.clone();
-        sorted.sort_unstable();
-        let index = SelectionIndex {
-            sorted: Arc::from(sorted),
-        };
-        if let Ok(mut cache) = self.selection_cache.lock() {
-            *cache = Some((epoch, len, index.clone()));
-        }
-        index
-    }
-
-    pub fn select(&mut self, selection: Option<Selection>) {
-        self.selections.clear();
-        self.selections.extend(selection);
-        self.bump_selections();
-    }
-
-    pub(crate) fn select_many(&mut self, selections: Vec<Selection>) {
-        self.selections = selections;
-        self.bump_selections();
-    }
-
-    pub fn toggle_select(&mut self, selection: Selection) {
-        match self.selections.iter().position(|held| *held == selection) {
-            Some(position) => {
-                self.selections.remove(position);
-            }
-            None => self.selections.push(selection),
-        }
-        self.bump_selections();
-    }
-
-    pub fn select_track(&mut self, id: ObjectSetId, track: TrackId) {
-        assert!(
-            self.objects
-                .get(id)
-                .and_then(ObjectSet::tracks)
-                .is_some_and(|layer| layer.set().contains(track)),
-            "the selected track exists"
-        );
-        self.select(Some(Selection {
-            set: id,
-            item: Item::Track(track),
-        }));
-    }
-
-    pub fn selected_track(&self, id: ObjectSetId) -> Option<TrackId> {
-        match self.selection() {
-            Some(Selection {
-                set,
-                item: Item::Track(track),
-            }) if set == id => Some(track),
-            _ => None,
-        }
-    }
-
     pub fn pickable(&self) -> impl Iterator<Item = &ObjectSet> + '_ {
         self.objects.iter().filter(|set| self.shown(set))
     }
@@ -3919,28 +3701,6 @@ impl Scene {
             && (set.provenance().is_merged()
                 || set.provenance().is_external()
                 || self.channels[set.channel()].enabled)
-    }
-
-    pub fn object_selected(&self, set: ObjectSetId, index: usize) -> bool {
-        let Some(id) = self
-            .objects
-            .get(set)
-            .and_then(|set| set.frame_handle(self.time))
-            .and_then(|frame| frame.id_of(index))
-        else {
-            return false;
-        };
-        self.selections.contains(&Selection {
-            set,
-            item: Item::Object(id),
-        })
-    }
-
-    pub fn track_selected(&self, set: ObjectSetId, track: TrackId) -> bool {
-        self.selections.contains(&Selection {
-            set,
-            item: Item::Track(track),
-        })
     }
 
     pub fn mask_key(&self) -> Option<MaskKey> {

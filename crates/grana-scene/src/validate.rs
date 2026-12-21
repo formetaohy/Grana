@@ -4,7 +4,7 @@ use grana_measure::Grouping;
 use grana_volume::CHANNEL_LIMIT;
 
 use crate::object_set::ObjectSetId;
-use crate::state::{ItemState, SceneState, SetState};
+use crate::state::{SceneState, SetState};
 use crate::{ObjectKind, Seeds, SetOperator};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,13 +51,11 @@ impl SceneFault {
 impl SceneState {
     pub fn check(&self) -> Result<(), SceneFault> {
         self.check_channels()?;
-        self.check_annotations()?;
         self.check_profiles()?;
         self.check_distance_profiles()?;
         self.check_sets()?;
         self.check_coloc()?;
         self.check_mask_filter()?;
-        self.check_selections()?;
         Ok(())
     }
 
@@ -269,19 +267,6 @@ impl SceneState {
                     .contains(&channel.gamma()))
         }) {
             return Err(fault("a channel gamma sits in the display gamma domain"));
-        }
-        Ok(())
-    }
-
-    fn check_annotations(&self) -> Result<(), SceneFault> {
-        if self
-            .annotations()
-            .selected
-            .is_some_and(|index| index >= self.annotations().entries.len())
-        {
-            return Err(fault(
-                "the scene state selects an annotation it does not hold",
-            ));
         }
         Ok(())
     }
@@ -821,32 +806,6 @@ impl SceneState {
             return Err(fault(
                 "an analysis filter names a relation the analysis mask does not measure",
             ));
-        }
-        Ok(())
-    }
-
-    fn check_selections(&self) -> Result<(), SceneFault> {
-        for selection in self.selections() {
-            let Some(set) = self.sets().iter().find(|set| set.id() == selection.set()) else {
-                return Err(fault(
-                    "the scene state selects an object set it does not hold",
-                ));
-            };
-            let valid = match selection.item() {
-                ItemState::Object(id) => set.frames().iter().any(|frame| {
-                    frame
-                        .as_ref()
-                        .is_some_and(|frame| frame.index_of(id).is_some())
-                }),
-                ItemState::Track(track) => {
-                    set.tracks().is_some_and(|tracks| tracks.contains(track))
-                }
-            };
-            if !valid {
-                return Err(fault(
-                    "the scene state selects an object its set does not hold",
-                ));
-            }
         }
         Ok(())
     }

@@ -6,23 +6,21 @@ use grana_volume::srgb_to_linear;
 use grana_lod::{LodMesh, LodView};
 use grana_render::{
     ChannelRow, Digest, Label, Labels, Layer, LayerKey, LayerShape, SceneFrame, Splat, SplatChunk,
-    SplatLevel, Splats, Style, Versions, splat_bytes,
+    Splats, Style, Versions, splat_bytes,
 };
-use grana_scene::{Item, ObjectFrame, ObjectSet, Scene, Selection, SelectionIndex};
+use grana_scene::{ObjectFrame, ObjectSet, Scene};
 
 use crate::splat::SplatCache;
-use crate::spot::{self, Choice};
+use crate::spot::Choice;
 use crate::style::StyleCache;
 
 const SEED_COLOR: [f32; 3] = [1.00, 0.97, 0.90];
 const SEED_SCALE: f32 = 2.0;
 const SEED_PART: u64 = 0;
 const DETECTION_PART: u64 = 1;
-const HIGHLIGHT_PART: u64 = 2;
 pub(crate) const OBJECT_PART: u32 = 0;
 pub(crate) const TRACK_PART: u32 = 1;
 pub(crate) const OUTLINE_PART: u32 = 2;
-const SELECTED_OUTLINE: [f32; 3] = [1.0, 0.86, 0.45];
 
 #[derive(Clone, Copy)]
 pub(crate) struct Lens<'a> {
@@ -40,8 +38,6 @@ pub(crate) struct Cache {
     splats: SplatCache,
     styles: StyleCache,
     labels: Vec<Option<LabelEntry>>,
-    label_mix: Vec<(u64, u64, usize, u64)>,
-    splat_mix: Vec<(u64, u64, usize, u64)>,
 }
 
 struct LabelEntry {
@@ -61,52 +57,7 @@ impl Cache {
             splats: SplatCache::new(),
             styles: StyleCache::new(),
             labels: Vec::new(),
-            label_mix: Vec::new(),
-            splat_mix: Vec::new(),
         }
-    }
-
-    fn selection_mix(&mut self, scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> u64 {
-        let epoch = scene.selections_epoch();
-        let selected = index.in_set(set.id());
-        let id = set.id().raw();
-        if let Some((_, _, _, mix)) = self.label_mix.iter().find(|(held_id, held_epoch, len, _)| {
-            *held_id == id && *held_epoch == epoch && *len == selected.len()
-        }) {
-            return *mix;
-        }
-        let mut digest = Digest::new();
-        digest.mix(selected.len() as u64);
-        for selection in selected {
-            digest.mix(selection.set.raw());
-            digest.mix(item_digest(selection.item));
-        }
-        let mix = digest.finish();
-        self.label_mix
-            .retain(|(_, held_epoch, _, _)| *held_epoch == epoch);
-        self.label_mix.push((id, epoch, selected.len(), mix));
-        mix
-    }
-
-    fn splat_selection_mix(
-        &mut self,
-        scene: &Scene,
-        index: &SelectionIndex,
-        set: &ObjectSet,
-    ) -> u64 {
-        let epoch = scene.selections_epoch();
-        let selected = index.in_set(set.id());
-        let id = set.id().raw();
-        if let Some((_, _, _, mix)) = self.splat_mix.iter().find(|(held_id, held_epoch, len, _)| {
-            *held_id == id && *held_epoch == epoch && *len == selected.len()
-        }) {
-            return *mix;
-        }
-        let mix = crate::splat::selection_digest(index, set);
-        self.splat_mix
-            .retain(|(_, held_epoch, _, _)| *held_epoch == epoch);
-        self.splat_mix.push((id, epoch, selected.len(), mix));
-        mix
     }
 }
 
@@ -160,13 +111,6 @@ impl Key {
 
     pub(crate) fn classification(self) -> u64 {
         self.classification
-    }
-}
-
-fn item_digest(item: Item) -> u64 {
-    match item {
-        Item::Object(id) => u64::from(id.raw()) * 2,
-        Item::Track(id) => u64::from(id.raw()) * 2 + 1,
     }
 }
 
@@ -285,7 +229,6 @@ struct KeyEntry {
 
 pub(crate) struct KeyCache {
     entries: Vec<KeyEntry>,
-    selections: Option<(u64, usize, u64)>,
 }
 
 impl Default for KeyCache {
@@ -298,7 +241,6 @@ impl KeyCache {
     pub(crate) fn new() -> Self {
         Self {
             entries: Vec::new(),
-            selections: None,
         }
     }
 
@@ -339,7 +281,6 @@ impl KeyCache {
             count += 1;
         }
         self.entries.truncate(count);
-        appearance.mix(self.selections_digest(scene));
         Key::from_parts(
             topology.finish(),
             classification.finish(),
@@ -347,29 +288,6 @@ impl KeyCache {
             display_digest(scene),
         )
     }
-
-    fn selections_digest(&mut self, scene: &Scene) -> u64 {
-        let epoch = scene.selections_epoch();
-        let len = scene.selections().len();
-        if let Some((held_epoch, held_len, digest)) = self.selections
-            && held_epoch == epoch
-            && held_len == len
-        {
-            return digest;
-        }
-        let digest = selections_digest(scene);
-        self.selections = Some((epoch, len, digest));
-        digest
-    }
-}
-
-pub(crate) fn selections_digest(scene: &Scene) -> u64 {
-    let mut appearance = Digest::new();
-    for selection in scene.selections() {
-        appearance.mix(selection.set.raw());
-        appearance.mix(item_digest(selection.item));
-    }
-    appearance.finish()
 }
 
 pub(crate) fn display_digest(scene: &Scene) -> u64 {
@@ -517,7 +435,6 @@ fn frame(
     let mut ordinal = 0usize;
     let mut base = 0u32;
     let time = scene.time();
-    let selection_index = scene.selection_index();
     let seed_radius = SEED_SCALE * scene.dataset.voxel_size().min_element();
     topology.mix(scene.channels.len() as u64);
     topology.mix(scene.dataset.channels().len() as u64);
@@ -578,47 +495,6 @@ fn frame(
                 splat_versions.mix(chunk.data().style_stamp());
             }
             splats.extend(prepared.chunks);
-            let spots = frame.spots().expect("the frame carries spots");
-            let selected = selection_index
-                .in_set(set.id())
-                .iter()
-                .filter_map(|held| match held.item {
-                    Item::Object(id) => Some(id),
-                    Item::Track(_) => None,
-                })
-                .collect::<Vec<_>>();
-            let mut flags = std::collections::HashMap::new();
-            for id in &selected {
-                if let Some(index) = spots.index_of(*id) {
-                    flags.insert(
-                        index,
-                        set.visible_object(time, index)
-                            .map_err(|error| error.to_string())?,
-                    );
-                }
-            }
-            let visible = |index: usize| flags.get(&index).copied().unwrap_or(false);
-            let highlight = spot::highlights(spots, &selected, set.opacity(), visible);
-            if !highlight.geometry.is_empty() {
-                let key = splat_key(set.id().raw(), HIGHLIGHT_PART);
-                let mix = cache.splat_selection_mix(scene, &selection_index, set);
-                let stamp = highlight_stamp(scene, set, mix);
-                splat_versions.mix(key);
-                splat_versions.mix(stamp);
-                let chunk = SplatChunk::new(
-                    key,
-                    0,
-                    true,
-                    SplatLevel::new(
-                        stamp,
-                        stamp,
-                        Arc::new(highlight.geometry),
-                        Arc::new(highlight.style),
-                    ),
-                );
-                spend(&mut available, chunk.bytes(), "highlight")?;
-                splats.push(chunk);
-            }
         }
         let traced = set.provenance().is_traced();
         let geometry = match frame.as_ref() {
@@ -646,34 +522,26 @@ fn frame(
             let lod_key = mesh.key();
             let mesh = Arc::clone(mesh.mesh());
             let count = frame.object_count();
-            let rows =
-                cache
-                    .styles
-                    .rows(scene, &selection_index, set, OBJECT_PART, count, |styles| {
-                        let colors = scene
-                            .object_colors(set)
+            let rows = cache
+                .styles
+                .rows(scene, set, OBJECT_PART, count, |styles| {
+                    let colors = scene
+                        .object_colors(set)
+                        .map_err(|error| error.to_string())?;
+                    for object in 0..count {
+                        let visible = set
+                            .visible_object(time, object)
                             .map_err(|error| error.to_string())?;
-                        for object in 0..count {
-                            let visible = set
-                                .visible_object(time, object)
-                                .map_err(|error| error.to_string())?;
-                            let color = colors
-                                .as_ref()
-                                .and_then(|colors| colors.get(object).copied())
-                                .unwrap_or_else(|| set.color());
-                            let selected = frame.id_of(object).is_some_and(|id| {
-                                selection_index.contains(&Selection {
-                                    set: set.id(),
-                                    item: Item::Object(id),
-                                })
-                            });
-                            styles.push(
-                                Style::new(color, visible, selected, set.opacity())
-                                    .with_material(set.material()),
-                            );
-                        }
-                        Ok(())
-                    })?;
+                        let color = colors
+                            .as_ref()
+                            .and_then(|colors| colors.get(object).copied())
+                            .unwrap_or_else(|| set.color());
+                        styles.push(
+                            Style::new(color, visible, set.opacity()).with_material(set.material()),
+                        );
+                    }
+                    Ok(())
+                })?;
             appearance.mix(rows.digest());
             classification.mix(rows.classification());
             let mut geometry = Digest::new();
@@ -715,37 +583,21 @@ fn frame(
             && !outline.is_empty()
         {
             let count = frame.object_count();
-            let rows = cache.styles.rows(
-                scene,
-                &selection_index,
-                set,
-                OUTLINE_PART,
-                count,
-                |styles| {
+            let rows = cache
+                .styles
+                .rows(scene, set, OUTLINE_PART, count, |styles| {
                     for object in 0..count {
                         let visible = set
                             .visible_object(time, object)
                             .map_err(|error| error.to_string())?;
-                        let selected = frame.id_of(object).is_some_and(|id| {
-                            selection_index.contains(&Selection {
-                                set: set.id(),
-                                item: Item::Object(id),
-                            })
-                        });
-                        let color = if selected {
-                            SELECTED_OUTLINE
-                        } else {
-                            let base = set.color();
-                            [0, 1, 2].map(|axis| base[axis] + (1.0 - base[axis]) * 0.22)
-                        };
+                        let base = set.color();
+                        let color = [0, 1, 2].map(|axis| base[axis] + (1.0 - base[axis]) * 0.22);
                         styles.push(
-                            Style::new(color, visible, selected, set.opacity())
-                                .with_material(set.material()),
+                            Style::new(color, visible, set.opacity()).with_material(set.material()),
                         );
                     }
                     Ok(())
-                },
-            )?;
+                })?;
             appearance.mix(rows.digest());
             classification.mix(rows.classification());
             let mut geometry = Digest::new();
@@ -775,31 +627,19 @@ fn frame(
             let visible = set.track_visible();
             let count = tracks.set().len();
             let colors = scene.track_colors(set).map_err(|error| error.to_string())?;
-            let rows =
-                cache
-                    .styles
-                    .rows(scene, &selection_index, set, TRACK_PART, count, |styles| {
-                        for (index, track) in tracks.set().tracks().iter().enumerate() {
-                            let shown = visible && set.visible_track(track.id());
-                            let color = colors
-                                .as_ref()
-                                .and_then(|colors| colors.get(index).copied())
-                                .unwrap_or_else(|| set.color());
-                            styles.push(
-                                Style::new(
-                                    color,
-                                    shown,
-                                    selection_index.contains(&Selection {
-                                        set: set.id(),
-                                        item: Item::Track(track.id()),
-                                    }),
-                                    set.opacity(),
-                                )
-                                .with_material(set.material()),
-                            );
-                        }
-                        Ok(())
-                    })?;
+            let rows = cache.styles.rows(scene, set, TRACK_PART, count, |styles| {
+                for (index, track) in tracks.set().tracks().iter().enumerate() {
+                    let shown = visible && set.visible_track(track.id());
+                    let color = colors
+                        .as_ref()
+                        .and_then(|colors| colors.get(index).copied())
+                        .unwrap_or_else(|| set.color());
+                    styles.push(
+                        Style::new(color, shown, set.opacity()).with_material(set.material()),
+                    );
+                }
+                Ok(())
+            })?;
             appearance.mix(rows.digest());
             classification.mix(rows.classification());
             let layer = Layer::new(
@@ -818,10 +658,6 @@ fn frame(
             layers.push(layer);
         }
     }
-    for selection in scene.selections() {
-        appearance.mix(selection.set.raw());
-        appearance.mix(item_digest(selection.item));
-    }
     assert_eq!(
         ordinal,
         targets.splats.len(),
@@ -830,7 +666,7 @@ fn frame(
     let present = scene.objects.iter().map(|set| set.id()).collect::<Vec<_>>();
     cache.splats.retain(&present);
     cache.styles.retain(&present);
-    let tables = label_tables(scene, &selection_index, cache)?;
+    let tables = label_tables(scene, cache)?;
     Ok(RenderedScene {
         versions: Versions::new(
             topology.finish(),
@@ -868,11 +704,7 @@ fn channel_rows(scene: &Scene, labels: Vec<Option<Labels>>) -> Vec<ChannelRow> {
         .collect()
 }
 
-fn label_tables(
-    scene: &Scene,
-    index: &SelectionIndex,
-    cache: &mut Cache,
-) -> Result<Vec<Option<Labels>>, String> {
+fn label_tables(scene: &Scene, cache: &mut Cache) -> Result<Vec<Option<Labels>>, String> {
     let mut tables = (0..scene.channels.len()).map(|_| None).collect::<Vec<_>>();
     cache.labels.resize_with(scene.channels.len(), || None);
     for (channel, table) in tables.iter_mut().enumerate() {
@@ -882,7 +714,7 @@ fn label_tables(
         else {
             continue;
         };
-        let key = label_key(scene, index, set, cache);
+        let key = label_key(scene, set);
         let labels = match cache.labels[channel]
             .as_ref()
             .filter(|entry| entry.key == key)
@@ -890,7 +722,7 @@ fn label_tables(
         {
             Some(labels) => labels,
             None => {
-                let labels = label_table(scene, index, set)?;
+                let labels = label_table(scene, set)?;
                 cache.labels[channel] = Some(LabelEntry {
                     key,
                     labels: labels.clone(),
@@ -903,7 +735,7 @@ fn label_tables(
     Ok(tables)
 }
 
-fn label_key(scene: &Scene, index: &SelectionIndex, set: &ObjectSet, cache: &mut Cache) -> u64 {
+fn label_key(scene: &Scene, set: &ObjectSet) -> u64 {
     let time = scene.time();
     let mut digest = Digest::new();
     digest.mix(set.id().raw());
@@ -917,13 +749,12 @@ fn label_key(scene: &Scene, index: &SelectionIndex, set: &ObjectSet, cache: &mut
     digest.mix(u64::from(set.opacity().to_bits()));
     digest.flag(scene.channels[set.channel()].enabled);
     digest.mix(u64::from(label_span(scene.channel(set.channel()))));
-    digest.mix(cache.selection_mix(scene, index, set));
     digest.finish()
 }
 
-fn label_table(scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> Result<Labels, String> {
+fn label_table(scene: &Scene, set: &ObjectSet) -> Result<Labels, String> {
     let span = label_span(scene.channel(set.channel()));
-    let default = Label::new(1.0, false);
+    let default = Label::new(1.0);
     let mut overrides = Vec::new();
     if scene.channels[set.channel()].enabled {
         let time = scene.time();
@@ -944,16 +775,10 @@ fn label_table(scene: &Scene, index: &SelectionIndex, set: &ObjectSet) -> Result
             let visible = set
                 .visible_object(time, object)
                 .map_err(|error| error.to_string())?;
-            let row = Label::new(
-                match visible {
-                    true => opacity,
-                    false => 0.0,
-                },
-                index.contains(&Selection {
-                    set: set.id(),
-                    item: Item::Object(*id),
-                }),
-            );
+            let row = Label::new(match visible {
+                true => opacity,
+                false => 0.0,
+            });
             if row != default {
                 overrides.push((label, row));
             }
@@ -975,20 +800,6 @@ fn seed_stamp(scene: &Scene, set: &ObjectSet) -> u64 {
             stamp.real(*axis);
         }
     }
-    stamp.finish()
-}
-
-fn highlight_stamp(scene: &Scene, set: &ObjectSet, selection_mix: u64) -> u64 {
-    let mut stamp = Digest::new();
-    stamp.mix(set.id().raw());
-    stamp.mix(
-        set.frame_stamp(scene.time())
-            .map_or(u64::MAX, |held| held.raw()),
-    );
-    stamp.mix(u64::from(scene.time()));
-    stamp.mix(set.document().raw());
-    stamp.mix(u64::from(set.opacity().to_bits()));
-    stamp.mix(selection_mix);
     stamp.finish()
 }
 

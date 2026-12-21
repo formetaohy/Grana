@@ -84,14 +84,13 @@ impl Versions {
 pub struct Style {
     color: [f32; 3],
     visible: bool,
-    selected: bool,
     opacity: f32,
     roughness: f32,
     metallic: f32,
 }
 
 impl Style {
-    pub fn new(color: [f32; 3], visible: bool, selected: bool, opacity: f32) -> Self {
+    pub fn new(color: [f32; 3], visible: bool, opacity: f32) -> Self {
         assert!(
             color.iter().all(|value| (0.0..=1.0).contains(value)),
             "a style color is an srgb triple"
@@ -103,7 +102,6 @@ impl Style {
         Self {
             color,
             visible,
-            selected,
             opacity,
             roughness: Material::DEFAULT.roughness(),
             metallic: Material::DEFAULT.metallic(),
@@ -124,10 +122,6 @@ impl Style {
 
     pub fn transparent(self) -> bool {
         self.opacity < 1.0
-    }
-
-    pub fn selected(self) -> bool {
-        self.selected
     }
 
     pub fn roughness(self) -> f32 {

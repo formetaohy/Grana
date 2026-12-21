@@ -116,7 +116,7 @@ pub(crate) fn bytes(labels: usize, palette: usize) -> u64 {
 }
 
 pub(crate) fn labels_bytes(capacity: usize) -> usize {
-    capacity * 3 * size_of::<u32>()
+    capacity * 2 * size_of::<u32>()
 }
 
 pub(crate) struct SceneTable {
@@ -186,7 +186,7 @@ impl SceneTable {
         });
         let table = Table::with_capacity(device, "grana.channels", CHANNEL_LIMIT);
         let palette_table = Table::with_capacity(device, "grana.palette", palette.max(1));
-        let labels_table = Table::with_capacity(device, "grana.labels", labels * 3);
+        let labels_table = Table::with_capacity(device, "grana.labels", labels * 2);
         let spans_table = Table::with_capacity(device, "grana.label.spans", CHANNEL_LIMIT * 2);
         let binding = SceneBinding {
             frame: wgpu::BufferBinding {
@@ -276,16 +276,15 @@ impl SceneTable {
                 for (label, label_row) in labels.overrides() {
                     words.push(*label);
                     words.push(label_row.alpha().to_bits());
-                    words.push(u32::from(label_row.selected()));
                 }
-                total += words.len() / 3;
+                total += words.len() / 2;
             }
             spans[index * 2] = start as u32;
             spans[index * 2 + 1] = (total - start) as u32;
             entries.push(words);
         }
-        if self.labels.capacity() < total * 3 {
-            self.labels.reserve(device, total * 3);
+        if self.labels.capacity() < total * 2 {
+            self.labels.reserve(device, total * 2);
             self.rebuild(device);
         }
         if spans != self.written_spans {
@@ -294,14 +293,14 @@ impl SceneTable {
         }
         let mut base = 0u32;
         for (index, words) in entries.into_iter().enumerate() {
-            let count = (words.len() / 3) as u32;
+            let count = (words.len() / 2) as u32;
             let unchanged = self.written_labels[index]
                 .as_ref()
                 .is_some_and(|(written_base, written)| *written_base == base && written == &words);
             if !unchanged {
                 if !words.is_empty() {
                     self.labels
-                        .write_at(transfer, encoder, base as usize * 3, &words);
+                        .write_at(transfer, encoder, base as usize * 2, &words);
                 }
                 self.written_labels[index] = Some((base, words));
             }

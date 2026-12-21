@@ -3,13 +3,14 @@ use std::path::Path;
 use grana_sync::Cancel;
 
 use crate::Error;
+use crate::display::Download;
 use crate::model::Asset;
 
 pub(crate) fn fetch(
     asset: &Asset,
     target: &Path,
     cancel: &Cancel,
-    progress: &mut dyn FnMut(u64, u64),
+    meter: &mut Download,
 ) -> Result<(), Error> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)
@@ -18,9 +19,11 @@ pub(crate) fn fetch(
     let atomic = grana_file::Atomic::file(target)
         .map_err(|error| Error::storage(format!("`{}`: {error}", target.display())))?;
     let staging = atomic.staging().to_path_buf();
-    progress(0, asset.length);
+    meter.update(0, asset.length);
     let written = grana_net::Client::shared()
-        .download(asset.url, &staging, cancel, progress)
+        .download(asset.url, &staging, cancel, &mut |done, total| {
+            meter.update(done, total);
+        })
         .map_err(|error| match error {
             grana_net::Error::Stopped { .. } => Error::Cancelled,
             error => Error::download(error.to_string()),

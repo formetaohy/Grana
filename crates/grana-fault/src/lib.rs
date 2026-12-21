@@ -20,7 +20,7 @@ pub enum Fault {
         path: String,
         detail: String,
     },
-    InvalidCorrection {
+    InvalidOverride {
         path: String,
         detail: String,
     },
@@ -29,9 +29,6 @@ pub enum Fault {
         detail: String,
     },
     RunRecordVersion {
-        path: String,
-    },
-    NoRunRecord {
         path: String,
     },
     RunRecordReopen {
@@ -43,10 +40,6 @@ pub enum Fault {
     },
     RunProtocolUnreadable {
         detail: String,
-    },
-    RunRecordDataset {
-        key: String,
-        scene: usize,
     },
     Serialize {
         detail: String,
@@ -1122,14 +1115,12 @@ impl Fault {
             Self::Create { path, detail } => format!("failed to create {path}: {detail}"),
             Self::Remove { path, detail } => format!("failed to remove {path}: {detail}"),
             Self::Seek { path, detail } => format!("failed to seek {path}: {detail}"),
-            Self::InvalidCorrection { path, detail } => format!("{path} is not a valid correction: {detail}"),
+            Self::InvalidOverride { path, detail } => format!("{path} is not a valid dataset override: {detail}"),
             Self::InvalidRunRecord { path, detail } => format!("{path} is not a valid run record: {detail}"),
             Self::RunRecordVersion { path } => format!("{path} was written by another version of the run record"),
-            Self::NoRunRecord { path } => format!("{path} holds no run record"),
             Self::RunRecordReopen { title } => format!("the run record names the dataset {title} it cannot reopen"),
             Self::RunRecordStatus { status, title } => format!("the run record holds the status {status} of {title}"),
             Self::RunProtocolUnreadable { detail } => format!("the run carries no readable protocol: {detail}"),
-            Self::RunRecordDataset { key, scene } => format!("the run record does not name the dataset {key} scene {scene}"),
             Self::Serialize { detail } => format!("the record does not serialize: {detail}"),
             Self::TileCount { path, tiles, grid } => format!("{path} holds {tiles} tiles and the grid names {grid}"),
             Self::NoRenderer => "the protocol requests captures but this run carries no renderer"

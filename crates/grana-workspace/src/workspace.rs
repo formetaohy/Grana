@@ -570,9 +570,7 @@ impl Workspace {
             Command::AddPoint { at } => {
                 let id = self.scene.as_mut().map(|scene| {
                     let frame = Some(scene.time());
-                    let id = scene.annotations.add_point(at, frame);
-                    scene.annotations.select(Some(id));
-                    id
+                    scene.annotations.add_point(at, frame)
                 });
                 if let Some(id) = id {
                     self.sample_point(id);
@@ -582,8 +580,7 @@ impl Workspace {
             Command::AddDistance { from, to } => {
                 if let Some(scene) = self.scene.as_mut() {
                     let frame = Some(scene.time());
-                    let id = scene.annotations.add_distance(from, to, frame);
-                    scene.annotations.select(Some(id));
+                    scene.annotations.add_distance(from, to, frame);
                 }
                 Ok(())
             }
@@ -594,32 +591,28 @@ impl Workspace {
             } => {
                 if let Some(scene) = self.scene.as_mut() {
                     let frame = Some(scene.time());
-                    let id = scene.annotations.add_angle(vertex, first, second, frame);
-                    scene.annotations.select(Some(id));
+                    scene.annotations.add_angle(vertex, first, second, frame);
                 }
                 Ok(())
             }
             Command::AddPolyline { points } => {
                 if let Some(scene) = self.scene.as_mut() {
                     let frame = Some(scene.time());
-                    let id = scene.annotations.add_polyline(points, frame);
-                    scene.annotations.select(Some(id));
+                    scene.annotations.add_polyline(points, frame);
                 }
                 Ok(())
             }
             Command::AddContour { points } => {
                 if let Some(scene) = self.scene.as_mut() {
                     let frame = Some(scene.time());
-                    let id = scene.annotations.add_contour(points, frame);
-                    scene.annotations.select(Some(id));
+                    scene.annotations.add_contour(points, frame);
                 }
                 Ok(())
             }
             Command::AddText { at, text } => {
                 if let Some(scene) = self.scene.as_mut() {
                     let frame = Some(scene.time());
-                    let id = scene.annotations.add_text(at, &text, frame);
-                    scene.annotations.select(Some(id));
+                    scene.annotations.add_text(at, &text, frame);
                 }
                 Ok(())
             }

@@ -7,7 +7,6 @@ use grana_board::{
     plan_plate,
 };
 use grana_display::{Camera, OutputSize};
-use grana_event::{Control as Input, Stage, Stream};
 use grana_fault::Fault;
 use grana_image::Plate;
 use grana_offline::{Offline, Outcome, Plan as RenderPlan, Pose, SAMPLES, Task};
@@ -167,12 +166,7 @@ fn no_match(plate: &Plate) -> Fault {
     ))
 }
 
-pub(crate) fn run(
-    request: &Request,
-    plate: Option<Plate>,
-    stream: &mut Stream,
-    input: &mut Input,
-) -> Result<RenderRun, Fault> {
+pub(crate) fn run(request: &Request, plate: Option<Plate>) -> Result<RenderRun, Fault> {
     let format = output_format(request)?;
     validate(request)?;
     let size = cell_size(request)?;
@@ -249,8 +243,6 @@ pub(crate) fn run(
             "write",
             format!("{} {}", format.extension(), request.output.display()),
         );
-    stream.stage_detail(Stage::Prepare, format!("plate {}", layout.name()));
-    stream.emit(crate::plan::event(&preview));
     if request.dry_run {
         return Ok(RenderRun::Planned(preview));
     }
@@ -265,7 +257,8 @@ pub(crate) fn run(
             detail: error.to_string(),
         })?;
     }
-    let cancel = input.cancel().clone();
+    let cancel = grana_sync::Cancel::new();
+    let mut progress = crate::progress::Progress::new();
     let mut open_ms = 0.0f64;
     let mut render_ms = 0.0f64;
     let mut decode = DecodeMetrics::default();
@@ -276,19 +269,10 @@ pub(crate) fn run(
     let mut legends: Vec<(String, [f32; 3])> = Vec::new();
     let total = rendered_count.max(1);
     let mut done = 0usize;
-    let mut first = true;
     for (index, plan) in plans.iter().enumerate() {
         let Some(series) = plan.series else {
             continue;
         };
-        input.poll_cancel(stream);
-        if cancel.cancelled() {
-            return Err(Fault::Cancelled);
-        }
-        if first {
-            stream.stage(Stage::Open);
-            first = false;
-        }
         let opening = Instant::now();
         let source = plate.field_source(series).map_err(|error| Fault::Read {
             path: request.input.clone(),
@@ -375,13 +359,10 @@ pub(crate) fn run(
             offline = Some(Offline::headless_with_budget(budget)?);
         }
         let running = Instant::now();
-        stream.stage_detail(Stage::Render, format!("{} {total}", done + 1));
         let outcome = offline
             .as_mut()
             .expect("the offline context was opened")
-            .run(task, &cancel, &mut |_, _| {
-                input.poll_cancel(stream);
-            });
+            .run(task, &cancel, &mut |_, _| {});
         render_ms += running.elapsed().as_secs_f64() * 1.0e3;
         match outcome {
             Outcome::Picture { pixels, size } => {
@@ -409,8 +390,9 @@ pub(crate) fn run(
             decode.loading_ms += after.loading().saturating_sub(before.loading()) as f64 / 1.0e6;
         }
         done += 1;
-        stream.progress("plate", done, total);
+        progress.update("plate thumbnails", done, total);
     }
+    progress.finish();
     let legend_items = if legends.is_empty() {
         Vec::new()
     } else {
@@ -489,7 +471,6 @@ pub(crate) fn run(
         footer,
         scale: grana_board::Scale::default(),
     };
-    stream.stage(Stage::Write);
     let encoding = Instant::now();
     let page = grana_board::plate_page(&sheet)?;
     let metadata = if orientations.is_empty() {

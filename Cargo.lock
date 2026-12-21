@@ -3916,7 +3916,6 @@ dependencies = [
  "grana-checkpoint",
  "grana-dir",
  "grana-display",
- "grana-event",
  "grana-exec",
  "grana-fault",
  "grana-figure",
@@ -3975,14 +3974,6 @@ version = "0.2.3"
 dependencies = [
  "glam 0.30.10",
  "grana-volume",
-]
-
-[[package]]
-name = "grana-event"
-version = "0.2.3"
-dependencies = [
- "grana-metric",
- "grana-sync",
 ]
 
 [[package]]

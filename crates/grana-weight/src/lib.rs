@@ -1,10 +1,12 @@
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Instant;
 
-use grana_sync::Cancel;
+use grana_sync::{Cancel, Mutex};
 
 mod archive;
 mod cache;
+mod display;
 mod download;
 mod error;
 mod integrity;
@@ -13,7 +15,13 @@ mod model;
 pub use error::Error;
 pub use model::Model;
 
-pub fn weights(cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, Error> {
+fn serial() -> &'static Mutex<()> {
+    static SERIAL: OnceLock<Mutex<()>> = OnceLock::new();
+    SERIAL.get_or_init(|| Mutex::new(()))
+}
+
+pub fn weights(cancel: &Cancel) -> Result<PathBuf, Error> {
+    let _held = serial().lock_or_reset(|_| ());
     let asset = model::asset();
     let path = cache::stored()?;
     let started = Instant::now();
@@ -30,8 +38,10 @@ pub fn weights(cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> Result<Pa
         "downloading the Cellpose-SAM weights: the weights are BSD-3-Clause, but they were trained on CC-BY-NC data, so non-commercial terms govern their use"
     );
     grana_log::info!(target: "grana::weight", model = Model::NAME, "downloading the model weights");
+    let mut meter = display::Download::new(asset.length);
     let started = Instant::now();
-    download::fetch(&asset, &path, cancel, progress)?;
+    download::fetch(&asset, &path, cancel, &mut meter)?;
+    meter.finish(&path);
     let download_ms = millis(started);
     grana_log::info!(target: "grana::weight", model = Model::NAME, path = %path.display(), verify_ms, download_ms, "the model weights were downloaded");
     Ok(path)

@@ -31,8 +31,5 @@ fn shade(style: StyleData, direction: vec3<f32>, position: vec3<f32>, occlusion:
         mix(1.0, occlusion.x, 1.0 - occlusion.y),
         0.0,
     );
-    if (style.flags.y > 0.5) {
-        color = mix(color, vec3<f32>(1.0, 0.86, 0.45), 0.55);
-    }
     return vec4<f32>(color, style.color.a);
 }

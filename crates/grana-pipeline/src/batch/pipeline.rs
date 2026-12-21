@@ -78,7 +78,6 @@ pub(super) fn analyse(
     let mut stages = stage::Stages::open(output, dataset, task, resume)?;
     let folder = output.join(dataset.folder());
     let work = stages.work().to_path_buf();
-    super::manifest::carry_correction(&folder, &work)?;
     if stages.contains(stage::EXPORT) {
         let record = super::resume::read(&work).ok_or_else(|| {
             Fault::external("the export checkpoint holds no result record".to_string())
@@ -353,7 +352,7 @@ fn run_segment(
     let mut channels = Arc::new(Channels::analysis(Arc::clone(&reader), &scene));
     let mut measure = Measure::new();
     loop {
-        if !task.gate.hold(task.cancel) {
+        if task.cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
         let env = Env {
@@ -444,7 +443,7 @@ fn run_segment(
                 let mut failure: Option<Fault> = None;
                 let outcome = work.run(task.cancel, &mut |event| match event {
                     RunEvent::Progress { done, total, .. } => {
-                        if task.gate.hold(task.cancel) {
+                        if !task.cancel.cancelled() {
                             let _ = task.events.send(Event::Progress {
                                 index: task.index,
                                 done,
@@ -1426,7 +1425,7 @@ fn compose(
     });
     run::localization_composition(request, task.cancel, &mut |event| {
         if let RunEvent::Progress { done, total, .. } = event
-            && task.gate.hold(task.cancel)
+            && !task.cancel.cancelled()
         {
             let _ = task.events.send(Event::Progress {
                 index: task.index,
@@ -1461,10 +1460,9 @@ fn superres_artifact(
         0,
         &path,
     )?;
-    let _ = task.gate.hold(task.cancel);
     run::localization_image(request, task.cancel, &mut |event| {
         if let RunEvent::Progress { done, total, .. } = event
-            && task.gate.hold(task.cancel)
+            && !task.cancel.cancelled()
         {
             let _ = task.events.send(Event::Progress {
                 index: task.index,
@@ -1491,7 +1489,7 @@ fn dataset_artifacts(
             detail: error.to_string(),
         })?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == super::RESULT || name == super::manifest::CORRECTION {
+        if name == super::RESULT {
             continue;
         }
         names.push(name);

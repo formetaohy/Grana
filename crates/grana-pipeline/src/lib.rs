@@ -19,11 +19,11 @@ mod stage;
 pub mod surface;
 
 pub use batch::{
-    Batch, BatchPoll, Comparison, ComparisonReport, ComparisonSample, Control, DatasetEntry,
-    DatasetResult, Event as BatchEvent, Interaction, MAX_JOBS, Metric, Outcome, Plan, PlateMeta,
+    Batch, BatchPoll, Comparison, ComparisonReport, ComparisonSample, DatasetEntry, DatasetResult,
+    Event as BatchEvent, Interaction, MAX_JOBS, Metric, Outcome, Plan, PlateMeta,
     PlateReportOptions, Quality, ResultArtifact, ResultLabel, Run, RunDataset, Significance,
-    Status, WellKey, clear_correction, dataset_name, default_jobs, discover, interaction_table,
-    read_run, record_correction, significance_table,
+    Status, WellKey, dataset_name, default_jobs, discover, interaction_table, read_run,
+    significance_table,
 };
 pub use capture::{Capture, CaptureFactory, CaptureRequest, Kind as CaptureKind};
 pub use channels::{Channels, ChannelsError, Layout};

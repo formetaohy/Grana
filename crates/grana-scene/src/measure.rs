@@ -511,36 +511,6 @@ impl Measure {
         }
     }
 
-    pub(crate) fn current_row(&self, scene: &Scene) -> Option<u32> {
-        let selection = scene.selection()?;
-        if Some(selection.set) != self.set {
-            return None;
-        }
-        let table = self.table.as_deref()?;
-        let object = match selection.item {
-            crate::Item::Object(id) => scene
-                .objects
-                .get(selection.set)
-                .and_then(|set| set.frame_handle(scene.time()))
-                .and_then(|frame| frame.index_of(id)),
-            crate::Item::Track(_) => None,
-        };
-        table.row(
-            Some(scene.time()),
-            object,
-            match selection.item {
-                crate::Item::Track(track) => Some(track),
-                crate::Item::Object(_) => None,
-            },
-            None,
-        )
-    }
-
-    pub fn selected_row(&self, scene: &Scene) -> Option<u32> {
-        let row = self.current_row(scene)?;
-        self.fresh_rows()?.admits(row).then_some(row)
-    }
-
     pub fn visible(&self) -> &[bool] {
         &self.visible
     }

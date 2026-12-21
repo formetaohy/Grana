@@ -33,10 +33,9 @@ Output:
   writes: written path first, then optional indented facts.
   lists: aligned tables; empty lists print nothing.
   data: query prints csv, schema json, bench reports toml.
-  stderr: error <code> <message>, hint, note, warn.
+  stderr: error <code> <message>, hint, note, warn, progress.
   exit: 0 ok, 1 failed, 2 usage.
   dry-run: plan <op> <target> (<state>, <fingerprint>) and steps.
-  events: --events streams event <kind> key=value ...; --control answers control ok|error ...
   budgets: --gpu-budget <MiB>, --memory-budget <MiB>, --jobs <1..16>.
   artifacts: outputs carry a manifest; grana verify checks it.
 
@@ -125,8 +124,6 @@ Options:
       --resume                       Resume a frame sequence or movie from verified frame
                                      checkpoints
       --dry-run                      Print the validated plan and fingerprint without writing
-      --events                       Stream progress as line oriented events
-      --control                      Read control commands from stdin
       --group <GROUP>                Explicit zarr group path such as images/dapi
       --select <PATH>                Explicit element, table key or column path for an unlistable
                                      store; repeatable
@@ -134,7 +131,7 @@ Options:
 
 Examples:
   grana render data.ome.zarr out.png --width 1024 --frame 0
-  grana render data.ome.zarr movie.mp4 --resume --events
+  grana render data.ome.zarr movie.mp4 --resume
 === grana project --help ===
 Build a grana project from a dataset and a recipe script
 
@@ -149,8 +146,6 @@ Options:
       --series <SERIES>  Zero-based series index
       --resume           Resume from the verified project step checkpoint
       --dry-run          Print the validated plan and fingerprint without writing
-      --events           Stream progress as line oriented events
-      --control          Read control commands from stdin
       --group <GROUP>    Explicit zarr group path such as images/dapi
       --select <PATH>    Explicit element, table key or column path for an unlistable store;
                          repeatable
@@ -175,8 +170,6 @@ Options:
       --channels             Also export derived channels
       --resume               Resume from verified protocol step and stage checkpoints
       --dry-run              Print the validated plan and fingerprint without writing
-      --events               Stream progress as line oriented events
-      --control              Read control commands from stdin
       --layout <LAYOUT>      Plate report layout: page per well or per field [possible values: well,
                              field]
       --well <WELL>          Restrict to one or more wells such as C07; comma separated or
@@ -189,7 +182,7 @@ Options:
 
 Examples:
   grana analyze protocol.toml datasets/ results/ --jobs 4
-  grana analyze protocol.toml datasets/ results/ --resume --events
+  grana analyze protocol.toml datasets/ results/ --resume
 === grana validate --help ===
 Validate a protocol, store, project, raw microscopy file or artifact
 
@@ -213,7 +206,7 @@ Usage: grana protocol <COMMAND>
 
 Commands:
   init     Write a starter protocol from a dataset and a preset
-  capture  Capture a protocol from a project or open document state
+  capture  Capture a protocol from a project or dataset
   schema   Print the protocol json schema or one named definition
   diff     Show the differences between two protocols
   sweep    Write protocol variants sweeping one parameter
@@ -241,13 +234,11 @@ Options:
       --memory-budget <MIB>  Host memory budget in MiB
       --resume               Resume from verified chunk checkpoints
       --dry-run              Print the validated plan and fingerprint without writing
-      --events               Stream progress as line oriented events
-      --control              Read control commands from stdin
   -h, --help                 Print help
 
 Examples:
   grana stitch tiles/ stitched.ome.zarr 2x3 --channel 0
-  grana stitch tiles/ stitched.ome.zarr 2x3 --scene --resume --events
+  grana stitch tiles/ stitched.ome.zarr 2x3 --scene --resume
 === grana deconvolve --help ===
 Deconvolve a multi-view bdv dataset
 
@@ -290,10 +281,6 @@ Options:
           Resume from verified chunk and iteration checkpoints
       --dry-run
           Print the validated plan and fingerprint without writing
-      --events
-          Stream progress as line oriented events
-      --control
-          Read control commands from stdin
   -h, --help
           Print help
 
@@ -312,8 +299,6 @@ Arguments:
 Options:
       --resume   Resume from verified chunk checkpoints
       --dry-run  Print the validated plan and fingerprint without writing
-      --events   Stream progress as line oriented events
-      --control  Read control commands from stdin
   -h, --help     Print help
 
 Example:
@@ -464,7 +449,7 @@ Examples:
   grana protocol init data.ome.zarr --preset spots --output protocol.toml
   grana protocol init data.ome.zarr --preset colocalization --channel 0 --secondary 1
 === grana protocol capture --help ===
-Capture a protocol from a project or open document state
+Capture a protocol from a project or dataset
 
 Usage: grana protocol capture [OPTIONS] <INPUT>
 
@@ -847,8 +832,6 @@ Options:
       --repeats <REPEATS>        Number of timed repetitions (at least 1) [default: 1]
       --gpu-budget <MIB>         Graphics memory budget in MiB; repeat or comma separate to sweep
                                  budgets
-      --events                   Stream progress as line oriented events
-      --control                  Read control commands from stdin
       --output <OUTPUT>          Destination report toml file; stdout when omitted
   -h, --help                     Print help
 
@@ -867,8 +850,6 @@ Arguments:
 Options:
       --jobs <N>           Maximum concurrent workers (1 to 16)
       --repeats <REPEATS>  Timed repetitions; later ones resume (at least 1) [default: 2]
-      --events             Stream progress as line oriented events
-      --control            Read control commands from stdin
       --output <OUTPUT>    Destination report toml file; stdout when omitted
       --group <GROUP>      Explicit zarr group path such as images/dapi
       --select <PATH>      Explicit element, table key or column path for an unlistable store;
@@ -890,8 +871,6 @@ Options:
       --channel <CHANNEL>  Channel index to stitch [default: 0]
       --series <SERIES>    Series index to stitch [default: 0]
       --repeats <REPEATS>  Number of timed repetitions (at least 1) [default: 1]
-      --events             Stream progress as line oriented events
-      --control            Read control commands from stdin
       --output <OUTPUT>    Destination report toml file; stdout when omitted
   -h, --help               Print help
 
@@ -928,8 +907,6 @@ Options:
       --output <OUTPUT>          Aggregated suite report toml; stdout when omitted
       --thresholds <THRESHOLDS>  Threshold file to check every scenario report against
       --update-golden            Write golden baselines and reference images from actual results
-      --events                   Stream progress as line oriented events
-      --control                  Read control commands from stdin
   -h, --help                     Print help
 
 Examples:

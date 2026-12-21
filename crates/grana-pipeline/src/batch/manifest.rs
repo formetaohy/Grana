@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use grana_exec::Cancel;
 use grana_fault::Fault;
-use grana_protocol::{Protocol, ProtocolDigest};
+use grana_protocol::ProtocolDigest;
 use grana_report::{ComparisonReport, Quality, comparison_of};
 use grana_volume::Fingerprint;
 
@@ -13,8 +13,6 @@ use super::resume;
 use super::{Plan, Row};
 
 pub(super) const RUN: &str = "run.toml";
-
-pub(super) const CORRECTION: &str = "correction.toml";
 
 const FORMAT: u32 = 1;
 
@@ -59,8 +57,6 @@ pub struct RunDataset {
     bytes: u64,
     modified: Option<u64>,
     protocol: ProtocolDigest,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    correction: Option<ProtocolDigest>,
     #[serde(skip_serializing_if = "Option::is_none")]
     voxel: Option<[f32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -175,10 +171,6 @@ impl RunDataset {
         self.objects
     }
 
-    pub fn correction(&self) -> Option<ProtocolDigest> {
-        self.correction
-    }
-
     pub fn entry(&self) -> Option<DatasetEntry> {
         if self.scenes == 0 || self.scene >= self.scenes || self.title.is_empty() {
             return None;
@@ -203,111 +195,6 @@ impl RunDataset {
             .with_selection(self.image_group.clone(), selection),
         )
     }
-}
-
-pub(super) fn corrections(plan: &Plan) -> Vec<Result<Option<Protocol>, Fault>> {
-    plan.datasets
-        .iter()
-        .map(|dataset| correction_at(&plan.output.join(dataset.folder())))
-        .collect()
-}
-
-fn correction_at(folder: &Path) -> Result<Option<Protocol>, Fault> {
-    let path = folder.join(CORRECTION);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(Fault::Read {
-                path: path.display().to_string(),
-                detail: error.to_string(),
-            });
-        }
-    };
-    Protocol::from_toml(&text)
-        .map(Some)
-        .map_err(|error| Fault::InvalidCorrection {
-            path: path.display().to_string(),
-            detail: error.to_string(),
-        })
-}
-
-pub(super) fn carry_correction(folder: &Path, staging: &Path) -> Result<(), Fault> {
-    let path = folder.join(CORRECTION);
-    let text = match std::fs::read(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => {
-            return Err(Fault::Read {
-                path: path.display().to_string(),
-                detail: error.to_string(),
-            });
-        }
-    };
-    let target = staging.join(CORRECTION);
-    grana_file::write(&target, &text).map_err(|error| Fault::Write {
-        path: target.display().to_string(),
-        detail: error.to_string(),
-    })
-}
-
-pub fn record(run: &Path, dataset: &Path, scene: usize, protocol: &Protocol) -> Result<(), Fault> {
-    let mut record = read(run)?.ok_or_else(|| Fault::NoRunRecord {
-        path: run.display().to_string(),
-    })?;
-    let key = dataset.display().to_string();
-    let entry = record
-        .datasets
-        .iter_mut()
-        .find(|entry| entry.path == key && entry.scene == scene)
-        .ok_or_else(|| Fault::RunRecordDataset {
-            key: key.clone(),
-            scene,
-        })?;
-    let folder = run.join(&entry.folder);
-    std::fs::create_dir_all(&folder).map_err(|error| Fault::Create {
-        path: folder.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    let text = protocol.to_toml().map_err(|error| Fault::Serialize {
-        detail: error.to_string(),
-    })?;
-    let path = folder.join(CORRECTION);
-    grana_file::write(&path, text.as_bytes()).map_err(|error| Fault::Write {
-        path: path.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    entry.correction = Some(protocol.digest());
-    write_run(run, &record)
-}
-
-pub fn clear(run: &Path, dataset: &Path, scene: usize) -> Result<(), Fault> {
-    let mut record = read(run)?.ok_or_else(|| Fault::NoRunRecord {
-        path: run.display().to_string(),
-    })?;
-    let key = dataset.display().to_string();
-    let entry = record
-        .datasets
-        .iter_mut()
-        .find(|entry| entry.path == key && entry.scene == scene)
-        .ok_or_else(|| Fault::RunRecordDataset {
-            key: key.clone(),
-            scene,
-        })?;
-    let folder = run.join(&entry.folder);
-    let path = folder.join(CORRECTION);
-    match std::fs::remove_file(&path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(Fault::Remove {
-                path: path.display().to_string(),
-                detail: error.to_string(),
-            });
-        }
-    }
-    entry.correction = None;
-    write_run(run, &record)
 }
 
 pub(super) fn write(
@@ -367,7 +254,6 @@ pub(super) fn write(
                     bytes: held.bytes,
                     modified: held.modified,
                     protocol: digests.effective[index],
-                    correction: digests.correction[index],
                     voxel: row.and_then(|row| row.voxel),
                     calibration: row.and_then(|row| row.calibration.clone()),
                     quality: row.map_or_else(Vec::new, |row| row.quality.clone()),

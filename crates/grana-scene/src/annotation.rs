@@ -644,14 +644,12 @@ impl AnnotationId {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnnotationState {
     pub entries: Vec<Annotation>,
-    pub selected: Option<usize>,
     pub counts: [u32; 5],
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Annotations {
     entries: Vec<(AnnotationId, Annotation)>,
-    selected: Option<AnnotationId>,
     counts: [u32; 5],
     next: AnnotationId,
 }
@@ -666,7 +664,6 @@ impl Annotations {
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
-            selected: None,
             counts: [0; 5],
             next: AnnotationId::FIRST,
         }
@@ -703,10 +700,6 @@ impl Annotations {
 
     pub fn position(&self, id: AnnotationId) -> Option<usize> {
         self.entries.iter().position(|(held, _)| *held == id)
-    }
-
-    pub fn selected(&self) -> Option<AnnotationId> {
-        self.selected
     }
 
     pub fn add_point(&mut self, at: [f32; 3], frame: Option<u32>) -> AnnotationId {
@@ -766,27 +759,12 @@ impl Annotations {
             return false;
         };
         self.entries.remove(position);
-        if self.selected == Some(id) {
-            self.selected = None;
-        }
         true
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
-        self.selected = None;
         self.counts = [0; 5];
-    }
-
-    pub fn select(&mut self, id: Option<AnnotationId>) -> bool {
-        if id.is_some_and(|id| self.get(id).is_none()) {
-            return false;
-        }
-        if self.selected == id {
-            return false;
-        }
-        self.selected = id;
-        true
     }
 
     pub fn set_visible(&mut self, id: AnnotationId, visible: bool) -> bool {
@@ -949,9 +927,6 @@ impl Annotations {
     pub fn state(&self) -> AnnotationState {
         AnnotationState {
             entries: self.iter().cloned().collect(),
-            selected: self
-                .selected
-                .map(|id| self.position(id).expect("the selected annotation is held")),
             counts: self.counts,
         }
     }
@@ -963,22 +938,13 @@ impl Annotations {
                 .iter()
                 .map(|(id, entry)| (*id, entry.scaled(stretch)))
                 .collect(),
-            selected: self.selected,
             counts: self.counts,
             next: self.next,
         }
     }
 
     pub fn restore(&mut self, state: AnnotationState) {
-        let AnnotationState {
-            entries,
-            selected,
-            counts,
-        } = state;
-        assert!(
-            selected.is_none_or(|position| position < entries.len()),
-            "the selected annotation belongs to the scene"
-        );
+        let AnnotationState { entries, counts } = state;
         let allocated = numbers(&entries);
         let mut next = self.next;
         let entries = entries
@@ -987,7 +953,6 @@ impl Annotations {
             .collect::<Vec<_>>();
         self.next = next;
         self.entries = entries;
-        self.selected = selected.and_then(|position| self.id_at(position));
         self.counts = std::array::from_fn(|slot| counts[slot].max(allocated[slot]));
     }
 

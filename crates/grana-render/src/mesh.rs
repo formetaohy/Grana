@@ -1091,7 +1091,7 @@ pub(crate) fn style_data(style: Style) -> StyleData {
         color: [red, green, blue, style.opacity()],
         flags: [
             if style.visible() { 1.0 } else { 0.0 },
-            if style.selected() { 1.0 } else { 0.0 },
+            0.0,
             if style.transparent() { 0.0 } else { 1.0 },
             0.0,
         ],

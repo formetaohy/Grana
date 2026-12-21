@@ -107,18 +107,15 @@ pub use registration::Registration;
 pub use relation::Relation;
 pub use revision::{GeometryId, Revision, Revisions};
 pub use row::{Rows, RowsRequest};
-pub use scene::{
-    Item, MaskExtent, POINT_REACH_VOXELS, Retention, RetentionBlock, Scene, Selection,
-    SelectionIndex,
-};
+pub use scene::{MaskExtent, POINT_REACH_VOXELS, Retention, RetentionBlock, Scene};
 pub use seed::Seeds;
 pub use segment::{SEGMENT_FIELDS, SegmentParams};
 pub use slug::slug;
 pub use snapshot::Snapshot;
 pub use source::ObjectSource;
 pub use state::{
-    ChannelState, ChannelStateParts, ItemState, RelationState, SceneState, SceneStateParts,
-    SelectionState, SetState, SetStateParts,
+    ChannelState, ChannelStateParts, RelationState, SceneState, SceneStateParts, SetState,
+    SetStateParts,
 };
 pub use table_request::{MeasureKey, TableRequest, TableRequestOutcome};
 pub use trace::Trace;

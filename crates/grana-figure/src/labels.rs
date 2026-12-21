@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use glam::{Mat4, Vec2, Vec3};
 use grana_canvas::{Color, Corners, Fill, Painter, Rect};
-use grana_scene::{Item, Scene, Selection};
+use grana_scene::Scene;
 
 const CHIP_HEIGHT: f32 = 15.0;
 const CHIP_PAD: f32 = 5.0;
@@ -22,14 +22,12 @@ pub struct Label {
     pub high: [f32; 3],
     pub text: String,
     pub color: [f32; 3],
-    pub selected: bool,
 }
 
 pub struct Placed {
     at: Vec2,
     text: String,
     color: Color,
-    selected: bool,
     width: f32,
 }
 
@@ -60,7 +58,6 @@ impl Depth {
 
 pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_fault::Fault> {
     let clip = scene.clip;
-    let selection_index = scene.selection_index();
     let mut labels = Vec::new();
     for set in scene.objects.iter() {
         if !scene.shown(set) || !set.labels() {
@@ -93,12 +90,6 @@ pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_fault::Fault
                     index,
                 ),
                 color: set.color(),
-                selected: frame.id_of(index).is_some_and(|id| {
-                    selection_index.contains(&Selection {
-                        set: set.id(),
-                        item: Item::Object(id),
-                    })
-                }),
             });
         }
     }
@@ -117,7 +108,7 @@ fn text(column: Option<&grana_measure::Column>, value: Option<f32>, index: usize
 
 #[derive(Default)]
 pub struct LabelScratch {
-    candidates: Vec<(bool, f32, Vec2, u32)>,
+    candidates: Vec<(f32, Vec2, u32)>,
     ranges: Vec<(i32, i32, i32, i32)>,
     words: Vec<u64>,
     touched: Vec<usize>,
@@ -148,20 +139,15 @@ pub fn volume_labels(
         if !inside(rect, at) {
             continue;
         }
-        scratch
-            .candidates
-            .push((!label.selected, depth.of(point), at, index as u32));
+        scratch.candidates.push((depth.of(point), at, index as u32));
     }
     place(labels, scratch)
 }
 
-fn priority(candidates: &[(bool, f32, Vec2, u32)], left: u32, right: u32) -> Ordering {
+fn priority(candidates: &[(f32, Vec2, u32)], left: u32, right: u32) -> Ordering {
     let left = &candidates[left as usize];
     let right = &candidates[right as usize];
-    left.0
-        .cmp(&right.0)
-        .then(left.1.total_cmp(&right.1))
-        .then(left.3.cmp(&right.3))
+    left.0.total_cmp(&right.0).then(left.2.cmp(&right.2))
 }
 
 fn place(labels: &[Label], scratch: &mut LabelScratch) -> Vec<Placed> {
@@ -169,10 +155,10 @@ fn place(labels: &[Label], scratch: &mut LabelScratch) -> Vec<Placed> {
     scratch.ranges.clear();
     scratch.cells.clear();
     let mut bounds: Option<(i32, i32, i32, i32)> = None;
-    for &(_, _, at, index) in &scratch.candidates {
+    for &(_, at, index) in &scratch.candidates {
         let label = &labels[index as usize];
-        let width = chip_width(&label.text, label.selected);
-        let chip = chip_rect(at, width, label.selected);
+        let width = chip_width(&label.text);
+        let chip = chip_rect(at, width);
         let range = (
             (chip.min.x / CELL_WIDTH).floor() as i32,
             (chip.min.y / CELL_HEIGHT).floor() as i32,
@@ -307,13 +293,12 @@ fn place(labels: &[Label], scratch: &mut LabelScratch) -> Vec<Placed> {
     scratch.placed.reverse();
     for &slot in &scratch.placed {
         let candidate = &scratch.candidates[slot as usize];
-        let label = &labels[candidate.3 as usize];
+        let label = &labels[candidate.2 as usize];
         placed.push(Placed {
-            at: candidate.2,
+            at: candidate.1,
             text: label.text.clone(),
             color: Color::rgb(label.color[0], label.color[1], label.color[2]),
-            selected: label.selected,
-            width: chip_width(&label.text, label.selected),
+            width: chip_width(&label.text),
         });
     }
     placed
@@ -373,13 +358,13 @@ fn inside(rect: Rect, at: Vec2) -> bool {
         && at.y <= rect.max.y - MARGIN
 }
 
-fn chip_width(text: &str, selected: bool) -> f32 {
+fn chip_width(text: &str) -> f32 {
     let glyphs = text.chars().count() as f32 * TEXT_POINTS * TEXT_WIDTH;
-    glyphs + 2.0 * CHIP_PAD + DOT + CHIP_GAP + if selected { 2.0 } else { 0.0 }
+    glyphs + 2.0 * CHIP_PAD + DOT + CHIP_GAP
 }
 
-fn chip_rect(at: Vec2, width: f32, selected: bool) -> Rect {
-    let height = CHIP_HEIGHT + if selected { 2.0 } else { 0.0 };
+fn chip_rect(at: Vec2, width: f32) -> Rect {
+    let height = CHIP_HEIGHT;
     let bottom = at.y - CHIP_RISE;
     Rect::from_min_size(
         Vec2::new(at.x - 0.5 * width, bottom - height),
@@ -394,23 +379,15 @@ pub(crate) fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {
     let previous = painter.clip();
     painter.push_clip(pane, Corners::ZERO);
     for label in placed {
-        let rect = chip_rect(label.at, label.width, label.selected);
+        let rect = chip_rect(label.at, label.width);
         draw(painter, label, rect);
     }
     painter.pop_clip(previous);
 }
 
 fn draw(painter: &mut Painter, label: &Placed, rect: Rect) {
-    let background = if label.selected {
-        Color::black_alpha(0.74)
-    } else {
-        Color::black_alpha(0.56)
-    };
-    let border = if label.selected {
-        Color::rgba(1.0, 0.86, 0.45, 0.55)
-    } else {
-        Color::white_alpha(0.14)
-    };
+    let background = Color::black_alpha(0.56);
+    let border = Color::white_alpha(0.14);
     painter.outlined(
         rect,
         Corners::all(3.0),
@@ -420,11 +397,7 @@ fn draw(painter: &mut Painter, label: &Placed, rect: Rect) {
             color: border,
         },
     );
-    let accent = if label.selected {
-        Color::rgba(1.0, 0.86, 0.45, 1.0)
-    } else {
-        label.color
-    };
+    let accent = label.color;
     painter.rect(
         Rect::from_center_size(
             Vec2::new(rect.min.x + CHIP_PAD + 0.5 * DOT, rect.center().y),

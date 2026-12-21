@@ -147,9 +147,7 @@ fn category(fault: &Fault) -> Option<Category> {
         | Fault::CouldNotOpen { .. }
         | Fault::NoViewNamed { .. }
         | Fault::NoObjectSetNamed { .. }
-        | Fault::NoTrackedLineage { .. }
-        | Fault::NoRunRecord { .. }
-        | Fault::RunRecordDataset { .. } => Some(Category::InputMissing),
+        | Fault::NoTrackedLineage { .. } => Some(Category::InputMissing),
         Fault::Read { detail, .. } | Fault::Seek { detail, .. } => {
             let text = detail.to_ascii_lowercase();
             if text.contains("not found")
@@ -196,7 +194,7 @@ fn category(fault: &Fault) -> Option<Category> {
         Fault::SequenceFolderExists { .. } => Some(Category::Conflict),
         Fault::Write { .. } | Fault::Create { .. } => Some(Category::OutputTarget),
         Fault::ProjectFormat { .. }
-        | Fault::InvalidCorrection { .. }
+        | Fault::InvalidOverride { .. }
         | Fault::InvalidRunRecord { .. }
         | Fault::RunRecordVersion { .. }
         | Fault::RunProtocolUnreadable { .. } => Some(Category::InputUnreadable),

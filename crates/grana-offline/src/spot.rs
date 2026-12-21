@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use grana_object::{ObjectId, Spot, SpotSet, SpotWeight};
+use grana_object::{Spot, SpotSet, SpotWeight};
 use grana_render::{SplatGeometry, SplatStyle};
 use grana_volume::srgb_to_linear;
 
@@ -11,9 +11,6 @@ const SAMPLE_LIMIT: usize = 1024;
 pub(crate) const AGGREGATE_FLOOR: usize = 512;
 pub(crate) const SPLAT_LIMIT: usize = 1 << 21;
 const LADDER: u8 = 4;
-
-const SELECTED_COLOR: [f32; 3] = [1.00, 0.93, 0.62];
-const SELECTED_SCALE: f32 = 1.3;
 
 pub(crate) const LEVEL_COUNT: u8 = LADDER + 1;
 
@@ -77,19 +74,6 @@ pub(crate) struct CellPaint {
     count: u32,
     radiance: [f32; 3],
     weight: f32,
-}
-
-#[derive(Default)]
-pub(crate) struct Detections {
-    pub(crate) geometry: Vec<SplatGeometry>,
-    pub(crate) style: Vec<SplatStyle>,
-}
-
-impl Detections {
-    fn push(&mut self, geometry: SplatGeometry, style: SplatStyle) {
-        self.geometry.push(geometry);
-        self.style.push(style);
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -265,38 +249,6 @@ fn cells(frames: &[Frame], level: u8, look: Look<'_>) -> Geometry {
         cells: Arc::new(cells),
         paint: Paint::Cells { cells: paint },
     }
-}
-
-pub(crate) fn highlights<F>(
-    spots: &SpotSet,
-    selected: &[ObjectId],
-    opacity: f32,
-    visible: F,
-) -> Detections
-where
-    F: Fn(usize) -> bool,
-{
-    let entries = spots.spots();
-    let mut palette = Palette::default();
-    let mut detections = Detections::default();
-    let highlight = palette.radiance(SELECTED_COLOR);
-    for id in selected {
-        let Some(index) = spots.index_of(*id) else {
-            continue;
-        };
-        let Some(spot) = entries.get(index) else {
-            continue;
-        };
-        if !visible(index) || spots.polygon(index).is_some() {
-            continue;
-        }
-        let sigma = spot.sigma().map(|value| SELECTED_SCALE * value);
-        detections.push(
-            SplatGeometry::gaussian(spot.center(), sigma),
-            SplatStyle::new(highlight, opacity),
-        );
-    }
-    detections
 }
 
 impl CellPaint {

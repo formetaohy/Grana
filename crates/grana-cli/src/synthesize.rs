@@ -1,33 +1,8 @@
-use grana_event::{Control as Input, Event, Stage, Stream};
-
 use crate::command::SynthesizeArgs;
 use crate::{Code, Error};
 
 pub(crate) fn run(arguments: SynthesizeArgs) -> Result<String, Error> {
-    let events = arguments.execution.events;
-    let control = arguments.execution.control;
-    let mut stream = Stream::new(events, control);
-    let mut input = Input::new(control, grana_sync::Cancel::new());
-    stream.start("synthesize", arguments.spec.display());
-    match execute(arguments, &mut stream, &mut input) {
-        Ok(text) => {
-            stream.done(false);
-            stream.line(text);
-            Ok(stream.finish())
-        }
-        Err(error) => {
-            input.poll_cancel(&mut stream);
-            if input.cancelled() {
-                stream.done(true);
-            } else {
-                stream.failed(&error);
-            }
-            let detail = error.to_string();
-            let streaming = stream.streaming();
-            let output = stream.finish();
-            Err(error.streamed(detail, output, streaming))
-        }
-    }
+    execute(arguments)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -39,11 +14,7 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-fn execute(
-    arguments: SynthesizeArgs,
-    stream: &mut Stream,
-    input: &mut Input,
-) -> Result<String, Error> {
+fn execute(arguments: SynthesizeArgs) -> Result<String, Error> {
     let spec_bytes = std::fs::read(&arguments.spec).map_err(|error| {
         Error::hinted(
             format!(
@@ -92,23 +63,16 @@ fn execute(
     if saved > 0 {
         plan = plan.step("resume", format!("chunks={saved}"));
     }
-    stream.emit(crate::plan::event(&plan));
     if arguments.execution.dry_run {
         return Ok(crate::plan::dry_run(&plan));
     }
     if state == grana_plan::State::UpToDate {
         return Ok(crate::plan::up_to_date(&plan));
     }
-    stream.stage(Stage::Prepare);
-    let cancel = input.cancel().clone();
-    let mut writing = false;
-    let mut progress = |done: usize, total: usize| {
-        if !writing {
-            writing = true;
-            stream.stage(Stage::Write);
-        }
-        input.poll_cancel(stream);
-        stream.progress("write", done, total);
+    let cancel = grana_sync::Cancel::new();
+    let mut progress = crate::progress::Progress::new();
+    let mut update = |done: usize, total: usize| {
+        progress.update("synthesizing", done, total);
     };
     let outcome = grana_synth::synthesize_file_resumable(
         &arguments.spec,
@@ -116,27 +80,17 @@ fn execute(
         &fingerprint,
         arguments.resume,
         &cancel,
-        &mut progress,
+        &mut update,
     );
-    drop(progress);
-    input.poll_cancel(stream);
-    let resumed = outcome.map_err(|error| {
-        if cancel.cancelled() {
-            Error::failed("cancelled").coded(Code::Cancelled)
-        } else {
-            Error::hinted(
-                format!("failed to write synthetic volume: {error}"),
-                "choose a writable output folder ending in .zarr or .ozx",
-            )
-            .coded(Code::Output)
-        }
+    drop(update);
+    progress.finish();
+    outcome.map_err(|error| {
+        Error::hinted(
+            format!("failed to write synthetic volume: {error}"),
+            "choose a writable output folder ending in .zarr or .ozx",
+        )
+        .coded(Code::Output)
     })?;
-    if cancel.cancelled() {
-        return Err(Error::failed("cancelled").coded(Code::Cancelled));
-    }
-    if resumed > 0 {
-        stream.emit(Event::new("resumed").field("count", resumed));
-    }
     grana_artifact::record_path_with("synthesize", &arguments.output, Some(&fingerprint)).map_err(
         |error| {
             Error::hinted(

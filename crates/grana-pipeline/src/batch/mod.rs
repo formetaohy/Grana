@@ -3,7 +3,6 @@ mod channel;
 mod discover;
 mod distance;
 mod figure;
-mod gate;
 mod html;
 mod manifest;
 mod overrides;
@@ -26,11 +25,9 @@ use crate::stage::Stage;
 use grana_exec::{Cancel, Pipe, Poll, Sender};
 use grana_fault::Fault;
 use grana_protocol::{Protocol, ProtocolDigest};
-use grana_sync::Mutex;
 
 use crate::capture::Capture;
 use discover::dataset_workers;
-use gate::Gate;
 use pipeline::analyse;
 use resume::{Evidence, build, completed, digested, written_labels};
 
@@ -39,9 +36,7 @@ pub use grana_report::{
     Comparison, ComparisonReport, ComparisonSample, Interaction, Metric, Quality, Significance,
     interaction_table, significance_table,
 };
-pub use manifest::{
-    Run, RunDataset, clear as clear_correction, read as read_run, record as record_correction,
-};
+pub use manifest::{Run, RunDataset, read as read_run};
 pub use plate::{PlateMeta, PlateReportOptions};
 pub use resume::{Artifact as ResultArtifact, DatasetResult, LabelArtifact as ResultLabel};
 
@@ -90,42 +85,29 @@ pub(super) struct Row {
 pub(super) struct Digests {
     pub(super) plan: ProtocolDigest,
     pub(super) effective: Vec<ProtocolDigest>,
-    pub(super) correction: Vec<Option<ProtocolDigest>>,
 }
 
 impl Digests {
-    fn of(
-        plan: &Plan,
-        corrections: &[Option<Protocol>],
-        overrides: &[Option<Arc<Protocol>>],
-    ) -> Self {
+    fn of(plan: &Plan, overrides: &[Option<Arc<Protocol>>]) -> Self {
         let plan_digest = plan.protocol.digest();
-        let correction = corrections
-            .iter()
-            .map(|protocol| protocol.as_ref().map(Protocol::digest))
-            .collect::<Vec<_>>();
         let mut memoized: Vec<(usize, ProtocolDigest)> = Vec::new();
         let effective = (0..plan.datasets.len())
             .map(|index| {
-                if let Some(digest) = correction[index] {
-                    return digest;
+                let Some(protocol) = &overrides[index] else {
+                    return plan_digest;
+                };
+                let key = Arc::as_ptr(protocol) as usize;
+                if let Some((_, digest)) = memoized.iter().find(|(held, _)| *held == key) {
+                    return *digest;
                 }
-                if let Some(protocol) = &overrides[index] {
-                    let key = Arc::as_ptr(protocol) as usize;
-                    if let Some((_, digest)) = memoized.iter().find(|(held, _)| *held == key) {
-                        return *digest;
-                    }
-                    let digest = protocol.digest();
-                    memoized.push((key, digest));
-                    return digest;
-                }
-                plan_digest
+                let digest = protocol.digest();
+                memoized.push((key, digest));
+                digest
             })
             .collect();
         Self {
             plan: plan_digest,
             effective,
-            correction,
         }
     }
 }
@@ -256,72 +238,9 @@ pub enum BatchPoll {
     Closed,
 }
 
-struct Live {
-    adopted: Option<Protocol>,
-    corrections: Vec<Option<Protocol>>,
-    resolved: Vec<Option<ProtocolDigest>>,
-}
-
-fn reset_live(live: &mut Live) {
-    live.adopted = None;
-    live.corrections.fill(None);
-    live.resolved.fill(None);
-}
-
 pub struct Batch {
     events: Pipe<Event>,
     cancel: Cancel,
-    gate: Arc<Gate>,
-    live: Arc<Mutex<Live>>,
-}
-
-#[derive(Clone)]
-pub struct Control {
-    cancel: Cancel,
-    gate: Arc<Gate>,
-    live: Arc<Mutex<Live>>,
-}
-
-impl Control {
-    pub fn pause(&self) {
-        self.gate.pause();
-    }
-
-    pub fn resume(&self) {
-        self.gate.resume();
-    }
-
-    pub fn paused(&self) -> bool {
-        self.gate.paused()
-    }
-
-    pub fn cancel(&self) {
-        self.cancel.trigger();
-        self.gate.resume();
-    }
-
-    pub fn cancel_token(&self) -> Cancel {
-        self.cancel.clone()
-    }
-
-    pub fn adopt(&self, protocol: Protocol) {
-        self.live.lock_or_reset(reset_live).adopted = Some(protocol);
-    }
-
-    pub fn record_correction(&self, index: usize, protocol: Protocol) {
-        let mut live = self.live.lock_or_reset(reset_live);
-        if let Some(slot) = live.corrections.get_mut(index) {
-            *slot = Some(protocol);
-        }
-    }
-
-    pub fn clear_correction(&self, index: usize) {
-        let mut live = self.live.lock_or_reset(reset_live);
-        if let Some(slot) = live.corrections.get_mut(index) {
-            *slot = None;
-        }
-        live.adopted = None;
-    }
 }
 
 impl Batch {
@@ -337,20 +256,11 @@ impl Batch {
         );
         let (events, pipe) = Pipe::new(CAPACITY);
         let cancel = Cancel::new();
-        let gate = Gate::new();
         let token = cancel.clone();
-        let pause = Arc::clone(&gate);
-        let live = Arc::new(Mutex::new(Live {
-            adopted: None,
-            corrections: vec![None; plan.datasets.len()],
-            resolved: vec![None; plan.datasets.len()],
-        }));
-        let held = Arc::clone(&live);
         std::thread::Builder::new()
             .name("grana-batch".to_string())
             .spawn(move || {
-                let outcome =
-                    grana_exec::contain(|| execute(plan, events.clone(), token, pause, held));
+                let outcome = grana_exec::contain(|| execute(plan, events.clone(), token));
                 if let Err(fault) = outcome {
                     let detail = fault.describe("the batch coordinator").to_string();
                     grana_log::alert!("{detail}");
@@ -362,16 +272,6 @@ impl Batch {
         Self {
             events: pipe,
             cancel,
-            gate,
-            live,
-        }
-    }
-
-    pub fn control(&self) -> Control {
-        Control {
-            cancel: self.cancel.clone(),
-            gate: Arc::clone(&self.gate),
-            live: Arc::clone(&self.live),
         }
     }
 
@@ -398,7 +298,6 @@ impl Batch {
 impl Drop for Batch {
     fn drop(&mut self) {
         self.cancel.trigger();
-        self.gate.resume();
     }
 }
 
@@ -476,36 +375,18 @@ struct Task<'a> {
     index: usize,
     project: bool,
     channels: bool,
-    corrected: bool,
     capture: Option<&'a dyn Capture>,
     events: &'a Sender<Event>,
     cancel: &'a Cancel,
-    gate: &'a Gate,
 }
 
-fn execute(
-    plan: Plan,
-    events: Sender<Event>,
-    cancel: Cancel,
-    gate: Arc<Gate>,
-    live: Arc<Mutex<Live>>,
-) {
+fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel) {
     let mut plan = plan;
     let mut faults: Vec<Option<Fault>> = plan
         .datasets
         .iter()
         .map(|dataset| dataset.scan_fault().cloned())
         .collect();
-    let mut corrections = Vec::with_capacity(plan.datasets.len());
-    for (index, correction) in manifest::corrections(&plan).into_iter().enumerate() {
-        match correction {
-            Ok(protocol) => corrections.push(protocol),
-            Err(detail) => {
-                faults[index].get_or_insert(detail);
-                corrections.push(None);
-            }
-        }
-    }
     let prepared = overrides::prepare(&plan.protocol);
     let mut overrides = Vec::with_capacity(plan.datasets.len());
     for (index, dataset) in plan.datasets.iter().enumerate() {
@@ -517,14 +398,14 @@ fn execute(
             }
         }
     }
-    let mut digests = Digests::of(&plan, &corrections, &overrides);
+    let digests = Digests::of(&plan, &overrides);
     let plan_digest = digests.plan;
-    if let Err(detail) = prepare(&plan, &corrections, &overrides) {
+    if let Err(detail) = prepare(&plan, &overrides) {
         let _ = events.send(Event::Failed(detail));
         let _ = events.send(Event::Done { cancelled: false });
         return;
     }
-    restitch(&mut plan, &mut faults, &events, &cancel, &gate);
+    restitch(&mut plan, &mut faults, &events, &cancel);
     if cancel.cancelled() {
         let _ = events.send(Event::Done { cancelled: true });
         return;
@@ -594,17 +475,14 @@ fn execute(
         for _ in 0..jobs {
             let events = events.clone();
             let cancel = cancel.clone();
-            let gate = Arc::clone(&gate);
             let next = &next;
             let filled = &filled;
             let plan = &plan;
             let evidence = &evidence;
-            let corrections = &corrections;
             let overrides = &overrides;
-            let live = &live;
             handles.push(scope.spawn(move || {
                 let mut done: Vec<(usize, Row)> = Vec::new();
-                while gate.hold(&cancel) {
+                while !cancel.cancelled() {
                     if let Some(report) = grana_gpu::health() {
                         let fault = Fault::external(report.detail);
                         loop {
@@ -646,26 +524,10 @@ fn execute(
                     if filled[index] {
                         continue;
                     }
-                    let (protocol, digest, corrected) = {
-                        let held = live.lock_or_reset(reset_live);
-                        if let Some(correction) = &held.corrections[index] {
-                            (correction.clone(), correction.digest(), true)
-                        } else if let Some(correction) = &corrections[index] {
-                            (correction.clone(), correction.digest(), true)
-                        } else if let Some(over) = &overrides[index] {
-                            (over.as_ref().clone(), over.digest(), false)
-                        } else if let Some(adopted) = &held.adopted {
-                            (adopted.clone(), adopted.digest(), false)
-                        } else {
-                            (plan.protocol.clone(), plan_digest, false)
-                        }
+                    let (protocol, digest) = match &overrides[index] {
+                        Some(over) => (over.as_ref().clone(), over.digest()),
+                        None => (plan.protocol.clone(), plan_digest),
                     };
-                    {
-                        let mut held = live.lock_or_reset(reset_live);
-                        if let Some(slot) = held.resolved.get_mut(index) {
-                            *slot = Some(digest);
-                        }
-                    }
                     let protocol = match protocol.effective() {
                         Ok(protocol) => protocol,
                         Err(error) => {
@@ -699,11 +561,9 @@ fn execute(
                         index,
                         project: plan.project,
                         channels: plan.channels,
-                        corrected,
                         capture: plan.capture.as_deref(),
                         events: &events,
                         cancel: &cancel,
-                        gate: &gate,
                     };
                     let row = match grana_exec::contain(|| work(plan, &task)) {
                         Ok(row) => row,
@@ -741,20 +601,6 @@ fn execute(
     });
     for (index, row) in parts {
         rows[index] = Some(row);
-    }
-    {
-        let held = live.lock_or_reset(reset_live);
-        for index in 0..plan.datasets.len() {
-            let correction = held.corrections[index]
-                .as_ref()
-                .or(corrections[index].as_ref());
-            digests.correction[index] = correction.map(Protocol::digest);
-            if let Some(digest) = digests.correction[index] {
-                digests.effective[index] = digest;
-            } else if let Some(digest) = held.resolved[index] {
-                digests.effective[index] = digest;
-            }
-        }
     }
     if cancel.cancelled() {
         for row in rows.iter_mut() {
@@ -1042,14 +888,13 @@ fn restitch(
     faults: &mut [Option<Fault>],
     events: &Sender<Event>,
     cancel: &Cancel,
-    gate: &Gate,
 ) {
     let Some(spec) = plan.protocol.stitch().cloned() else {
         return;
     };
     let output = plan.output.clone();
     for (index, dataset) in plan.datasets.iter_mut().enumerate() {
-        if !gate.hold(cancel) {
+        if cancel.cancelled() {
             return;
         }
         if faults[index].is_some() {
@@ -1062,11 +907,7 @@ fn restitch(
     }
 }
 
-fn prepare(
-    plan: &Plan,
-    corrections: &[Option<Protocol>],
-    overrides: &[Option<Arc<Protocol>>],
-) -> Result<(), Fault> {
+fn prepare(plan: &Plan, overrides: &[Option<Arc<Protocol>>]) -> Result<(), Fault> {
     let captures_protocol = |protocol: &Protocol| {
         protocol.snapshot().is_some()
             || protocol
@@ -1074,7 +915,6 @@ fn prepare(
                 .is_some_and(|figure| figure.view_panels().next().is_some())
     };
     let captures = captures_protocol(&plan.protocol)
-        || corrections.iter().flatten().any(&captures_protocol)
         || overrides
             .iter()
             .flatten()
@@ -1123,7 +963,7 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
         if let Err(error) = stage::Stages::discard(&plan.output, dataset) {
             grana_log::warn!(target: "grana::batch", detail = %error, "a stale analysis checkpoint could not be removed");
         }
-        let detail = marked(record.detail.clone(), task.corrected);
+        let detail = record.detail.clone();
         let _ = task.events.send(Event::Dataset {
             index,
             outcome: Outcome::Complete {
@@ -1156,7 +996,7 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
                 });
             }
             let resumed = report.resumed > 0 || report.steps > 0;
-            let detail = marked(report.detail, task.corrected);
+            let detail = report.detail;
             let _ = task.events.send(Event::Dataset {
                 index,
                 outcome: Outcome::Complete {
@@ -1297,11 +1137,4 @@ fn csv_output(
             }));
         }
     }
-}
-
-fn marked(mut detail: String, corrected: bool) -> String {
-    if corrected {
-        detail.push_str(" (corrected)");
-    }
-    detail
 }

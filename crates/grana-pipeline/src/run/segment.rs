@@ -53,7 +53,6 @@ impl SegmentRequest {
 pub(super) fn segmenter(
     params: &SegmentParams,
     cancel: &Cancel,
-    sink: &mut dyn FnMut(Event),
 ) -> Result<Option<Segmenter>, Fault> {
     let settings = Settings::new(
         params.foreground_threshold(),
@@ -61,13 +60,7 @@ pub(super) fn segmenter(
         params.minimum_volume(),
     )
     .map_err(|error| Fault::external(error.to_string()))?;
-    let path = match grana_weight::weights(cancel, &mut |done, total| {
-        sink(Event::Progress {
-            time: 0,
-            done: done as usize,
-            total: total as usize,
-        });
-    }) {
+    let path = match grana_weight::weights(cancel) {
         Ok(path) => path,
         Err(grana_weight::Error::Cancelled) => return Ok(None),
         Err(error) => return Err(Fault::external(error.to_string())),
@@ -86,7 +79,7 @@ pub fn segment(
     let info = reader.pyramid().level(0);
     let bounds = request.region.voxel_range(info).ok_or(Fault::NoOverlap)?;
     grana_gpu::Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
-    let Some(segmenter) = segmenter(&request.params, cancel, sink)? else {
+    let Some(segmenter) = segmenter(&request.params, cancel)? else {
         return Ok(());
     };
     let slicer = Slicer {

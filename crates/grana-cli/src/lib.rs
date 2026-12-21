@@ -17,6 +17,7 @@ mod overview;
 mod plan;
 mod plate;
 mod plugin;
+mod progress;
 mod project;
 mod protocol;
 mod query;
@@ -152,22 +153,6 @@ impl Error {
             Self::Update(_) | Self::Protocol(_) => {}
         }
         self
-    }
-
-    pub(crate) fn streamed(self, detail: String, output: String, streaming: bool) -> Self {
-        match self {
-            Self::Failed {
-                code, hint, notes, ..
-            } => Self::Failed {
-                code,
-                detail,
-                output: if streaming { String::new() } else { output },
-                hint,
-                notes,
-            },
-            Self::Invalid { hint, .. } => Self::Invalid { detail, hint },
-            other => other,
-        }
     }
 
     fn notes(&self) -> &[String] {

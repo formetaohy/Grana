@@ -369,18 +369,18 @@ fn label_linear(encoded: vec3<f32>) -> vec3<f32> {
     return select(high, low, encoded <= vec3<f32>(0.04045));
 }
 
-fn label_override(index: u32, label: u32) -> vec2<f32> {
+fn label_alpha(index: u32, label: u32) -> f32 {
     if (label == 0u) {
-        return vec2<f32>(0.0, 0.0);
+        return 0.0;
     }
     let span = label_spans[index];
     var low = span.x;
     var high = span.x + span.y;
     while (low < high) {
         let middle = low + (high - low) / 2u;
-        let entry = labels[middle * 3u];
+        let entry = labels[middle * 2u];
         if (entry == label) {
-            return vec2<f32>(bitcast<f32>(labels[middle * 3u + 1u]), f32(labels[middle * 3u + 2u]));
+            return bitcast<f32>(labels[middle * 2u + 1u]);
         }
         if (entry < label) {
             low = middle + 1u;
@@ -388,15 +388,7 @@ fn label_override(index: u32, label: u32) -> vec2<f32> {
             high = middle;
         }
     }
-    return vec2<f32>(1.0, 0.0);
-}
-
-fn label_alpha(index: u32, label: u32) -> f32 {
-    return label_override(index, label).x;
-}
-
-fn label_selected(index: u32, label: u32) -> f32 {
-    return label_override(index, label).y;
+    return 1.0;
 }
 
 fn label_tau(label: u32) -> f32 {

@@ -1,57 +1,29 @@
 use std::path::Path;
 
-use grana_event::{Control as Input, Event, Stage, Stream};
-
 use crate::command::StitchArgs;
 use crate::{Code, Error};
 
 pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
     grana_log::memory::reset_peak();
-    let events = arguments.execution.events;
-    let control = arguments.execution.control;
     let memory = crate::resources::mib_bytes(
         arguments.memory.memory_budget,
         "--memory-budget",
         "pass --memory-budget 2048",
     )?;
-    let limits = crate::resources::Limits {
-        gpu: None,
-        memory,
-        jobs: None,
-    };
-    let mut stream = Stream::new(events, control);
-    let mut input = Input::new(control, grana_sync::Cancel::new());
-    match execute(arguments, memory, limits, &mut stream, &mut input) {
-        Ok(text) => {
-            stream.done(false);
-            stream.line(text);
-            Ok(stream.finish())
-        }
-        Err(error) => {
-            input.poll_cancel(&mut stream);
-            if input.cancelled() {
-                stream.done(true);
-            } else {
-                stream.failed(&error);
-            }
-            let detail = error.to_string();
-            let streaming = stream.streaming();
-            let output = stream.finish();
-            let hint = crate::recovery::text_hint(crate::recovery::Command::Stitch, &detail);
-            Err(error.with_hint(hint).streamed(detail, output, streaming))
-        }
-    }
+    let limits = crate::resources::Limits { gpu: None, memory };
+    execute(arguments, memory, limits).map_err(|error| {
+        let detail = error.to_string();
+        let hint = crate::recovery::text_hint(crate::recovery::Command::Stitch, &detail);
+        error.with_hint(hint)
+    })
 }
 
 fn execute(
     arguments: StitchArgs,
     memory: Option<u64>,
     limits: crate::resources::Limits,
-    stream: &mut Stream,
-    input: &mut Input,
 ) -> Result<String, Error> {
-    stream.start("stitch", &arguments.folder);
-    let cancel = input.cancel().clone();
+    let cancel = grana_sync::Cancel::new();
     let grid = grid_size(&arguments.grid).ok_or_else(|| {
         Error::invalid_hint(
             "--grid must look like <rows>x<cols>",
@@ -172,26 +144,15 @@ fn execute(
             format!("{chunks} verified chunks and {registration} verified frames"),
         );
     }
-    stream.emit(crate::plan::event(&plan));
     if arguments.execution.dry_run {
         return Ok(crate::plan::dry_run(&plan));
     }
     if state == grana_plan::State::UpToDate {
         return Ok(crate::plan::up_to_date(&plan));
     }
-    let mut stage = None;
-    let mut progress = |current: grana_stitch::Stage, done: usize, total: usize| {
-        input.poll_cancel(stream);
-        if stage != Some(current) {
-            stage = Some(current);
-            stream.stage(match current {
-                grana_stitch::Stage::Prepare => Stage::Prepare,
-                grana_stitch::Stage::Register => Stage::Register,
-                grana_stitch::Stage::Restore => Stage::Restore,
-                grana_stitch::Stage::Write => Stage::Write,
-            });
-        }
-        stream.progress(current.name(), done, total);
+    let mut progress = crate::progress::Progress::new();
+    let mut update = |current: grana_stitch::Stage, done: usize, total: usize| {
+        progress.update(current.name(), done, total);
     };
     let summary = grana_stitch::stitch_resumable_budgeted(
         &request,
@@ -199,7 +160,7 @@ fn execute(
         arguments.resume,
         memory,
         &cancel,
-        &mut progress,
+        &mut update,
     )
     .map_err(|error| {
         if cancel.cancelled() {
@@ -219,11 +180,8 @@ fn execute(
             .coded(crate::recovery::text_code(&detail))
         }
     })?;
-    input.poll_cancel(stream);
-    if cancel.cancelled() {
-        return Err(Error::failed("cancelled").coded(Code::Cancelled));
-    }
-    if crate::resources::report(stream, limits, 0) {
+    progress.finish();
+    if crate::resources::report(limits) {
         let metrics = grana_metric::Metrics::capture();
         let detail = match memory {
             Some(budget) => format!(
@@ -237,9 +195,6 @@ fn execute(
             "raise --memory-budget or shrink the extent, then rerun with --resume",
         )
         .coded(Code::Budget));
-    }
-    if summary.resumed() > 0 {
-        stream.emit(Event::new("resumed").field("count", summary.resumed()));
     }
     grana_log::info!(
         target: "grana::stitch",

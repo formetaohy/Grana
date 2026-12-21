@@ -16,10 +16,9 @@ use grana_object::{
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
     ColorState, ColumnKey, Criteria, Curation, DerivedSpec, DistanceProfileEntry, Drift, Drifts,
-    ExternalColumn, FilterRange, ItemState, LabelExport, LassoPath, LocalizationSource,
-    MeasureState, MorphProfile, ObjectFrame, ObjectParams, Presentation, Provenance, Recipe,
-    Registration, RelationState, SceneState, Seeds, SelectionState, SetState, TrackAnchor,
-    TrackEdit, TrackStyle, Visibility,
+    ExternalColumn, FilterRange, LabelExport, LassoPath, LocalizationSource, MeasureState,
+    MorphProfile, ObjectFrame, ObjectParams, Presentation, Provenance, Recipe, Registration,
+    RelationState, SceneState, Seeds, SetState, TrackAnchor, TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{Clip, Fingerprint, Intensity, Region, Stop, TransferFunction};
 use grana_warp::Warp;
@@ -487,7 +486,6 @@ impl Encode for SceneState {
             None => writer.bool(false),
         }
         writer.u32(self.time());
-        self.selections().encode(writer);
         self.sets().encode(writer);
         self.coloc().encode(writer);
         self.drifts().encode(writer);
@@ -567,13 +565,6 @@ impl Encode for MorphProfile {
 impl Encode for AnnotationState {
     fn encode(&self, writer: &mut Encoder<'_>) {
         self.entries.encode(writer);
-        match self.selected {
-            Some(index) => {
-                writer.u8(1);
-                writer.count(index);
-            }
-            None => writer.u8(0),
-        }
         for count in self.counts {
             writer.u32(count);
         }
@@ -839,28 +830,6 @@ impl Encode for Clip {
             writer.f32(value);
         }
         writer.f32(offset);
-    }
-}
-
-impl Encode for SelectionState {
-    fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.u64(self.set());
-        self.item().encode(writer);
-    }
-}
-
-impl Encode for ItemState {
-    fn encode(&self, writer: &mut Encoder<'_>) {
-        match self {
-            Self::Object(index) => {
-                writer.u8(0);
-                writer.u32(index.raw());
-            }
-            Self::Track(track) => {
-                writer.u8(1);
-                writer.u32(track.raw());
-            }
-        }
     }
 }
 

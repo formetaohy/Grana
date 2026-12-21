@@ -64,7 +64,7 @@ pub(super) fn write(
         task.cancel,
         &mut progress,
     )?;
-    if !task.gate.hold(task.cancel) {
+    if task.cancel.cancelled() {
         return Err(Fault::Cancelled);
     }
     Ok(())

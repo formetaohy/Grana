@@ -6,13 +6,11 @@ use grana_volume::Space;
 
 const POINT_RADIUS: f32 = 3.2;
 const VERTEX_RADIUS: f32 = 2.8;
-const MIDPOINT_RADIUS: f32 = 4.6;
 const CHIP_GAP: f32 = 8.0;
 const CHIP_RISE: f32 = 12.0;
 const TEXT_POINTS: f32 = 10.5;
 const MARGIN: f32 = 8.0;
 const ACCENT: Color = Color::rgba(0.56, 0.86, 1.0, 0.96);
-const SELECTED: Color = Color::rgba(1.0, 0.86, 0.45, 1.0);
 
 pub struct Item {
     pub id: AnnotationId,
@@ -22,7 +20,6 @@ pub struct Item {
     pub vertices: Vec<[f32; 3]>,
     pub closed: bool,
     pub text: String,
-    pub selected: bool,
     pub marker: bool,
 }
 
@@ -34,12 +31,10 @@ pub struct Placed {
     pub vertices: Vec<Vec2>,
     pub closed: bool,
     pub text: String,
-    pub selected: bool,
     pub marker: bool,
 }
 
 pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
-    let selected = scene.annotations.selected();
     let space = scene.space();
     scene
         .annotations
@@ -58,7 +53,6 @@ pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
                     .unwrap_or_default(),
                 closed: kind.closed(),
                 text: label(annotation.name(), &kind, space),
-                selected: selected == Some(id),
                 marker: kind.tag() != AnnotationTag::Text,
             }
         })
@@ -105,7 +99,6 @@ pub fn volume(items: &[Item], view_projection: Mat4, rect: Rect) -> Vec<Placed> 
                     vertices,
                     closed: item.closed,
                     text: item.text.clone(),
-                    selected: item.selected,
                     marker: item.marker,
                 });
             }
@@ -126,7 +119,6 @@ pub fn volume(items: &[Item], view_projection: Mat4, rect: Rect) -> Vec<Placed> 
                 vertices: Vec::new(),
                 closed: false,
                 text: item.text.clone(),
-                selected: item.selected,
                 marker: item.marker,
             })
         })
@@ -141,7 +133,7 @@ pub(crate) fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {
     painter.push_clip(pane, Corners::ZERO);
     let mut occupied: Vec<Rect> = Vec::new();
     for item in placed {
-        let color = if item.selected { SELECTED } else { ACCENT };
+        let color = ACCENT;
         if !item.vertices.is_empty() {
             paint_path(painter, item, color, &mut occupied);
             continue;
@@ -219,32 +211,19 @@ fn paint_path(painter: &mut Painter, item: &Placed, color: Color, occupied: &mut
             .map(|point| point.to_array())
             .collect::<Vec<_>>();
         let triangles = grana_geometry::triangulate(&[ring.as_slice()]);
-        let fill = color.with_alpha(if item.selected { 0.16 } else { 0.08 });
+        let fill = color.with_alpha(0.08);
         for triangle in triangles {
             let [a, b, c] = triangle.map(|index| item.vertices[index as usize]);
             painter.triangle(a, b, c, fill);
         }
     }
-    let width = if item.selected { 2.1 } else { 1.5 };
+    let width = 1.5;
     for segment in 0..segments {
         let from = item.vertices[segment];
         let to = item.vertices[(segment + 1) % count];
         painter.segment(from, to, width, color);
     }
-    if item.selected {
-        let handle = color.with_alpha(0.82);
-        for segment in 0..segments {
-            let from = item.vertices[segment];
-            let to = item.vertices[(segment + 1) % count];
-            let at = from.lerp(to, 0.5);
-            painter.ring(at, MIDPOINT_RADIUS, 1.2, 0.0, std::f32::consts::TAU, handle);
-        }
-    }
-    let radius = if item.selected {
-        VERTEX_RADIUS + 0.8
-    } else {
-        VERTEX_RADIUS
-    };
+    let radius = VERTEX_RADIUS;
     for vertex in &item.vertices {
         painter.rect(
             Rect::from_center_size(*vertex, Vec2::splat(radius)),

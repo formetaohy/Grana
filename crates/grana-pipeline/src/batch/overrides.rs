@@ -45,7 +45,7 @@ pub(super) fn resolve(
 }
 
 fn invalid(dataset: &DatasetEntry, detail: &str) -> Fault {
-    Fault::InvalidCorrection {
+    Fault::InvalidOverride {
         path: dataset.path().display().to_string(),
         detail: detail.to_string(),
     }
