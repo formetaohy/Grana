@@ -5,7 +5,7 @@
 <h1 align="center">Grana</h1>
 
 <p align="center">
-  <a href="https://github.com/formetaohy/Grana/releases"><img src="https://img.shields.io/github/v/release/formetaohy/Grana?label=version&color=blue" alt="Version" /></a>
+  <a href="https://crates.io/crates/grana"><img src="https://img.shields.io/crates/v/grana?label=version&color=blue" alt="Version" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT licensed" /></a>
   <a href="https://github.com/formetaohy/Grana/actions"><img src="https://github.com/formetaohy/Grana/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
 </p>
