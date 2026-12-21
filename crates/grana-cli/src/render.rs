@@ -24,7 +24,7 @@ pub(crate) struct Request {
     pub output: PathBuf,
     pub series: usize,
     pub series_explicit: bool,
-    pub layout: Option<crate::overview::Layout>,
+    pub layout: Option<grana_board::PlateLayout>,
     pub filter: crate::plate::PlateFilter,
     pub group: Option<String>,
     pub selection: Selection,

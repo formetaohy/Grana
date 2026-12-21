@@ -30,13 +30,15 @@ pub(super) const SIGNIFICANCE_PNG: &str = "significance.png";
 
 pub(super) const PLATE_CSV: &str = "plate.csv";
 
+pub(super) const PLATE_OVERVIEW: &str = "plate-overview.png";
+
 pub(super) const FIGURE_PDF: &str = "figure.pdf";
 
 pub(super) const FIGURE_PNG: &str = "figure.png";
 
 pub(super) const FIGURE_SVG: &str = "figure.svg";
 
-const CONDITIONAL: [&str; 10] = [
+const CONDITIONAL: [&str; 11] = [
     COMPARISON_SVG,
     REPORT_PDF,
     REPORT_HTML,
@@ -44,14 +46,15 @@ const CONDITIONAL: [&str; 10] = [
     SHEET_CSV,
     SIGNIFICANCE_PNG,
     PLATE_CSV,
+    PLATE_OVERVIEW,
     FIGURE_PDF,
     FIGURE_PNG,
     FIGURE_SVG,
 ];
 
-pub(super) fn sweep(output: &Path, produced: &[&str]) -> Result<(), Fault> {
+pub(super) fn sweep(output: &Path, produced: &[String]) -> Result<(), Fault> {
     for file in CONDITIONAL {
-        if produced.contains(&file) {
+        if produced.iter().any(|item| item == file) {
             continue;
         }
         let path = output.join(file);
@@ -65,6 +68,28 @@ pub(super) fn sweep(output: &Path, produced: &[&str]) -> Result<(), Fault> {
                 });
             }
         }
+    }
+    let entries = std::fs::read_dir(output).map_err(|error| Fault::Read {
+        path: output.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| Fault::Read {
+            path: output.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("plate-overview") || !name.ends_with(".png") {
+            continue;
+        }
+        if produced.iter().any(|item| item == &name) {
+            continue;
+        }
+        let path = entry.path();
+        std::fs::remove_file(&path).map_err(|error| Fault::Remove {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
     }
     Ok(())
 }

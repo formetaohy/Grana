@@ -177,6 +177,8 @@ Options:
       --dry-run              Print the validated plan and fingerprint without writing
       --events               Stream progress as line oriented events
       --control              Read control commands from stdin
+      --layout <LAYOUT>      Plate report layout: page per well or per field [possible values: well,
+                             field]
       --well <WELL>          Restrict to one or more wells such as C07; comma separated or
                              repeatable
       --field <N>            Restrict to a zero-based field index within each well

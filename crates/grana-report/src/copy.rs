@@ -413,3 +413,69 @@ pub fn batch_summary(datasets: usize, groups: usize) -> String {
 pub fn batch_objects(count: usize) -> String {
     format!("{count} objects")
 }
+
+pub fn batch_plate_title() -> &'static str {
+    "Plate"
+}
+
+pub fn batch_plate_overview_alt(name: &str) -> String {
+    format!("the plate overview of {name}")
+}
+
+pub fn batch_plate_no_overview() -> &'static str {
+    "no plate overview"
+}
+
+pub fn batch_plate_layout() -> &'static str {
+    "Layout"
+}
+
+pub fn batch_plate_filter() -> &'static str {
+    "Selection"
+}
+
+pub fn batch_plate_fields() -> &'static str {
+    "Fields"
+}
+
+pub fn batch_plate_table() -> &'static str {
+    "Plate table"
+}
+
+pub fn batch_plate_pages() -> &'static str {
+    "pages"
+}
+
+pub fn batch_plate_previous() -> &'static str {
+    "Previous"
+}
+
+pub fn batch_plate_next() -> &'static str {
+    "Next"
+}
+
+pub fn batch_plate_all_fields() -> &'static str {
+    "all wells and fields"
+}
+
+pub fn batch_plate_csv_title() -> String {
+    "plate.csv".to_string()
+}
+
+pub fn batch_plate_page_title(plate: &str, layout: &str) -> String {
+    format!("Plate summary · {plate} · {layout}")
+}
+
+pub fn batch_plate_scope(wells: &str, field: Option<usize>) -> String {
+    let mut parts = Vec::new();
+    if !wells.is_empty() {
+        parts.push(format!("wells {wells}"));
+    }
+    if let Some(field) = field {
+        parts.push(format!("field {}", field + 1));
+    }
+    match parts.is_empty() {
+        true => batch_plate_all_fields().to_string(),
+        false => parts.join(", "),
+    }
+}

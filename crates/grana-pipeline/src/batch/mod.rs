@@ -8,6 +8,7 @@ mod html;
 mod manifest;
 mod overrides;
 mod pipeline;
+mod plate;
 mod profile;
 mod resume;
 mod ro_crate;
@@ -41,6 +42,7 @@ pub use grana_report::{
 pub use manifest::{
     Run, RunDataset, clear as clear_correction, read as read_run, record as record_correction,
 };
+pub use plate::{PlateMeta, PlateReportOptions};
 pub use resume::{Artifact as ResultArtifact, DatasetResult, LabelArtifact as ResultLabel};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -132,6 +134,14 @@ const RESULT: &str = "result.toml";
 
 const PAGES: &str = "pages.toml";
 
+const REPORT_THUMB: &str = "report-thumb.png";
+
+const REPORT_THUMB_SIZE: [u32; 2] = [256, 256];
+
+pub(super) fn thumbnail_path(folder: &Path) -> PathBuf {
+    folder.join(REPORT_THUMB)
+}
+
 const CAPACITY: usize = 64;
 
 pub const MAX_JOBS: usize = 16;
@@ -149,6 +159,7 @@ pub struct Plan {
     pub project: bool,
     pub channels: bool,
     pub resume: bool,
+    pub plate_report: PlateReportOptions,
     pub capture: Option<Arc<dyn Capture>>,
     pub clock: grana_interop::Clock,
 }
@@ -158,7 +169,16 @@ impl Plan {
         let mut fingerprint = grana_plan::Fingerprint::new("analyze")
             .field("protocol", self.protocol.digest().to_string())
             .field("project", self.project.to_string())
-            .field("channels", self.channels.to_string());
+            .field("channels", self.channels.to_string())
+            .field("plate_layout", self.plate_report.layout.name())
+            .field("plate_wells", self.plate_report.wells.join(","))
+            .field(
+                "plate_field",
+                self.plate_report
+                    .field
+                    .map_or_else(String::new, |field| field.to_string()),
+            )
+            .field("plate_total", self.plate_report.total_fields.to_string());
         for dataset in &self.datasets {
             let excluded =
                 written_labels(&self.output.join(dataset.folder()), dataset.image_path());
@@ -780,7 +800,10 @@ fn execute(
             summary.push(row_line(dataset, row));
         }
     }
-    let mut produced: Vec<&'static str> = vec![grana_protocol::Protocol::FILE, manifest::RUN];
+    let mut produced: Vec<String> = vec![
+        grana_protocol::Protocol::FILE.to_string(),
+        manifest::RUN.to_string(),
+    ];
     csv_output(
         &plan.output,
         artifact::SUMMARY_CSV,
@@ -807,15 +830,25 @@ fn execute(
             })
         })
         .collect::<Vec<_>>();
-    if let Some(text) = grana_report::plate_table(&plate_samples) {
+    if let Some(table) = grana_report::plate_table_of(&plate_samples) {
         csv_output(
             &plan.output,
             artifact::PLATE_CSV,
-            text,
+            table.csv(),
             &events,
             &mut produced,
         );
     }
+    let plate_built = match plate::build(&plan, &rows, &plate_samples, &mut produced) {
+        Ok(built) => built,
+        Err(detail) => {
+            let _ = events.send(Event::Failed(detail));
+            plate::Built {
+                panels: Vec::new(),
+                pages: Vec::new(),
+            }
+        }
+    };
     csv_output(
         &plan.output,
         artifact::QUALITY_CSV,
@@ -936,14 +969,19 @@ fn execute(
                 Vec::new()
             }
         };
-        if !pages.is_empty() || !figure_pages.is_empty() || !recorded.is_empty() {
+        if !plate_built.pages.is_empty()
+            || !pages.is_empty()
+            || !figure_pages.is_empty()
+            || !recorded.is_empty()
+        {
             match grana_page::write_report_with_pages(
                 &pages,
+                &plate_built.pages,
                 &figure_pages,
                 &recorded,
                 &plan.output.join(artifact::REPORT_PDF),
             ) {
-                Ok(_) => produced.push(artifact::REPORT_PDF),
+                Ok(_) => produced.push(artifact::REPORT_PDF.to_string()),
                 Err(detail) => {
                     let _ = events.send(Event::Failed(detail));
                 }
@@ -952,7 +990,7 @@ fn execute(
         if !pages.is_empty() {
             let sheet = grana_chart::Page::Sheet(Box::new(grana_chart::Sheet::new(pages, 2)));
             match grana_page::write_page(&sheet, &plan.output.join(artifact::COMPARISON_SVG)) {
-                Ok(_) => produced.push(artifact::COMPARISON_SVG),
+                Ok(_) => produced.push(artifact::COMPARISON_SVG.to_string()),
                 Err(detail) => {
                     let _ = events.send(Event::Failed(detail));
                 }
@@ -973,14 +1011,12 @@ fn execute(
             &report,
             &digests,
             figure_html.as_deref(),
+            &plate_built.panels,
             &mut produced,
         ) {
             let _ = events.send(Event::Failed(detail));
         }
-        let artifacts = produced
-            .iter()
-            .map(|file| (*file).to_string())
-            .collect::<Vec<_>>();
+        let artifacts = produced.clone();
         if let Err(detail) = manifest::write(&plan, &evidence, &rows, &digests, &artifacts, &cancel)
         {
             let _ = events.send(Event::Failed(detail));
@@ -1043,7 +1079,11 @@ fn prepare(
             .iter()
             .flatten()
             .any(|protocol| captures_protocol(protocol.as_ref()));
-    if captures {
+    let plate = plan
+        .datasets
+        .iter()
+        .any(|dataset| dataset.well_key().is_some());
+    if captures || (plate && plan.capture.is_some()) {
         let capture = plan.capture.as_ref().ok_or(Fault::NoRenderer)?;
         capture.open()?;
     }
@@ -1246,10 +1286,10 @@ fn csv_output(
     file: &'static str,
     text: String,
     events: &Sender<Event>,
-    produced: &mut Vec<&'static str>,
+    produced: &mut Vec<String>,
 ) {
     match grana_file::write(&output.join(file), text.as_bytes()) {
-        Ok(()) => produced.push(file),
+        Ok(()) => produced.push(file.to_string()),
         Err(error) => {
             let _ = events.send(Event::Failed(Fault::Write {
                 path: output.join(file).display().to_string(),

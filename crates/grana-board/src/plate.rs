@@ -5,9 +5,190 @@ use grana_canvas::{
 use grana_raster::Raster;
 use grana_vector::{Image, Picture};
 use grana_volume::Space;
+use serde::{Deserialize, Serialize};
 
 use crate::render::{draw_legend, format_length, nice_length};
 use crate::{LegendItem, Scale};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlateLayout {
+    Well,
+    Field,
+}
+
+impl PlateLayout {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Well => "well",
+            Self::Field => "field",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Well => "per well",
+            Self::Field => "per field",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlateField {
+    pub well: String,
+    pub row: usize,
+    pub column: usize,
+    pub field: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlateCellPlan {
+    pub label: String,
+    pub detail: String,
+    pub well: Option<String>,
+    pub row: Option<usize>,
+    pub column: Option<usize>,
+    pub field: Option<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlateGrid {
+    pub columns: usize,
+    pub row_labels: Vec<String>,
+    pub column_labels: Vec<String>,
+    pub cells: Vec<PlateCellPlan>,
+}
+
+pub fn plan_plate(
+    plate_rows: usize,
+    plate_columns: usize,
+    row_names: &[String],
+    column_names: &[String],
+    fields: &[PlateField],
+    layout: PlateLayout,
+    filtered: bool,
+) -> Option<PlateGrid> {
+    if fields.is_empty() {
+        return None;
+    }
+    let mut sorted = fields.to_vec();
+    sorted.sort_by(|left, right| {
+        (left.row, left.column, left.field, left.well.as_str()).cmp(&(
+            right.row,
+            right.column,
+            right.field,
+            right.well.as_str(),
+        ))
+    });
+    match layout {
+        PlateLayout::Well if !filtered => {
+            let rows = plate_rows.max(1);
+            let columns = plate_columns.max(1);
+            let mut cells = Vec::with_capacity(rows * columns);
+            for row in 0..rows {
+                for column in 0..columns {
+                    let matched = sorted
+                        .iter()
+                        .filter(|field| field.row == row && field.column == column)
+                        .collect::<Vec<_>>();
+                    let label = matched.first().map_or_else(
+                        || {
+                            format!(
+                                "{}{}",
+                                row_names.get(row).map_or("", String::as_str),
+                                column_names.get(column).map_or("", String::as_str)
+                            )
+                        },
+                        |field| field.well.clone(),
+                    );
+                    match matched.first() {
+                        Some(first) => {
+                            let detail = match matched.len() {
+                                1 => String::new(),
+                                count => format!("{count} fields"),
+                            };
+                            cells.push(PlateCellPlan {
+                                label,
+                                detail,
+                                well: Some(first.well.clone()),
+                                row: Some(row),
+                                column: Some(column),
+                                field: Some(first.field),
+                            });
+                        }
+                        None => cells.push(PlateCellPlan {
+                            label,
+                            detail: String::new(),
+                            well: None,
+                            row: Some(row),
+                            column: Some(column),
+                            field: None,
+                        }),
+                    }
+                }
+            }
+            Some(PlateGrid {
+                columns,
+                row_labels: row_names.to_vec(),
+                column_labels: column_names.to_vec(),
+                cells,
+            })
+        }
+        PlateLayout::Well => {
+            let mut wells = Vec::<(String, usize, usize, usize)>::new();
+            for field in &sorted {
+                if !wells.iter().any(|held| {
+                    held.0 == field.well && held.1 == field.row && held.2 == field.column
+                }) {
+                    wells.push((field.well.clone(), field.row, field.column, field.field));
+                }
+            }
+            wells.sort_by(|left, right| {
+                (left.1, left.2, left.0.as_str()).cmp(&(right.1, right.2, right.0.as_str()))
+            });
+            let columns = wells.len().min(plate_columns.max(1)).max(1);
+            let cells = wells
+                .into_iter()
+                .map(|(well, row, column, field)| PlateCellPlan {
+                    label: well.clone(),
+                    detail: format!("field {}", field + 1),
+                    well: Some(well),
+                    row: Some(row),
+                    column: Some(column),
+                    field: Some(field),
+                })
+                .collect();
+            Some(PlateGrid {
+                columns,
+                row_labels: Vec::new(),
+                column_labels: Vec::new(),
+                cells,
+            })
+        }
+        PlateLayout::Field => {
+            let count = sorted.len();
+            let root = (count as f64).sqrt().ceil() as usize;
+            let columns = root.clamp(1, 12);
+            let cells = sorted
+                .into_iter()
+                .map(|field| PlateCellPlan {
+                    label: field.well.clone(),
+                    detail: format!("field {}", field.field + 1),
+                    well: Some(field.well),
+                    row: Some(field.row),
+                    column: Some(field.column),
+                    field: Some(field.field),
+                })
+                .collect();
+            Some(PlateGrid {
+                columns,
+                row_labels: Vec::new(),
+                column_labels: Vec::new(),
+                cells,
+            })
+        }
+    }
+}
 
 const MARGIN: f32 = 48.0;
 const GAP: f32 = 18.0;
@@ -438,4 +619,59 @@ fn draw_scale_bar_in(
         Vec2::new(label_width + 4.0, SCALE_HEIGHT),
     );
     painter.text_in(label_rect, &label, style, Align::Center);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(well: &str, row: usize, column: usize, field: usize) -> PlateField {
+        PlateField {
+            well: well.to_string(),
+            row,
+            column,
+            field,
+        }
+    }
+
+    #[test]
+    fn plate_plan_grids_wells_fields_and_filters() {
+        let rows = vec!["A".to_string(), "B".to_string()];
+        let columns = vec!["01".to_string(), "02".to_string()];
+        let fields = vec![
+            field("A01", 0, 0, 0),
+            field("A01", 0, 0, 1),
+            field("B02", 1, 1, 0),
+        ];
+        let grid = plan_plate(2, 2, &rows, &columns, &fields, PlateLayout::Well, false).unwrap();
+        assert_eq!(grid.columns, 2);
+        assert_eq!(grid.row_labels, rows);
+        assert_eq!(grid.column_labels, columns);
+        assert_eq!(grid.cells.len(), 4);
+        assert_eq!(grid.cells[0].label, "A01");
+        assert_eq!(grid.cells[0].detail, "2 fields");
+        assert_eq!(grid.cells[0].field, Some(0));
+        assert_eq!(grid.cells[1].label, "A02");
+        assert_eq!(grid.cells[1].field, None);
+        assert_eq!(grid.cells[3].label, "B02");
+        assert_eq!(grid.cells[3].detail, "");
+        let filtered =
+            plan_plate(2, 2, &rows, &columns, &fields[1..], PlateLayout::Well, true).unwrap();
+        assert_eq!(filtered.columns, 2);
+        assert!(filtered.row_labels.is_empty());
+        assert_eq!(filtered.cells.len(), 2);
+        assert_eq!(filtered.cells[0].label, "A01");
+        assert_eq!(filtered.cells[0].detail, "field 2");
+        assert_eq!(filtered.cells[0].field, Some(1));
+        assert_eq!(filtered.cells[1].label, "B02");
+        assert_eq!(filtered.cells[1].detail, "field 1");
+        let fields_grid =
+            plan_plate(2, 2, &rows, &columns, &fields, PlateLayout::Field, false).unwrap();
+        assert_eq!(fields_grid.columns, 2);
+        assert_eq!(fields_grid.cells.len(), 3);
+        assert_eq!(fields_grid.cells[0].detail, "field 1");
+        assert_eq!(fields_grid.cells[1].detail, "field 2");
+        assert_eq!(fields_grid.cells[2].label, "B02");
+        assert!(plan_plate(2, 2, &rows, &columns, &[], PlateLayout::Well, false).is_none());
+    }
 }

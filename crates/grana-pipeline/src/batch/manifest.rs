@@ -27,6 +27,8 @@ pub struct Run {
     jobs: usize,
     project: bool,
     channels: bool,
+    #[serde(default, skip_serializing_if = "super::PlateReportOptions::is_default")]
+    plate_report: super::PlateReportOptions,
     artifacts: Vec<String>,
     artifact_digests: Vec<resume::Artifact>,
     datasets: Vec<RunDataset>,
@@ -93,6 +95,10 @@ impl Run {
 
     pub fn artifacts(&self) -> &[String] {
         &self.artifacts
+    }
+
+    pub fn plate_report(&self) -> &super::PlateReportOptions {
+        &self.plate_report
     }
 
     pub fn comparison(&self) -> ComparisonReport {
@@ -331,6 +337,7 @@ pub(super) fn write(
         jobs: plan.jobs,
         project: plan.project,
         channels: plan.channels,
+        plate_report: plan.plate_report.clone(),
         artifacts: artifacts.to_vec(),
         artifact_digests,
         datasets: plan

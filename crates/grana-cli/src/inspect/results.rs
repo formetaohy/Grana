@@ -26,6 +26,24 @@ pub(super) fn batch(path: &Path) -> Result<String, String> {
         crate::format::noun(run.datasets().len(), "dataset"),
         artifacts
     ));
+    let plate_fields = run
+        .datasets()
+        .iter()
+        .filter(|dataset| dataset.well().is_some())
+        .count();
+    if plate_fields > 0 {
+        let report = run.plate_report();
+        let total = match report.total_fields {
+            0 => plate_fields,
+            total => total,
+        };
+        output.push_str(&format!(
+            "  plate layout {}, selection {}, fields {}/{total}\n",
+            report.layout.label(),
+            report.scope(),
+            plate_fields
+        ));
+    }
     let mapped = run
         .datasets()
         .iter()

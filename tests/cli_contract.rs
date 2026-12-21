@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 const HELP_SECTION_BUDGET: usize = 720;
-const HELP_TOTAL_BUDGET: usize = 11410;
+const HELP_TOTAL_BUDGET: usize = 11440;
 const COMPACT_SECTION_BUDGET: usize = 190;
 const COMPACT_TOTAL_BUDGET: usize = 1495;
 const ERROR_SECTION_BUDGET: usize = 88;

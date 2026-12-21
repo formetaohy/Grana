@@ -7,7 +7,7 @@ use super::Plan;
 use super::Row;
 use super::resume::{self, Evidence};
 
-const ROOT_PARTS: [(&str, &str); 18] = [
+const ROOT_PARTS: [(&str, &str); 20] = [
     (
         grana_protocol::Protocol::FILE,
         grana_protocol::Protocol::MEDIA_TYPE,
@@ -21,11 +21,13 @@ const ROOT_PARTS: [(&str, &str); 18] = [
     (super::artifact::TREND_CSV, "text/csv"),
     (super::artifact::SAMPLES_CSV, "text/csv"),
     (super::artifact::SHEET_CSV, "text/csv"),
+    (super::artifact::PLATE_CSV, "text/csv"),
     (super::artifact::COMPARISON_SVG, "image/svg+xml"),
     (super::artifact::REPORT_PDF, "application/pdf"),
     (super::artifact::REPORT_HTML, "text/html"),
     (super::artifact::SHEET_PNG, "image/png"),
     (super::artifact::SIGNIFICANCE_PNG, "image/png"),
+    (super::artifact::PLATE_OVERVIEW, "image/png"),
     (super::artifact::FIGURE_PDF, "application/pdf"),
     (super::artifact::FIGURE_PNG, "image/png"),
     (super::artifact::FIGURE_SVG, "image/svg+xml"),
@@ -41,7 +43,7 @@ pub(super) fn write(
     plan: &Plan,
     rows: &[Option<Row>],
     evidence: &[Evidence],
-    produced: &[&str],
+    produced: &[String],
     digests: &super::Digests,
     clock: &Clock,
 ) -> Result<(), Fault> {
@@ -58,7 +60,7 @@ pub(super) fn write(
     record.date(&clock.now());
     for (file, media) in ROOT_PARTS {
         let path = plan.output.join(file);
-        if !produced.contains(&file) || !path.exists() {
+        if !produced.iter().any(|item| item == file) || !path.exists() {
             continue;
         }
         let digest = fingerprint(&path, &[])?;

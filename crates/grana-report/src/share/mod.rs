@@ -514,7 +514,7 @@ a:hover{{border-bottom-color:var(--tertiary)}}\n\
 .scroll{{overflow-x:auto}}\n\
 details.tests{{border-top:1px solid var(--outline-variant);padding-top:12px}}\n\
 details.tests summary{{cursor:pointer;color:var(--primary);font-size:13.5px;letter-spacing:.02em}}\n\
-footer{{padding:0 clamp(20px,5vw,72px) 48px;color:var(--variant);font-size:12.5px;line-height:1.7;max-width:1100px}}\n",
+footer{{padding:0 clamp(20px,5vw,72px) 48px;color:var(--variant);font-size:12.5px;line-height:1.7;max-width:1100px}}\n.plate-overview{{margin:0;border-radius:8px;overflow:hidden;background:#000}}\n.plate-overview img{{display:block;max-width:100%;height:auto;margin:auto}}\n.plate-table{{border-top:1px solid var(--outline-variant);padding-top:12px}}\n.plate-table summary{{cursor:pointer;color:var(--primary);font-size:13.5px;letter-spacing:.02em}}\n.pager{{display:flex;align-items:center;gap:10px;flex-wrap:wrap}}\n.pager button,.pager select{{background:var(--surface-high);color:var(--on-surface);border:1px solid var(--outline-variant);border-radius:4px;padding:5px 10px;font:inherit;font-size:13px}}\n.pager button{{cursor:pointer}}\n.plate-page[hidden]{{display:none}}\n.plate-page .datasets{{margin-top:12px}}\n@media print{{.plate-page[hidden]{{display:block}}}}\n",
         surface = hex(palette.surface()),
         surface_low = hex(palette.surface_container_low()),
         surface_high = hex(palette.surface_container_high()),

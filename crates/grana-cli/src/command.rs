@@ -267,10 +267,10 @@ pub(crate) enum PlateLayoutArg {
 }
 
 impl PlateLayoutArg {
-    pub(crate) fn layout(self) -> crate::overview::Layout {
+    pub(crate) fn layout(self) -> grana_board::PlateLayout {
         match self {
-            Self::Well => crate::overview::Layout::Well,
-            Self::Field => crate::overview::Layout::Field,
+            Self::Well => grana_board::PlateLayout::Well,
+            Self::Field => grana_board::PlateLayout::Field,
         }
     }
 }
@@ -389,6 +389,12 @@ pub(crate) struct AnalyzeArgs {
     pub resume: bool,
     #[command(flatten)]
     pub execution: ExecutionArgs,
+    #[arg(
+        long,
+        value_enum,
+        help = "Plate report layout: page per well or per field"
+    )]
+    pub layout: Option<PlateLayoutArg>,
     #[command(flatten)]
     pub plate: PlateFilterArgs,
     #[command(flatten)]

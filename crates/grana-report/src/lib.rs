@@ -14,7 +14,10 @@ pub use comparison::{
     comparison_of, conflicts, samples,
 };
 pub use interaction::{Interaction, all as interactions, table as interaction_table};
-pub use plate::{PlateSample, table as plate_table};
+pub use plate::{
+    PlatePage, PlatePanel, PlateSample, PlateTable, summary_pages as plate_summary_pages,
+    table as plate_table, table_of as plate_table_of,
+};
 pub use quality::{
     FrameValue, Metric, Quality, QualityDataset, QualityFrame, QualityInput, Summary, keys,
     of as quality_of, table,

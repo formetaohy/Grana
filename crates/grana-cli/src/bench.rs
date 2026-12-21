@@ -555,6 +555,21 @@ fn analyze_report(
         ));
     }
     let dataset_count = datasets.len();
+    let total_fields = datasets
+        .iter()
+        .filter(|dataset| dataset.well_key().is_some())
+        .count();
+    let meta = grana_image::plate_at(&arguments.datasets)
+        .ok()
+        .flatten()
+        .map(|plate| grana_pipeline::PlateMeta {
+            name: plate.name().to_string(),
+            format: plate.format().to_string(),
+            rows: plate.rows(),
+            columns: plate.columns(),
+            row_names: plate.row_names().to_vec(),
+            column_names: plate.column_names().to_vec(),
+        });
     let scratch = Scratch::new("analyze")?;
     let mut report = BenchReport::new(
         "analyze",
@@ -587,6 +602,13 @@ fn analyze_report(
             project: false,
             channels: false,
             resume: index > 0,
+            plate_report: grana_pipeline::PlateReportOptions {
+                layout: grana_board::PlateLayout::Well,
+                wells: Vec::new(),
+                field: None,
+                total_fields,
+                meta: meta.clone(),
+            },
             capture: Some(Arc::new(crate::capture::OfflineCapture::new())),
             clock: grana_pipeline::Clock::default(),
         });

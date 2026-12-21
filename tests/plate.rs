@@ -130,11 +130,39 @@ fn plate_overview_and_analysis_trace_wells() {
         "{plate_csv}"
     );
     assert!(plate_csv.contains("plate_labels,B03,0,0,nuclei,Nuclei,Surfaces,1,1,0,0,1,1497,"));
+    let overview = std::fs::read(results.join("plate-overview.png")).unwrap();
+    assert_eq!(&overview[..4], &[0x89, b'P', b'N', b'G']);
+    let html = read(&results.join("report.html"));
+    assert!(
+        html.contains("plate-panel"),
+        "the report lacks the plate panel"
+    );
+    assert!(
+        html.contains("data-pager"),
+        "the report lacks the plate pager"
+    );
+    assert!(html.contains("data-select"));
+    assert!(html.contains("plate.csv"));
+    assert!(html.contains("data:image/png;base64,"));
+    assert!(html.contains(">plate_labels<"));
+    assert!(html.contains(">B03<"));
+    assert!(html.contains(">1497<"));
+    assert!(html.contains("all wells and fields"));
+    assert!(html.contains("1 of 1"));
+    assert!(html.contains("<option value=\"0\">B03</option>"));
+    let pdf = std::fs::read(results.join("report.pdf")).unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+    let verify = workspace.run_str(&["verify", &results_text]);
+    assert!(verify.status.success(), "{}", text(&verify));
     let inspect = workspace.run_str(&["inspect", &results_text]);
     assert!(inspect.status.success(), "{}", text(&inspect));
     let inspect_text = text(&inspect);
     assert!(inspect_text.contains("well  row  column  field"));
     assert!(inspect_text.contains("plate_labels  B03   0    0       0"));
+    assert!(
+        inspect_text.contains("plate layout per well, selection all wells and fields, fields 1/1")
+    );
+    assert!(inspect_text.contains("plate-overview.png"));
     let query = workspace.run_str(&[
         "query",
         &results_text,
@@ -177,4 +205,38 @@ fn plate_overview_and_analysis_trace_wells() {
     ]);
     assert!(!missing.status.success());
     assert!(text(&missing).contains("hint adjust --well or --field"));
+    let filtered = workspace.run_str(&[
+        "analyze",
+        &protocol,
+        &plate,
+        "filtered-results",
+        "--well",
+        "B03",
+        "--field",
+        "0",
+        "--layout",
+        "field",
+        "--jobs",
+        "1",
+    ]);
+    assert!(filtered.status.success(), "{}", text(&filtered));
+    let filtered_html = read(&workspace.path("filtered-results").join("report.html"));
+    assert!(
+        filtered_html.contains(">field<"),
+        "the report misses its layout chip"
+    );
+    assert!(filtered_html.contains("per field"));
+    assert!(filtered_html.contains("wells B03, field 1"));
+    assert!(filtered_html.contains("<option value=\"0\">B03 · field 1</option>"));
+    let filtered_inspect = workspace.run_str(&["inspect", "filtered-results"]);
+    assert!(
+        filtered_inspect.status.success(),
+        "{}",
+        text(&filtered_inspect)
+    );
+    let filtered_text = text(&filtered_inspect);
+    assert!(
+        filtered_text.contains("plate layout per field, selection wells B03, field 1, fields 1/1"),
+        "{filtered_text}"
+    );
 }

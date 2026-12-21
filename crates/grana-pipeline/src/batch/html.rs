@@ -5,7 +5,7 @@ use grana_fault::Fault;
 use grana_report::copy as report;
 use grana_report::{BatchRecord, BatchReport, ComparisonReport};
 
-use super::{Digests, Plan, Row, artifact, pipeline, resume};
+use super::{Digests, Plan, REPORT_THUMB, Row, artifact, pipeline, resume};
 
 pub(super) fn write(
     plan: &Plan,
@@ -13,7 +13,8 @@ pub(super) fn write(
     comparison: &ComparisonReport,
     digests: &Digests,
     figure: Option<&str>,
-    produced: &mut Vec<&'static str>,
+    plates: &[grana_report::PlatePanel],
+    produced: &mut Vec<String>,
 ) -> Result<(), Fault> {
     let snapshot = pipeline::capture_files(&plan.protocol, "snapshot", Some("png"))
         .into_iter()
@@ -49,9 +50,17 @@ pub(super) fn write(
         details.push(row.map_or_else(String::new, |row| row.detail.clone()));
         calibrations.push(row.and_then(|row| row.calibration.clone()));
         objects.push(row.map_or(0, |row| row.objects));
-        snapshots.push(match (snapshot.as_deref(), row) {
+        let folder = plan.output.join(dataset.folder());
+        let file = match snapshot.as_deref() {
+            Some(file) if folder.join(file).is_file() => Some(file.to_string()),
+            _ if dataset.well_key().is_some() && folder.join(REPORT_THUMB).is_file() => {
+                Some(REPORT_THUMB.to_string())
+            }
+            _ => None,
+        };
+        snapshots.push(match (file.as_deref(), row) {
             (Some(file), Some(row)) if row.status.captured() => {
-                std::fs::read(plan.output.join(dataset.folder()).join(file)).ok()
+                std::fs::read(folder.join(file)).ok()
             }
             _ => None,
         });
@@ -73,7 +82,7 @@ pub(super) fn write(
         .filter(|group| !group.is_empty())
         .collect::<BTreeSet<_>>()
         .len();
-    let facts = vec![
+    let mut facts = vec![
         (
             report::batch_datasets_title().to_string(),
             plan.datasets.len().to_string(),
@@ -89,6 +98,12 @@ pub(super) fn write(
             digests.plan.to_string(),
         ),
     ];
+    if !plates.is_empty() {
+        facts.push((
+            report::batch_plate_title().to_string(),
+            plates.len().to_string(),
+        ));
+    }
     let steps = plan
         .protocol
         .summary()
@@ -96,10 +111,7 @@ pub(super) fn write(
         .filter(|clause| !clause.is_empty())
         .map(str::to_string)
         .collect::<Vec<_>>();
-    let mut files = produced
-        .iter()
-        .map(|file| (*file).to_string())
-        .collect::<Vec<_>>();
+    let mut files = produced.clone();
     files.push(artifact::REPORT_HTML.to_string());
     let title = plan.output.file_name().map_or_else(
         || report::batch_batch_title().to_string(),
@@ -118,6 +130,7 @@ pub(super) fn write(
         comparison,
         figure,
         records: &records,
+        plates,
         steps: &steps,
         files: &files,
         version: env!("CARGO_PKG_VERSION"),
@@ -129,6 +142,6 @@ pub(super) fn write(
         path: path.display().to_string(),
         detail: error.to_string(),
     })?;
-    produced.push(artifact::REPORT_HTML);
+    produced.push(artifact::REPORT_HTML.to_string());
     Ok(())
 }

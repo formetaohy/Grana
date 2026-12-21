@@ -41,7 +41,7 @@ pub(super) fn write(
     plan: &Plan,
     rows: &[Option<Row>],
     report: &grana_report::ComparisonReport,
-    produced: &mut Vec<&'static str>,
+    produced: &mut Vec<String>,
 ) -> Result<Vec<grana_vector::Page>, Fault> {
     let Some(figure) = plan.protocol.figure() else {
         return Ok(Vec::new());
@@ -194,21 +194,21 @@ pub(super) fn write(
         &pages,
         &metadata,
     )?;
-    produced.push(artifact::FIGURE_PDF);
+    produced.push(artifact::FIGURE_PDF.to_string());
     grana_board::write_with_metadata(
         &plan.output.join(artifact::FIGURE_PNG),
         grana_board::Format::Png,
         &pages[..1],
         &metadata,
     )?;
-    produced.push(artifact::FIGURE_PNG);
+    produced.push(artifact::FIGURE_PNG.to_string());
     grana_board::write_with_metadata(
         &plan.output.join(artifact::FIGURE_SVG),
         grana_board::Format::Svg,
         &pages[..1],
         &metadata,
     )?;
-    produced.push(artifact::FIGURE_SVG);
+    produced.push(artifact::FIGURE_SVG.to_string());
     Ok(pages)
 }
 

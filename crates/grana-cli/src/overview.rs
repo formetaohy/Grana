@@ -2,7 +2,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use grana_board::{Format, LegendItem, LegendKind, PlateCell, PlateSheet};
+use grana_board::{
+    Format, LegendItem, LegendKind, PlateCell, PlateField, PlateLayout as Layout, PlateSheet,
+    plan_plate,
+};
 use grana_display::{Camera, OutputSize};
 use grana_event::{Control as Input, Stage, Stream};
 use grana_fault::Fault;
@@ -19,25 +22,17 @@ use crate::render::{DecodeMetrics, RenderMetrics, RenderRun, Request};
 
 const DEFAULT_CELL: u32 = 256;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Layout {
-    Well,
-    Field,
-}
-
-impl Layout {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Well => "well",
-            Self::Field => "field",
-        }
-    }
-}
-
 struct CellPlan {
     label: String,
     detail: String,
     series: Option<usize>,
+}
+
+struct Selection {
+    columns: usize,
+    row_labels: Vec<String>,
+    column_labels: Vec<String>,
+    cells: Vec<CellPlan>,
 }
 
 pub(crate) fn plate_of_input(input: &str) -> Result<Option<Plate>, Fault> {
@@ -112,101 +107,57 @@ fn validate(request: &Request) -> Result<(), Fault> {
     Ok(())
 }
 
-fn select_fields(
-    plate: &Plate,
-    layout: Layout,
-    filter: &PlateFilter,
-) -> Result<(usize, Vec<CellPlan>), Fault> {
-    let filtered = filter.active();
-    let mut cells = Vec::new();
-    let columns;
-    match layout {
-        Layout::Well if !filtered => {
-            columns = plate.columns().max(1);
-            let rows = plate.rows().max(1);
-            for row in 0..rows {
-                for column in 0..columns {
-                    let well = plate
-                        .wells()
-                        .iter()
-                        .find(|well| well.row() == row && well.column() == column);
-                    match well {
-                        Some(well) => {
-                            let field = well.fields().first();
-                            let detail = match (field, well.fields().len()) {
-                                (Some(_), count) if count > 1 => format!("{count} fields"),
-                                _ => String::new(),
-                            };
-                            cells.push(CellPlan {
-                                label: well.label().to_string(),
-                                detail,
-                                series: field.map(|field| field.series()),
-                            });
-                        }
-                        None => {
-                            let label = format!(
-                                "{}{}",
-                                plate.row_names().get(row).map_or("", String::as_str),
-                                plate.column_names().get(column).map_or("", String::as_str)
-                            );
-                            cells.push(CellPlan {
-                                label,
-                                detail: String::new(),
-                                series: None,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        Layout::Well => {
-            let mut wells = Vec::new();
-            for well in plate.wells() {
-                if let Some(field) = well.fields().iter().find(|field| {
-                    filter.matches(well.label(), well.row(), well.column(), field.index())
-                }) {
-                    wells.push((well, field));
-                }
-            }
-            if wells.is_empty() {
-                return Err(no_match(plate));
-            }
-            columns = wells.len().min(plate.columns().max(1)).max(1);
-            for (well, field) in wells {
-                let detail = format!("field {}", field.index() + 1);
-                cells.push(CellPlan {
-                    label: well.label().to_string(),
-                    detail: detail.clone(),
-                    series: Some(field.series()),
+fn select_fields(plate: &Plate, layout: Layout, filter: &PlateFilter) -> Result<Selection, Fault> {
+    let mut fields = Vec::new();
+    let mut series = Vec::new();
+    for well in plate.wells() {
+        for field in well.fields() {
+            if filter.matches(well.label(), well.row(), well.column(), field.index()) {
+                fields.push(PlateField {
+                    well: well.label().to_string(),
+                    row: well.row(),
+                    column: well.column(),
+                    field: field.index(),
                 });
-            }
-        }
-        Layout::Field => {
-            let mut fields = Vec::new();
-            for well in plate.wells() {
-                for field in well.fields() {
-                    if filter.matches(well.label(), well.row(), well.column(), field.index()) {
-                        fields.push((well, field));
-                    }
-                }
-            }
-            if fields.is_empty() {
-                return Err(no_match(plate));
-            }
-            let count = fields.len();
-            let root = (count as f64).sqrt().ceil() as usize;
-            columns = root.clamp(1, 12);
-            for (well, field) in fields {
-                let detail = format!("field {}", field.index() + 1);
-                cells.push(CellPlan {
-                    label: well.label().to_string(),
-                    detail: detail.clone(),
-                    series: Some(field.series()),
-                });
+                series.push(field.series());
             }
         }
     }
-    Ok((columns, cells))
+    let grid = plan_plate(
+        plate.rows(),
+        plate.columns(),
+        plate.row_names(),
+        plate.column_names(),
+        &fields,
+        layout,
+        filter.active(),
+    )
+    .ok_or_else(|| no_match(plate))?;
+    let cells = grid
+        .cells
+        .into_iter()
+        .map(|cell| CellPlan {
+            series: cell.field.and_then(|field| {
+                fields
+                    .iter()
+                    .position(|candidate| {
+                        candidate.well == cell.well.as_deref().unwrap_or_default()
+                            && candidate.row == cell.row.unwrap_or_default()
+                            && candidate.column == cell.column.unwrap_or_default()
+                            && candidate.field == field
+                    })
+                    .map(|index| series[index])
+            }),
+            label: cell.label,
+            detail: cell.detail,
+        })
+        .collect();
+    Ok(Selection {
+        columns: grid.columns,
+        row_labels: grid.row_labels,
+        column_labels: grid.column_labels,
+        cells,
+    })
 }
 
 fn no_match(plate: &Plate) -> Fault {
@@ -240,7 +191,12 @@ pub(crate) fn run(
             )));
         }
     };
-    let (columns, plans) = select_fields(&plate, layout, &request.filter)?;
+    let Selection {
+        columns,
+        row_labels,
+        column_labels,
+        cells: plans,
+    } = select_fields(&plate, layout, &request.filter)?;
     let cell_width = size.width();
     let cell_height = size.height();
     let frame = request.frame.unwrap_or(0);
@@ -514,16 +470,8 @@ pub(crate) fn run(
             plate.len(),
             layout = layout.name()
         ),
-        row_labels: if layout == Layout::Well && !request.filter.active() {
-            plate.row_names().to_vec()
-        } else {
-            Vec::new()
-        },
-        column_labels: if layout == Layout::Well && !request.filter.active() {
-            plate.column_names().to_vec()
-        } else {
-            Vec::new()
-        },
+        row_labels,
+        column_labels,
         columns,
         cell_size: size.to_array(),
         cells: plans

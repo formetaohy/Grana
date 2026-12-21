@@ -25,7 +25,7 @@ pub(super) fn write(
     plan: &Plan,
     rows: &[Option<ResultRow>],
     comparison: &ComparisonReport,
-    produced: &mut Vec<&'static str>,
+    produced: &mut Vec<String>,
 ) -> Result<(), Fault> {
     let mut entries = Vec::new();
     let mut cells = vec![None; plan.datasets.len()];
@@ -87,7 +87,7 @@ pub(super) fn write(
         path: plan.output.join(SHEET_PNG).display().to_string(),
         detail: error.to_string(),
     })?;
-    produced.push(SHEET_PNG);
+    produced.push(SHEET_PNG.to_string());
     let mut lines = vec![grana_measure::csv::line(&[
         "cell", "group", "plate", "dataset", "well", "row", "column", "field", "scene", "status",
     ])];
@@ -121,7 +121,7 @@ pub(super) fn write(
             detail: error.to_string(),
         },
     )?;
-    produced.push(SHEET_CSV);
+    produced.push(SHEET_CSV.to_string());
     Ok(())
 }
 
@@ -182,7 +182,7 @@ fn metric_label(metric: &Metric) -> String {
 pub(super) fn significance(
     plan: &Plan,
     report: &ComparisonReport,
-    produced: &mut Vec<&'static str>,
+    produced: &mut Vec<String>,
 ) -> Result<(), Fault> {
     let tests = report
         .tests
@@ -216,7 +216,7 @@ pub(super) fn significance(
             detail: error.to_string(),
         }
     })?;
-    produced.push(SIGNIFICANCE_PNG);
+    produced.push(SIGNIFICANCE_PNG.to_string());
     Ok(())
 }
 

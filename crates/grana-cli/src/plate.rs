@@ -39,6 +39,14 @@ impl PlateFilter {
         !self.wells.is_empty() || self.field.is_some()
     }
 
+    pub(crate) fn wells(&self) -> &[String] {
+        &self.wells
+    }
+
+    pub(crate) fn field(&self) -> Option<usize> {
+        self.field
+    }
+
     pub(crate) fn describe(&self) -> String {
         let mut text = self.wells.join(",");
         if let Some(field) = self.field {

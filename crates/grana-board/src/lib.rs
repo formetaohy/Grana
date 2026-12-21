@@ -9,7 +9,10 @@ pub use figure::{
     Axis, Figure, Legend, LegendItem, LegendKind, MAX_COLUMNS, MAX_PANELS, Panel, PanelKind, Scale,
 };
 pub use legend::{legends, merge as merge_legends};
-pub use plate::{PlateCell, PlateSheet, page as plate_page};
+pub use plate::{
+    PlateCell, PlateCellPlan, PlateField, PlateGrid, PlateLayout, PlateSheet, page as plate_page,
+    plan_plate,
+};
 pub use render::{Content, Layout, Slot, WIDTH, layout, page, panel_letter, panel_size};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

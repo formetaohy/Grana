@@ -20,6 +20,10 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     )?;
     let protocol = Protocol::read(&arguments.protocol)?;
     let filter = crate::plate::PlateFilter::new(&arguments.plate.well, arguments.plate.field)?;
+    let layout = arguments
+        .layout
+        .map(|layout| layout.layout())
+        .unwrap_or(grana_board::PlateLayout::Well);
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let discovered = discover(&arguments.datasets, protocol.stitch()).map_err(|error| {
         let hint = crate::recovery::fault_hint(crate::recovery::Command::Analyze, &error).or(Some(
@@ -38,6 +42,21 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             "pass a folder of datasets or a single dataset path",
         ));
     }
+    let total_fields = discovered
+        .iter()
+        .filter(|dataset| dataset.well_key().is_some())
+        .count();
+    let meta = grana_image::plate_at(&arguments.datasets)
+        .ok()
+        .flatten()
+        .map(|plate| grana_pipeline::PlateMeta {
+            name: plate.name().to_string(),
+            format: plate.format().to_string(),
+            rows: plate.rows(),
+            columns: plate.columns(),
+            row_names: plate.row_names().to_vec(),
+            column_names: plate.column_names().to_vec(),
+        });
     let datasets = discovered
         .into_iter()
         .filter(|dataset| match dataset.well_key() {
@@ -72,6 +91,13 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         project: arguments.project,
         channels: arguments.channels,
         resume: arguments.resume,
+        plate_report: grana_pipeline::PlateReportOptions {
+            layout,
+            wells: filter.wells().to_vec(),
+            field: filter.field(),
+            total_fields,
+            meta,
+        },
         capture: Some(Arc::new(crate::capture::OfflineCapture::new())),
         clock: grana_pipeline::Clock::default(),
     };

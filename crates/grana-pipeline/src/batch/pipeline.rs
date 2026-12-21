@@ -1142,6 +1142,29 @@ fn export_stage(
                 Some(&plate),
             )?);
         }
+    } else if dataset.well_key().is_some()
+        && let Some(capture) = task.capture
+    {
+        let render = Channels::render(Arc::clone(reader), scene);
+        let time = task
+            .protocol
+            .view()
+            .map_or(scene.time(), |view| view.time());
+        scene.set_time(time.min(scene.frame_count().saturating_sub(1)));
+        let view = view_state(task.protocol.view(), None, scene);
+        let request = CaptureRequest {
+            view,
+            size: super::REPORT_THUMB_SIZE,
+            transparent: false,
+            kind: CaptureKind::Still { time: scene.time() },
+        };
+        capture.capture(
+            &render,
+            scene,
+            &request,
+            task.cancel,
+            &work.join(super::REPORT_THUMB),
+        )?;
     }
     grana_page::Recorded::write(&work.join(super::PAGES), &recorded)?;
     if task.project {
