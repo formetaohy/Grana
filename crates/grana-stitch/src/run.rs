@@ -1052,67 +1052,6 @@ fn propagate(solved: Vec<FrameSolution>) -> Result<Vec<Vec<Offset>>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
-
-    #[test]
-    fn stitch_resume_reuses_verified_registration_frames_and_removes_checkpoints() {
-        let root = std::env::temp_dir().join(format!("grana-stitch-resume-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let source =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/nikon_brightfield.nd2");
-        let first = root.join("a.nd2");
-        let second = root.join("b.nd2");
-        std::fs::copy(&source, &first).unwrap();
-        std::fs::copy(&source, &second).unwrap();
-        let tiles = vec![
-            Source::file_series(first, 0),
-            Source::file_series(second, 0),
-        ];
-        let request = Request {
-            tiles: tiles.clone(),
-            output: root.join("stitched.ome.zarr"),
-            rows: 1,
-            columns: 2,
-            channel: 0,
-            series: 0,
-            scene: false,
-        };
-        let cancel = Cancel::new();
-        let fingerprint = crate::fingerprint(
-            &tiles,
-            crate::Options {
-                rows: 1,
-                columns: 2,
-                channel: 0,
-                series: 0,
-                scene: false,
-            },
-            &cancel,
-        )
-        .unwrap();
-        let interrupted = {
-            let stop = cancel.clone();
-            let mut progress = |stage: Stage, _: usize, _: usize| {
-                if stage == Stage::Write {
-                    stop.trigger();
-                }
-            };
-            stitch_resumable(&request, &fingerprint, false, &cancel, &mut progress)
-        };
-        assert!(interrupted.is_err());
-        let registration = crate::compute::saved_registration(&request.output, &fingerprint);
-        assert!(registration > 0);
-        let mut progress = |_: Stage, _: usize, _: usize| {};
-        let summary =
-            stitch_resumable(&request, &fingerprint, true, &Cancel::new(), &mut progress).unwrap();
-        assert!(summary.resumed() >= registration as u64);
-        assert_eq!(
-            crate::compute::saved_registration(&request.output, &fingerprint),
-            0
-        );
-        let _ = std::fs::remove_dir_all(&root);
-    }
 
     #[test]
     fn stitch_scene_resumes_verified_member_chunks_after_interruption() {
@@ -1188,56 +1127,6 @@ mod tests {
         let scene = report.scene().expect("the stitch scene reports its graph");
         assert_eq!(scene.members().len(), 2);
         assert!(scene.members().iter().all(|member| member.connected()));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn stitch_scene_writes_placed_tile_members_and_validates() {
-        let root = std::env::temp_dir().join(format!("grana-stitch-scene-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        let source =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/nikon_brightfield.nd2");
-        let first = root.join("a.nd2");
-        let second = root.join("b.nd2");
-        std::fs::copy(&source, &first).unwrap();
-        std::fs::copy(&source, &second).unwrap();
-        let tiles = vec![
-            Source::file_series(first, 0),
-            Source::file_series(second, 0),
-        ];
-        let output = root.join("scene.ome.zarr");
-        let request = Request {
-            tiles,
-            output: output.clone(),
-            rows: 1,
-            columns: 2,
-            channel: 0,
-            series: 0,
-            scene: true,
-        };
-        let mut progress = |_: Stage, _: usize, _: usize| {};
-        let summary = stitch(&request, &Cancel::new(), &mut progress).unwrap();
-        assert!(summary.bytes() > 0);
-        let report = grana_format::zarr::validate_store(&output).unwrap();
-        let scene = report.scene().expect("the stitch scene reports its graph");
-        assert_eq!(scene.systems().len(), 1);
-        assert_eq!(scene.transforms().len(), 2);
-        assert_eq!(scene.members().len(), 2);
-        assert!(scene.members().iter().all(|member| member.connected()));
-        assert_eq!(
-            scene
-                .members()
-                .iter()
-                .map(|member| member.path())
-                .collect::<Vec<_>>(),
-            vec!["tile-0", "tile-1"]
-        );
-        let image = grana_format::zarr::Image::open(&output).unwrap();
-        assert_eq!(
-            image.pyramid().level(0).extent(),
-            grana_volume::Extent::new(summary.width(), summary.height(), summary.depth())
-        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

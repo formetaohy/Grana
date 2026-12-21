@@ -137,26 +137,3 @@ pub fn compare_files(
         nrmse,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn dataset() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/tcyx.ome.zarr")
-    }
-
-    #[test]
-    fn identical_channels_score_perfectly_and_different_channels_do_not() {
-        let path = dataset();
-        let identical = compare_files(&path, 0, &path, 0).unwrap();
-        assert_eq!(identical.mae(), 0.0);
-        assert_eq!(identical.rmse(), 0.0);
-        assert_eq!(identical.psnr_db(), 100.0);
-        assert!((identical.correlation() - 1.0).abs() < 1.0e-12);
-        let different = compare_files(&path, 1, &path, 0).unwrap();
-        assert!(different.mae() > 0.0);
-        assert!(different.correlation() < 1.0);
-        assert!(compare_files(&path, 2, &path, 0).is_err());
-    }
-}

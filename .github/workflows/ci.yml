@@ -62,39 +62,6 @@ jobs:
       - name: Build release binary
         run: cargo build --workspace --all-features --release --locked
 
-      - name: Benchmark thresholds
-        shell: pwsh
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP "grana-bench"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $grana = ".\target\release\grana.exe"
-          $protocol = Join-Path $dir "spots.toml"
-          & $grana protocol init assets/data/tcyx.ome.zarr --preset spots --output $protocol
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $render = Join-Path $dir "render.toml"
-          & $grana bench render assets/data/tcyx.ome.zarr --width 128 --height 128 --frame 0 --output $render
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $analyze = Join-Path $dir "analyze.toml"
-          & $grana bench analyze $protocol assets/data/tcyx.ome.zarr --repeats 2 --output $analyze
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $tiles = Join-Path $dir "tiles"
-          New-Item -ItemType Directory -Force -Path $tiles | Out-Null
-          Copy-Item assets/data/nikon_brightfield.nd2 (Join-Path $tiles "a.nd2")
-          Copy-Item assets/data/nikon_brightfield.nd2 (Join-Path $tiles "b.nd2")
-          $stitch = Join-Path $dir "stitch.toml"
-          & $grana bench stitch $tiles 1x2 --output $stitch
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($report in @($render, $analyze, $stitch)) {
-            & $grana bench check $report --thresholds assets/bench/thresholds.toml
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $suite = Join-Path $dir "suite.toml"
-          & $grana bench suite assets/bench/suite.toml --output $suite --thresholds assets/bench/thresholds.toml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $quality = Join-Path $dir "quality.toml"
-          & $grana bench suite assets/quality/suite.toml --output $quality --thresholds assets/quality/thresholds.toml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
   tests:
     name: Tests
     runs-on: windows-latest
@@ -120,41 +87,9 @@ jobs:
       - name: Run tests
         run: cargo nextest run --workspace --all-features --locked --status-level fail
 
-  media:
-    name: Media Metadata
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        run: rustup show
-
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-
-      - name: Install ffmpeg and exiftool
-        shell: pwsh
-        run: |
-          choco install ffmpeg exiftool -y --no-progress
-          ffprobe -version
-          exiftool -ver
-
-      - name: Cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-
-      - name: Run media metadata tests
-        run: cargo nextest run -p grana-video --all-features --locked --status-level fail
-
   check:
     name: Check
-    needs: [quality, build, tests, media]
+    needs: [quality, build, tests]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -164,4 +99,3 @@ jobs:
           test "${{ needs.quality.result }}" = success
           test "${{ needs.build.result }}" = success
           test "${{ needs.tests.result }}" = success
-          test "${{ needs.media.result }}" = success

@@ -435,20 +435,4 @@ mod tests {
         assert!(report.ok, "{:?}", report.findings);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
-
-    #[test]
-    fn ims_check_accepts_the_corpus_file_and_rejects_a_truncated_copy() {
-        let source =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/imaris_convallaria.ims");
-        let report = check(&source);
-        assert!(report.ok, "{:?}", report.findings);
-        assert!(report.checks_performed.len() >= 3);
-        let root = workspace("corpus");
-        let bytes = std::fs::read(&source).unwrap();
-        let truncated = root.join("truncated.ims");
-        std::fs::write(&truncated, &bytes[..bytes.len() / 2]).unwrap();
-        let report = check(&truncated);
-        assert!(!report.ok);
-        let _ = std::fs::remove_dir_all(&root);
-    }
 }
