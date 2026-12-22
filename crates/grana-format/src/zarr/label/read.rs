@@ -314,6 +314,15 @@ pub fn read_archive(path: &Path) -> Result<Labels, Error> {
     Labels::read_archive(path)
 }
 
+pub fn archive_names(root: &Root) -> Result<Vec<String>, Error> {
+    let attributes = crate::zarr::hcs::attributes(root, "/")?;
+    let fields = crate::zarr::hcs::fields(&attributes);
+    if fields.contains_key("multiscales") || !fields.contains_key("labels") {
+        return Ok(Vec::new());
+    }
+    names(&root.tag("/"), &attributes)
+}
+
 fn image(
     root: &Root,
     labels_group: &str,

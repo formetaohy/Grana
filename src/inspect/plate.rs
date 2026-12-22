@@ -33,9 +33,20 @@ pub(super) fn summary(plate: &Plate) -> Result<String, String> {
     });
     output.push_str(&format!("  plate {}\n", parts.join(", ")));
     if !plate.is_empty() {
-        let source = plate.field_source(0).map_err(|error| error.to_string())?;
-        let image = grana_image::Image::open(&source).map_err(|error| error.to_string())?;
-        super::dataset::image_summary(&mut output, &image);
+        match plate
+            .fields()
+            .iter()
+            .find(|field| field.planes_missing() == 0)
+        {
+            Some(field) => {
+                let source = plate
+                    .field_source(field.series())
+                    .map_err(|error| error.to_string())?;
+                let image = grana_image::Image::open(&source).map_err(|error| error.to_string())?;
+                super::dataset::image_summary(&mut output, &image);
+            }
+            None => output.push_str("  volume unavailable: no complete field on disk\n"),
+        }
     }
     if !plate.wells().is_empty() {
         let missing = plate.wells().iter().any(|well| well.planes_missing() > 0);

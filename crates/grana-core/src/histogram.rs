@@ -214,20 +214,35 @@ impl Histogram {
         let mut occupied = self.counts.iter().filter(|count| **count > 0);
         occupied.next()?;
         occupied.next()?;
-        let total = self.counts.iter().map(|count| *count as f64).sum::<f64>();
-        let weighted = self
-            .counts
+        let ceiling = self.quantile(0.99);
+        let cap = match ceiling > 0.0 && f64::from(self.range.max()) > 2.0 * f64::from(ceiling) {
+            true => self.bin(ceiling),
+            false => BINS - 1,
+        };
+        let merged = self.counts[cap..].iter().sum::<u64>();
+        let total = self.counts[..cap]
+            .iter()
+            .map(|count| *count as f64)
+            .sum::<f64>()
+            + merged as f64;
+        let weighted = self.counts[..cap]
             .iter()
             .enumerate()
             .map(|(bin, count)| (bin as f64 + 0.5) * (*count as f64))
-            .sum::<f64>();
+            .sum::<f64>()
+            + (cap as f64 + 0.5) * merged as f64;
         let mut weight = 0.0f64;
         let mut sum = 0.0f64;
         let mut best = -1.0f64;
         let mut split = None;
-        for (bin, count) in self.counts.iter().enumerate() {
-            weight += *count as f64;
-            sum += (bin as f64 + 0.5) * (*count as f64);
+        for (bin, count) in self.counts[..cap]
+            .iter()
+            .copied()
+            .chain(std::iter::once(merged))
+            .enumerate()
+        {
+            weight += count as f64;
+            sum += (bin as f64 + 0.5) * (count as f64);
             let remaining = total - weight;
             if weight <= 0.0 || remaining <= 0.0 {
                 continue;
@@ -323,5 +338,24 @@ mod tests {
         }
         assert_eq!(histogram.otsu(), None);
         assert_eq!(Histogram::over(Intensity::new(0.0, 100.0)).otsu(), None);
+    }
+
+    #[test]
+    fn otsu_ignores_saturated_outlier_cluster() {
+        let mut histogram = Histogram::over(Intensity::new(0.0, 4095.0));
+        for _ in 0..78_000 {
+            histogram.add(150.0);
+        }
+        for step in 0..21_700 {
+            histogram.add(300.0 + (step % 700) as f64);
+        }
+        for _ in 0..300 {
+            histogram.add(4095.0);
+        }
+        let threshold = histogram.otsu().expect("two modes have a threshold");
+        assert!(
+            threshold > 200.0 && threshold < 900.0,
+            "threshold {threshold} stays between background and nuclei"
+        );
     }
 }

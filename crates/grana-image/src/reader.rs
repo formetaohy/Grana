@@ -535,6 +535,50 @@ fn open_zarr(
     series: usize,
     group: Option<&str>,
 ) -> Result<(grana_format::zarr::Image, Vec<Series>), Error> {
+    let names = grana_format::zarr::archive_names(&root)?;
+    if !names.is_empty() {
+        let selected = match group {
+            Some(group) => {
+                let name = group.trim_matches('/');
+                names
+                    .iter()
+                    .position(|held| held == name)
+                    .ok_or_else(|| Error::Unsupported {
+                        path: location.to_path_buf(),
+                        detail: format!(
+                            "the label store holds no label image `{name}`; available: {}",
+                            names.join(", ")
+                        ),
+                    })?
+            }
+            None => {
+                if series >= names.len() {
+                    return Err(Error::Unsupported {
+                        path: location.to_path_buf(),
+                        detail: format!(
+                            "the label store holds {} label images and image {series} was requested",
+                            names.len()
+                        ),
+                    });
+                }
+                series
+            }
+        };
+        let mut listed = Vec::with_capacity(names.len());
+        for held in &names {
+            let group = format!("/{held}");
+            let opened = grana_format::zarr::Image::open_root(root.clone(), &group)?;
+            let pyramid = opened.pyramid();
+            listed.push(Series::new(
+                pyramid.level(0).extent(),
+                pyramid.channel_count(),
+                pyramid.frame_count(),
+                Some(held.clone()),
+            ));
+        }
+        let image = grana_format::zarr::Image::open_root(root, &format!("/{}", names[selected]))?;
+        return Ok((image, listed));
+    }
     let kind = grana_format::zarr::group_kind(&root)?;
     if kind == grana_format::zarr::GroupKind::Spatial {
         return open_spatial(root, location, series, group);

@@ -14,6 +14,7 @@ pub struct Field {
     index: usize,
     series: usize,
     group: Option<String>,
+    planes_missing: u64,
 }
 
 impl Field {
@@ -39,6 +40,10 @@ impl Field {
 
     pub fn group(&self) -> Option<&str> {
         self.group.as_deref()
+    }
+
+    pub fn planes_missing(&self) -> u64 {
+        self.planes_missing
     }
 }
 
@@ -230,6 +235,7 @@ impl Plate {
                 index: field.index(),
                 series: field.series(),
                 group: Some(field.path().to_string()),
+                planes_missing: 0,
             })
             .collect();
         let wells: Vec<Well> = plate
@@ -249,6 +255,7 @@ impl Plate {
                         index: field.index(),
                         series: field.series(),
                         group: Some(field.path().to_string()),
+                        planes_missing: 0,
                     })
                     .collect(),
                 planes_missing: 0,
@@ -312,6 +319,13 @@ impl Plate {
                     index,
                     series: *image as usize,
                     group: None,
+                    planes_missing: {
+                        let (listed, all) = grana_format::core::plate::missing_planes(info);
+                        match all {
+                            true => info.plane_count,
+                            false => listed.len() as u64,
+                        }
+                    },
                 };
                 well_fields.push(field.clone());
                 fields.push(field);

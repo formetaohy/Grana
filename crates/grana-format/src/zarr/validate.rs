@@ -312,6 +312,10 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
     if spatial::legacy(&root)? {
         return Err(spatial_legacy(&root));
     }
+    let label_names = crate::zarr::archive_names(&root)?;
+    if !label_names.is_empty() {
+        return validate_labels(&root, &label_names, consolidated);
+    }
     if hcs::kind(&root)? == hcs::Kind::Plate {
         let plate = hcs::open(&root)?;
         let mut primary = None;
@@ -410,6 +414,45 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
         systems: summary.systems,
         transforms: summary.transforms,
         scene: image.scene_info(),
+        notices: Vec::new(),
+    })
+}
+
+fn validate_labels(root: &Root, names: &[String], consolidated: bool) -> Result<Validation, Error> {
+    let mut primary = None;
+    for name in names {
+        let group = format!("/{name}");
+        let image = Image::open_root(root.clone(), &group)?;
+        let summary = summarize(&image, &root.tag(&group))?;
+        if primary.is_none() {
+            primary = Some(summary);
+        }
+    }
+    let summary = primary.ok_or_else(|| Error::Metadata {
+        path: root.tag("/"),
+        detail: "the labels store lists no label images".to_string(),
+    })?;
+    Ok(Validation {
+        kind: Kind::OmeZarr,
+        version: summary.version,
+        series: names.len(),
+        levels: summary.levels,
+        extent: summary.extent,
+        spacing: summary.spacing,
+        orientation: summary.orientation,
+        calibration: summary.calibration,
+        frame_interval: summary.frame_interval,
+        channels: summary.channels,
+        frames: summary.frames,
+        images: 0,
+        labels: names.len(),
+        shapes: 0,
+        points: 0,
+        tables: 0,
+        consolidated,
+        systems: summary.systems,
+        transforms: summary.transforms,
+        scene: None,
         notices: Vec::new(),
     })
 }

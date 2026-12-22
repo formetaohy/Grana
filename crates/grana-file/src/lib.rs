@@ -389,10 +389,20 @@ fn sync_parent(target: &Path) -> io::Result<()> {
 fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
 
-    path.as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let units = absolute.as_os_str().encode_wide().collect::<Vec<_>>();
+    let mut utf16 = Vec::with_capacity(units.len() + 8);
+    if units.starts_with(&[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16]) {
+        utf16.extend_from_slice(&units);
+    } else if units.starts_with(&[b'\\' as u16, b'\\' as u16]) {
+        utf16.extend([b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16]);
+        utf16.extend([b'U' as u16, b'N' as u16, b'C' as u16, b'\\' as u16]);
+        utf16.extend_from_slice(&units[2..]);
+    } else {
+        utf16.extend([b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16]);
+        utf16.extend_from_slice(&units);
+    }
+    utf16.into_iter().chain(std::iter::once(0)).collect()
 }
 
 #[cfg(windows)]

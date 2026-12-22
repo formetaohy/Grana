@@ -115,6 +115,9 @@ fn select_fields(plate: &Plate, layout: Layout, filter: &PlateFilter) -> Result<
     let mut series = Vec::new();
     for well in plate.wells() {
         for field in well.fields() {
+            if field.planes_missing() > 0 {
+                continue;
+            }
             if filter.matches(well.label(), well.row(), well.column(), field.index()) {
                 fields.push(PlateField {
                     well: well.label().to_string(),
