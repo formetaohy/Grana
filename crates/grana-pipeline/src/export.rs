@@ -380,14 +380,18 @@ pub fn write_dataset(
     let mut written = 0usize;
     match format {
         Format::Zarr => {
-            let expected = grana_zarr::image_space(&levels, frames, layers.len(), sample)
+            let expected = grana_format::zarr::image_space(&levels, frames, layers.len(), sample)
                 + labels
                     .iter()
                     .map(|layer| {
-                        grana_zarr::label_space(&levels, layer.frames().len(), layer.labels())
+                        grana_format::zarr::label_space(
+                            &levels,
+                            layer.frames().len(),
+                            layer.labels(),
+                        )
                     })
                     .sum::<u64>();
-            let mut archive = grana_zarr::Archive::create(&path, expected)
+            let mut archive = grana_format::zarr::Archive::create(&path, expected)
                 .map_err(|error| Fault::external(error.to_string()))?;
             archive
                 .image(&mut image)
@@ -420,7 +424,7 @@ pub fn write_dataset(
                 archive
                     .labels(
                         "/",
-                        grana_zarr::LabelSpec {
+                        grana_format::zarr::LabelSpec {
                             name: &label_name,
                             frames: &frames,
                             labels: count,

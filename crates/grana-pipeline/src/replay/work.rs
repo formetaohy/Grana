@@ -1162,7 +1162,7 @@ pub struct LabelWork {
     set: ObjectSetId,
     stage: Stage,
     job: Mutex<Option<label::Job>>,
-    written: Mutex<Option<grana_zarr::Written>>,
+    written: Mutex<Option<grana_format::zarr::Written>>,
 }
 
 impl LabelWork {

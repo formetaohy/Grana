@@ -278,7 +278,7 @@ fn burst(
     seed: u64,
     workers: usize,
 ) -> Result<Outcome, String> {
-    grana_zarr::drain_decode();
+    grana_format::zarr::drain_decode();
     let executor = Arc::new(Executor::new(Role::Read, workers));
     let warps = Warps::new(
         (0..image.pyramid().channel_count())

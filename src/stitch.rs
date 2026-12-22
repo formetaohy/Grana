@@ -103,7 +103,7 @@ fn execute(
             .coded(Code::Input)
         })?;
     let chunks = match arguments.resume {
-        true => grana_zarr::resume_chunks(&request.output, &fingerprint),
+        true => grana_format::zarr::resume_chunks(&request.output, &fingerprint),
         false => 0,
     };
     let registration = match arguments.resume {

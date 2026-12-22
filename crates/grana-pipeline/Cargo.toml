@@ -7,7 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-grana-zarr = { workspace = true }
 glam = { workspace = true }
 grana-analysis = { workspace = true }
 grana-artifact = { workspace = true }

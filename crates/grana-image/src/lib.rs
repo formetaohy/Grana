@@ -15,7 +15,7 @@ pub mod synth;
 
 pub use error::Error;
 pub use fingerprint::FINGERPRINT_COVERAGE;
-pub use grana_zarr::{
+pub use grana_format::zarr::{
     Cell, DataFrame, Decode, Elements, Embed, Inventory as SpatialInventory, Label, Labels, Matrix,
     Points, PolygonShape, Raw, Selection, ShapeRef, Shapes, Table, TableInventory, Tables,
     Transfer, clear_decode_cache,

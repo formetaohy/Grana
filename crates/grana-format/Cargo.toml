@@ -7,6 +7,16 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+zip = { workspace = true }
+zarrs = { workspace = true }
+parquet = { workspace = true }
+num-complex = "0.4"
+grana-net = { workspace = true }
+grana-artifact = { workspace = true }
+bytes = { workspace = true }
+arrow-schema = { workspace = true }
+arrow-buffer = { workspace = true }
+arrow-array = { workspace = true }
 base64 = { workspace = true }
 blosc-src = { workspace = true }
 bytemuck = { workspace = true }

@@ -25,6 +25,7 @@ pub mod tiff;
 pub mod validate;
 pub mod vsi;
 pub mod wsi;
+pub mod zarr;
 mod zstd;
 pub mod zvi;
 

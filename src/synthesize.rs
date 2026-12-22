@@ -48,7 +48,7 @@ fn execute(arguments: SynthesizeArgs) -> Result<String, Error> {
         .field("spec", hex(&grana_file::sha256_bytes(&spec_bytes)))
         .finish();
     let saved = match arguments.resume {
-        true => grana_zarr::resume_chunks(&arguments.output, &fingerprint),
+        true => grana_format::zarr::resume_chunks(&arguments.output, &fingerprint),
         false => 0,
     };
     let state = match grana_artifact::plan::State::of("synthesize", &arguments.output, &fingerprint)

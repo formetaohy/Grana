@@ -65,7 +65,7 @@ struct Segment {
     sets: Vec<ObjectSetId>,
     localizations: Vec<ObjectSetId>,
     localization_records: Vec<LocalizationRecord>,
-    decode_before: Option<grana_zarr::Decode>,
+    decode_before: Option<grana_format::zarr::Decode>,
     resumed: usize,
 }
 

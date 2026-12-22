@@ -52,7 +52,7 @@ pub fn prepare(
         set,
         Destination::Dataset {
             path,
-            group: grana_zarr::group_path(Path::new(group)),
+            group: grana_format::zarr::group_path(Path::new(group)),
         },
     )
 }
@@ -131,7 +131,7 @@ impl Job {
         self,
         cancel: &Cancel,
         progress: &mut dyn FnMut(usize, usize),
-    ) -> Result<grana_zarr::Written, Fault> {
+    ) -> Result<grana_format::zarr::Written, Fault> {
         let Job {
             destination,
             name,
@@ -154,7 +154,7 @@ impl Job {
                     .fill(level, time, origin, extent, data)
                     .map_err(|fault| fault.to_string())
             };
-        let label = grana_zarr::LabelSpec {
+        let label = grana_format::zarr::LabelSpec {
             name: &name,
             frames: &frames,
             labels,
@@ -167,7 +167,7 @@ impl Job {
         };
         match destination {
             Destination::Dataset { path, group } => {
-                grana_zarr::write_group_labels(&path, &group, label)
+                grana_format::zarr::write_group_labels(&path, &group, label)
             }
             Destination::Archive {
                 path,
@@ -175,9 +175,9 @@ impl Job {
                 interval,
                 calibration,
                 placement,
-            } => grana_zarr::write_label_archive(
+            } => grana_format::zarr::write_label_archive(
                 &path,
-                grana_zarr::LabelArchiveSpec {
+                grana_format::zarr::LabelArchiveSpec {
                     levels: &levels,
                     frames,
                     interval,

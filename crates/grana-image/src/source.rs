@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use grana_zarr::Selection;
+use grana_format::zarr::Selection;
 
 #[derive(Clone)]
 pub enum Source {

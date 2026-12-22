@@ -110,7 +110,7 @@ impl Image {
             .unwrap_or_else(|| self.name())
     }
 
-    pub fn transfer(&self) -> Option<Arc<grana_zarr::Transfer>> {
+    pub fn transfer(&self) -> Option<Arc<grana_format::zarr::Transfer>> {
         self.vault.reader().transfer()
     }
 
@@ -122,19 +122,19 @@ impl Image {
         &self.warps[0]
     }
 
-    pub fn decode(&self) -> Option<grana_zarr::Decode> {
+    pub fn decode(&self) -> Option<grana_format::zarr::Decode> {
         self.vault.reader().decode()
     }
 
-    pub fn labels(&self) -> Result<grana_zarr::Labels, Error> {
+    pub fn labels(&self) -> Result<grana_format::zarr::Labels, Error> {
         self.vault.reader().labels()
     }
 
-    pub fn tables(&self) -> Result<grana_zarr::Tables, Error> {
+    pub fn tables(&self) -> Result<grana_format::zarr::Tables, Error> {
         self.vault.reader().tables()
     }
 
-    pub fn elements(&self) -> Result<grana_zarr::Elements, Error> {
+    pub fn elements(&self) -> Result<grana_format::zarr::Elements, Error> {
         self.vault.reader().elements()
     }
 
@@ -142,7 +142,7 @@ impl Image {
         self.vault.reader().format()
     }
 
-    pub fn scene_info(&self) -> Option<grana_zarr::SceneInfo> {
+    pub fn scene_info(&self) -> Option<grana_format::zarr::SceneInfo> {
         self.vault.reader().scene_info()
     }
 

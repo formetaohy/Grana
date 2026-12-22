@@ -270,7 +270,7 @@ fn execute(
         .field("scene", arguments.scene.to_string())
         .finish();
     let chunks = match arguments.resume {
-        true => grana_zarr::resume_chunks(&arguments.output, &fingerprint),
+        true => grana_format::zarr::resume_chunks(&arguments.output, &fingerprint),
         false => 0,
     };
     let iterations = match arguments.resume {
@@ -426,7 +426,10 @@ fn execute(
         output: &arguments.output,
         time: arguments.timepoint as u32,
         settings: &settings,
-        resume: Some(grana_zarr::Resume::new(&fingerprint, arguments.resume)),
+        resume: Some(grana_format::zarr::Resume::new(
+            &fingerprint,
+            arguments.resume,
+        )),
         gpu_budget,
         memory_budget,
         scene: arguments.scene,

@@ -5,7 +5,7 @@ use thiserror::Error;
 #[derive(Clone, Debug, Error)]
 pub enum Error {
     #[error(transparent)]
-    Zarr(#[from] grana_zarr::Error),
+    Zarr(#[from] grana_format::zarr::Error),
     #[error(transparent)]
     Format(#[from] grana_format::Error),
     #[error(transparent)]

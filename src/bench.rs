@@ -783,7 +783,7 @@ fn stitch_report(
         run.lower("plane_built", summary.plane_built() as f64, "planes");
         run.higher("tiles", summary.offsets().len() as f64, "tiles");
         if scene_output {
-            let validation = grana_zarr::validate_store(&output).map_err(|error| {
+            let validation = grana_format::zarr::validate_store(&output).map_err(|error| {
                 Error::hinted(
                     error.to_string(),
                     "fix the scene output or rerun the stitch benchmark",
@@ -1839,7 +1839,7 @@ fn deconvolve_scenario(scenario: &DeconvolveScenario, base: &Path) -> Result<Ben
         run.lower("volume_nrmse", scores.nrmse(), "ratio");
     }
     if scenario.scene {
-        let validation = grana_zarr::validate_store(&output)
+        let validation = grana_format::zarr::validate_store(&output)
             .map_err(|error| Error::failed(error.to_string()))?;
         let scene = validation
             .scene()
