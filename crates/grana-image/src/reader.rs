@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use grana_core::{Extent, Pyramid, VoxelData};
-use grana_format::zarr::Labels;
 use grana_warp::Warp;
+use grana_zarr::Labels;
 
 use crate::{Error, Plate, Series, Source};
 
@@ -25,7 +25,7 @@ pub enum Format {
 }
 
 pub(crate) enum Reader {
-    Zarr(grana_format::zarr::Image),
+    Zarr(grana_zarr::Image),
     Tiff(grana_format::tiff::Image),
     Bdv(grana_format::bdv::Image),
     Czi(grana_format::czi::Image),
@@ -42,11 +42,11 @@ impl Reader {
         path: &Path,
         series: usize,
         group: Option<&str>,
-        selection: &grana_format::zarr::Selection,
+        selection: &grana_zarr::Selection,
     ) -> Result<(Self, Vec<Series>), Error> {
         if path.is_dir() {
             if is_zarr(path) {
-                let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
+                let root = grana_zarr::Root::local(path)?.with_selection(selection.clone());
                 let (image, series) = open_zarr(root, path, series, group)?;
                 return Ok((Self::Zarr(image), series));
             }
@@ -87,8 +87,8 @@ impl Reader {
                 detail: "the folder holds no image grana can read".to_string(),
             });
         }
-        if grana_format::zarr::is_archive(path) {
-            let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
+        if grana_zarr::is_archive(path) {
+            let root = grana_zarr::Root::local(path)?.with_selection(selection.clone());
             let (image, series) = open_zarr(root, path, series, group)?;
             return Ok((Self::Zarr(image), series));
         }
@@ -246,9 +246,9 @@ impl Reader {
         url: &str,
         series: usize,
         group: Option<&str>,
-        selection: &grana_format::zarr::Selection,
+        selection: &grana_zarr::Selection,
     ) -> Result<(Self, Vec<Series>), Error> {
-        let root = grana_format::zarr::Root::remote(url)?.with_selection(selection.clone());
+        let root = grana_zarr::Root::remote(url)?.with_selection(selection.clone());
         let (image, series) = open_zarr(root, Path::new(url), series, group)?;
         Ok((Self::Zarr(image), series))
     }
@@ -298,7 +298,7 @@ impl Reader {
         }
     }
 
-    pub(crate) fn scene_info(&self) -> Option<grana_format::zarr::SceneInfo> {
+    pub(crate) fn scene_info(&self) -> Option<grana_zarr::SceneInfo> {
         match self {
             Self::Zarr(image) => image.scene_info(),
             Self::Tiff(_)
@@ -328,7 +328,7 @@ impl Reader {
         }
     }
 
-    pub(crate) fn transfer(&self) -> Option<Arc<grana_format::zarr::Transfer>> {
+    pub(crate) fn transfer(&self) -> Option<Arc<grana_zarr::Transfer>> {
         match self {
             Self::Zarr(image) => image.transfer(),
             Self::Tiff(_)
@@ -358,7 +358,7 @@ impl Reader {
         }
     }
 
-    pub(crate) fn tables(&self) -> Result<grana_format::zarr::Tables, Error> {
+    pub(crate) fn tables(&self) -> Result<grana_zarr::Tables, Error> {
         match self {
             Self::Zarr(image) => Ok(image.tables()?),
             Self::Tiff(_)
@@ -369,11 +369,11 @@ impl Reader {
             | Self::Mrc(_)
             | Self::Ims(_)
             | Self::Dicom(_)
-            | Self::Readout(_) => Ok(grana_format::zarr::Tables::empty()),
+            | Self::Readout(_) => Ok(grana_zarr::Tables::empty()),
         }
     }
 
-    pub(crate) fn elements(&self) -> Result<grana_format::zarr::Elements, Error> {
+    pub(crate) fn elements(&self) -> Result<grana_zarr::Elements, Error> {
         match self {
             Self::Zarr(image) => Ok(image.elements()?),
             Self::Tiff(_)
@@ -384,11 +384,11 @@ impl Reader {
             | Self::Mrc(_)
             | Self::Ims(_)
             | Self::Dicom(_)
-            | Self::Readout(_) => Ok(grana_format::zarr::Elements::empty()),
+            | Self::Readout(_) => Ok(grana_zarr::Elements::empty()),
         }
     }
 
-    pub(crate) fn decode(&self) -> Option<grana_format::zarr::Decode> {
+    pub(crate) fn decode(&self) -> Option<grana_zarr::Decode> {
         match self {
             Self::Zarr(image) => Some(image.decode()),
             Self::Tiff(_)
@@ -524,18 +524,18 @@ impl Reader {
 }
 
 fn open_zarr(
-    root: grana_format::zarr::Root,
+    root: grana_zarr::Root,
     location: &Path,
     series: usize,
     group: Option<&str>,
-) -> Result<(grana_format::zarr::Image, Vec<Series>), Error> {
-    let kind = grana_format::zarr::group_kind(&root)?;
-    if kind == grana_format::zarr::GroupKind::Spatial {
+) -> Result<(grana_zarr::Image, Vec<Series>), Error> {
+    let kind = grana_zarr::group_kind(&root)?;
+    if kind == grana_zarr::GroupKind::Spatial {
         return open_spatial(root, location, series, group);
     }
-    let plate = kind == grana_format::zarr::GroupKind::Plate;
+    let plate = kind == grana_zarr::GroupKind::Plate;
     if let Some(group) = group {
-        let image = grana_format::zarr::Image::open_root(root.clone(), group)?;
+        let image = grana_zarr::Image::open_root(root.clone(), group)?;
         let listed = if plate {
             let name = plate_of_root(&root)?.and_then(|plate| {
                 plate
@@ -571,13 +571,13 @@ fn open_zarr(
                 plate.len()
             ),
         })?;
-        let image = grana_format::zarr::Image::open_root(root.clone(), field.path())?;
+        let image = grana_zarr::Image::open_root(root.clone(), field.path())?;
         let paths = plate
             .fields()
             .iter()
             .map(|field| field.path())
             .collect::<Vec<_>>();
-        let outlines = grana_format::zarr::outlines(&root, &paths)?;
+        let outlines = grana_zarr::outlines(&root, &paths)?;
         let listed = plate
             .fields()
             .iter()
@@ -594,7 +594,7 @@ fn open_zarr(
         return Ok((image, listed));
     }
     let Some(collection) = collection_of_root(&root)? else {
-        let image = grana_format::zarr::Image::open_root(root, "/")?;
+        let image = grana_zarr::Image::open_root(root, "/")?;
         let listed = single_series(image.pyramid(), location, series)?;
         return Ok((image, listed));
     };
@@ -607,17 +607,17 @@ fn open_zarr(
                 collection.series().len()
             ),
         })?;
-    let image = grana_format::zarr::Image::open_root(root.clone(), entry.path())?;
+    let image = grana_zarr::Image::open_root(root.clone(), entry.path())?;
     let listed = collection_series(&root, &collection, series, &image)?;
     Ok((image, listed))
 }
 
 fn open_spatial(
-    root: grana_format::zarr::Root,
+    root: grana_zarr::Root,
     location: &Path,
     series: usize,
     group: Option<&str>,
-) -> Result<(grana_format::zarr::Image, Vec<Series>), Error> {
+) -> Result<(grana_zarr::Image, Vec<Series>), Error> {
     if root.path().is_none()
         && let Some(group) = group
     {
@@ -633,11 +633,10 @@ fn open_spatial(
                     "the group `{group}` is not an image of the SpatialData store"
                 ))
             })?;
-        let image =
-            grana_format::zarr::Image::open_spatial(root.clone(), &format!("/images/{name}"))?;
+        let image = grana_zarr::Image::open_spatial(root.clone(), &format!("/images/{name}"))?;
         let path = format!("/images/{name}");
         let refs = [path.as_str()];
-        let outlines = grana_format::zarr::outlines(&root, &refs)?;
+        let outlines = grana_zarr::outlines(&root, &refs)?;
         let outline = outlines
             .into_iter()
             .next()
@@ -652,7 +651,7 @@ fn open_spatial(
             )],
         ));
     }
-    let names = grana_format::zarr::spatial_images(&root)?;
+    let names = grana_zarr::spatial_images(&root)?;
     let unsupported = |detail: String| Error::Unsupported {
         path: location.to_path_buf(),
         detail,
@@ -685,13 +684,13 @@ fn open_spatial(
         .get(selected)
         .expect("the selected image was enumerated")
         .clone();
-    let image = grana_format::zarr::Image::open_spatial(root.clone(), &format!("/images/{name}"))?;
+    let image = grana_zarr::Image::open_spatial(root.clone(), &format!("/images/{name}"))?;
     let paths = names
         .iter()
         .map(|held| format!("/images/{held}"))
         .collect::<Vec<_>>();
     let refs = paths.iter().map(String::as_str).collect::<Vec<_>>();
-    let outlines = grana_format::zarr::outlines(&root, &refs)?;
+    let outlines = grana_zarr::outlines(&root, &refs)?;
     let mut listed = Vec::with_capacity(names.len());
     for (held, outline) in names.iter().zip(&outlines) {
         listed.push(Series::new(
@@ -705,10 +704,10 @@ fn open_spatial(
 }
 
 fn collection_series(
-    root: &grana_format::zarr::Root,
-    collection: &grana_format::zarr::Collection,
+    root: &grana_zarr::Root,
+    collection: &grana_zarr::Collection,
     selected: usize,
-    opened: &grana_format::zarr::Image,
+    opened: &grana_zarr::Image,
 ) -> Result<Vec<Series>, Error> {
     let unresolved = collection
         .series()
@@ -717,7 +716,7 @@ fn collection_series(
         .filter(|(index, entry)| *index != selected && entry.outline().is_none())
         .map(|(_, entry)| entry.path())
         .collect::<Vec<_>>();
-    let mut resolved = grana_format::zarr::outlines(root, &unresolved)?.into_iter();
+    let mut resolved = grana_zarr::outlines(root, &unresolved)?.into_iter();
     let mut listed = Vec::with_capacity(collection.series().len());
     for (index, entry) in collection.series().iter().enumerate() {
         let name = entry.name().map(str::to_string);
@@ -757,13 +756,11 @@ fn single_series(pyramid: &Pyramid, path: &Path, series: usize) -> Result<Vec<Se
     Ok(vec![Series::of(pyramid)])
 }
 
-pub(crate) fn plate_of_root(
-    root: &grana_format::zarr::Root,
-) -> Result<Option<grana_format::zarr::Plate>, Error> {
-    if grana_format::zarr::group_kind(root)? != grana_format::zarr::GroupKind::Plate {
+pub(crate) fn plate_of_root(root: &grana_zarr::Root) -> Result<Option<grana_zarr::Plate>, Error> {
+    if grana_zarr::group_kind(root)? != grana_zarr::GroupKind::Plate {
         return Ok(None);
     }
-    let plate = grana_format::zarr::open_plate(root)?;
+    let plate = grana_zarr::open_plate(root)?;
     if plate.is_empty() {
         return Err(Error::Unsupported {
             path: PathBuf::from(root.display()),
@@ -774,9 +771,9 @@ pub(crate) fn plate_of_root(
 }
 
 pub(crate) fn collection_of_root(
-    root: &grana_format::zarr::Root,
-) -> Result<Option<grana_format::zarr::Collection>, Error> {
-    Ok(grana_format::zarr::collection(root)?)
+    root: &grana_zarr::Root,
+) -> Result<Option<grana_zarr::Collection>, Error> {
+    Ok(grana_zarr::collection(root)?)
 }
 
 fn is_tiff(path: &Path) -> Result<bool, Error> {
@@ -819,7 +816,7 @@ pub fn is_image(path: &Path) -> bool {
             || grana_format::dicom::is_directory(path)
             || grana_format::readout::is_supported(path);
     }
-    if grana_format::zarr::is_archive(path) {
+    if grana_zarr::is_archive(path) {
         return true;
     }
     if let Some(prefix) = prefix(path, 10)
@@ -875,7 +872,7 @@ fn prefix(path: &Path, limit: usize) -> Option<Vec<u8>> {
 pub fn series_count(path: &Path) -> Result<usize, Error> {
     if path.is_dir() {
         if is_zarr(path) {
-            return series_count_at(&grana_format::zarr::Root::local(path)?);
+            return series_count_at(&grana_zarr::Root::local(path)?);
         }
         if grana_format::dicom::is_directory(path) {
             return Ok(grana_format::dicom::scene_count(path)?);
@@ -885,8 +882,8 @@ pub fn series_count(path: &Path) -> Result<usize, Error> {
         }
         return Ok(1);
     }
-    if grana_format::zarr::is_archive(path) {
-        return series_count_at(&grana_format::zarr::Root::local(path)?);
+    if grana_zarr::is_archive(path) {
+        return series_count_at(&grana_zarr::Root::local(path)?);
     }
     if is_czi(path)? {
         return Ok(grana_format::czi::scene_count(path)?);
@@ -918,12 +915,12 @@ pub fn series_count(path: &Path) -> Result<usize, Error> {
     Ok(1)
 }
 
-fn series_count_at(root: &grana_format::zarr::Root) -> Result<usize, Error> {
+fn series_count_at(root: &grana_zarr::Root) -> Result<usize, Error> {
     if let Some(plate) = plate_of_root(root)? {
         return Ok(plate.len().max(1));
     }
-    if grana_format::zarr::group_kind(root)? == grana_format::zarr::GroupKind::Spatial {
-        return Ok(grana_format::zarr::spatial_images(root)?.len().max(1));
+    if grana_zarr::group_kind(root)? == grana_zarr::GroupKind::Spatial {
+        return Ok(grana_zarr::spatial_images(root)?.len().max(1));
     }
     Ok(collection_of_root(root)?.map_or(1, |collection| collection.series().len().max(1)))
 }
@@ -931,7 +928,7 @@ fn series_count_at(root: &grana_format::zarr::Root) -> Result<usize, Error> {
 pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
     if path.is_dir() {
         if is_zarr(path) {
-            return series_names_at(&grana_format::zarr::Root::local(path)?);
+            return series_names_at(&grana_zarr::Root::local(path)?);
         }
         if grana_format::dicom::is_directory(path) {
             return Ok(grana_format::dicom::scenes(path)?
@@ -947,8 +944,8 @@ pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
         }
         return Ok(Vec::new());
     }
-    if grana_format::zarr::is_archive(path) {
-        return series_names_at(&grana_format::zarr::Root::local(path)?);
+    if grana_zarr::is_archive(path) {
+        return series_names_at(&grana_zarr::Root::local(path)?);
     }
     if is_czi(path)? {
         return Ok(grana_format::czi::scenes(path)?
@@ -1005,7 +1002,7 @@ pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
     Ok(Vec::new())
 }
 
-fn series_names_at(root: &grana_format::zarr::Root) -> Result<Vec<Option<String>>, Error> {
+fn series_names_at(root: &grana_zarr::Root) -> Result<Vec<Option<String>>, Error> {
     if let Some(plate) = plate_of_root(root)? {
         return Ok(plate
             .fields()
@@ -1013,8 +1010,8 @@ fn series_names_at(root: &grana_format::zarr::Root) -> Result<Vec<Option<String>
             .map(|field| Some(field.name().to_string()))
             .collect());
     }
-    if grana_format::zarr::group_kind(root)? == grana_format::zarr::GroupKind::Spatial {
-        return Ok(grana_format::zarr::spatial_images(root)?
+    if grana_zarr::group_kind(root)? == grana_zarr::GroupKind::Spatial {
+        return Ok(grana_zarr::spatial_images(root)?
             .into_iter()
             .map(Some)
             .collect());
@@ -1034,29 +1031,29 @@ pub fn series_group(path: &Path, series: usize) -> Result<Option<String>, Error>
     let zarr = if path.is_dir() {
         is_zarr(path)
     } else {
-        grana_format::zarr::is_archive(path)
+        grana_zarr::is_archive(path)
     };
     if !zarr {
         return Ok(None);
     }
-    series_group_at(&grana_format::zarr::Root::local(path)?, series)
+    series_group_at(&grana_zarr::Root::local(path)?, series)
 }
 
 pub fn remote_series_group(url: &str, series: usize) -> Result<Option<String>, Error> {
-    series_group_at(&grana_format::zarr::Root::remote(url)?, series)
+    series_group_at(&grana_zarr::Root::remote(url)?, series)
 }
 
 pub fn remote_series_count(url: &str) -> Result<usize, Error> {
-    series_count_at(&grana_format::zarr::Root::remote(url)?)
+    series_count_at(&grana_zarr::Root::remote(url)?)
 }
 
 pub fn remote_series_names(url: &str) -> Result<Vec<Option<String>>, Error> {
-    series_names_at(&grana_format::zarr::Root::remote(url)?)
+    series_names_at(&grana_zarr::Root::remote(url)?)
 }
 
 pub fn remote_digest(url: &str) -> Result<Option<(grana_core::Fingerprint, u64)>, Error> {
     use sha2::{Digest, Sha256};
-    let root = grana_format::zarr::Root::remote(url).map_err(|error| Error::Unsupported {
+    let root = grana_zarr::Root::remote(url).map_err(|error| Error::Unsupported {
         path: PathBuf::from(url),
         detail: error.to_string(),
     })?;
@@ -1110,10 +1107,7 @@ pub fn remote_digest(url: &str) -> Result<Option<(grana_core::Fingerprint, u64)>
     )))
 }
 
-fn series_group_at(
-    root: &grana_format::zarr::Root,
-    series: usize,
-) -> Result<Option<String>, Error> {
+fn series_group_at(root: &grana_zarr::Root, series: usize) -> Result<Option<String>, Error> {
     if let Some(plate) = plate_of_root(root)? {
         let field = plate.field(series).ok_or_else(|| Error::Unsupported {
             path: PathBuf::from(root.display()),
@@ -1139,7 +1133,7 @@ fn series_group_at(
     Ok(Some(entry.path().to_string()))
 }
 
-pub fn spatial_inventory(source: &Source) -> Result<Option<grana_format::zarr::Inventory>, Error> {
+pub fn spatial_inventory(source: &Source) -> Result<Option<grana_zarr::Inventory>, Error> {
     let root = match source {
         Source::File {
             path, selection, ..
@@ -1147,21 +1141,21 @@ pub fn spatial_inventory(source: &Source) -> Result<Option<grana_format::zarr::I
             let zarr = if path.is_dir() {
                 is_zarr(path)
             } else {
-                grana_format::zarr::is_archive(path)
+                grana_zarr::is_archive(path)
             };
             if !zarr {
                 return Ok(None);
             }
-            grana_format::zarr::Root::local(path)?.with_selection(selection.clone())
+            grana_zarr::Root::local(path)?.with_selection(selection.clone())
         }
         Source::Remote { url, selection, .. } => {
-            grana_format::zarr::Root::remote(url)?.with_selection(selection.clone())
+            grana_zarr::Root::remote(url)?.with_selection(selection.clone())
         }
     };
-    if grana_format::zarr::group_kind(&root)? != grana_format::zarr::GroupKind::Spatial {
+    if grana_zarr::group_kind(&root)? != grana_zarr::GroupKind::Spatial {
         return Ok(None);
     }
-    Ok(grana_format::zarr::spatial_inventory(&root)?)
+    Ok(grana_zarr::spatial_inventory(&root)?)
 }
 
 pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
@@ -1172,10 +1166,10 @@ pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
             let zarr = if path.is_dir() {
                 is_zarr(path)
             } else {
-                grana_format::zarr::is_archive(path)
+                grana_zarr::is_archive(path)
             };
             if zarr {
-                let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
+                let root = grana_zarr::Root::local(path)?.with_selection(selection.clone());
                 let Some(plate) = plate_of_root(&root)? else {
                     return Ok(None);
                 };
@@ -1190,7 +1184,7 @@ pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
             Ok(None)
         }
         Source::Remote { url, selection, .. } => {
-            let root = grana_format::zarr::Root::remote(url)?.with_selection(selection.clone());
+            let root = grana_zarr::Root::remote(url)?.with_selection(selection.clone());
             let Some(plate) = plate_of_root(&root)? else {
                 return Ok(None);
             };
@@ -1203,10 +1197,10 @@ pub fn plate_at(path: &Path) -> Result<Option<Plate>, Error> {
     let zarr = if path.is_dir() {
         is_zarr(path)
     } else {
-        grana_format::zarr::is_archive(path)
+        grana_zarr::is_archive(path)
     };
     if zarr {
-        let root = grana_format::zarr::Root::local(path)?;
+        let root = grana_zarr::Root::local(path)?;
         let Some(plate) = plate_of_root(&root)? else {
             return Ok(None);
         };
@@ -1226,7 +1220,7 @@ pub fn plate_at(path: &Path) -> Result<Option<Plate>, Error> {
 }
 
 pub fn is_remote(location: &str) -> bool {
-    grana_format::zarr::Root::remote(location).is_ok()
+    grana_zarr::Root::remote(location).is_ok()
 }
 
 pub fn supported_extensions() -> &'static [String] {

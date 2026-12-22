@@ -50,7 +50,7 @@ pub(crate) fn live_memory() -> u64 {
 }
 
 pub(crate) fn evict_decode() -> u64 {
-    let freed = grana_format::zarr::clear_decode_cache();
+    let freed = grana_zarr::clear_decode_cache();
     if freed > 0 {
         grana_artifact::metric::observe_evicted(freed);
     }

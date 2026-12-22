@@ -3782,6 +3782,7 @@ dependencies = [
  "grana-store",
  "grana-video",
  "grana-warp",
+ "grana-zarr",
  "hdf5-pure",
  "hmac",
  "percent-encoding",
@@ -3917,23 +3918,17 @@ dependencies = [
 name = "grana-format"
 version = "0.3.0"
 dependencies = [
- "arrow-array",
- "arrow-buffer",
- "arrow-schema",
  "base64 0.23.1",
  "blosc-src",
  "bytemuck",
- "bytes",
  "crc32fast",
  "dicom-toolkit-jpeg2000",
  "fax 0.3.0",
  "flate2",
  "glob",
- "grana-artifact",
  "grana-base",
  "grana-core",
  "grana-file",
- "grana-net",
  "grana-store",
  "grana-warp",
  "half",
@@ -3944,10 +3939,8 @@ dependencies = [
  "lerc-rs",
  "lz4_flex 0.14.0",
  "miniz_oxide 0.9.1",
- "num-complex",
  "oxiarc-lzma",
  "oxideav-mjpeg",
- "parquet",
  "png 0.18.1",
  "pure_jpegls",
  "quick-xml 0.41.0",
@@ -3962,8 +3955,6 @@ dependencies = [
  "thiserror 2.0.21",
  "weezl 0.2.1",
  "xxhash-rust",
- "zarrs",
- "zip 9.4.1",
  "zstd 0.13.6",
  "zune-jpeg",
 ]
@@ -4024,6 +4015,7 @@ dependencies = [
  "grana-net",
  "grana-store",
  "grana-warp",
+ "grana-zarr",
  "parquet",
  "rayon",
  "serde",
@@ -4122,6 +4114,7 @@ dependencies = [
  "grana-scene",
  "grana-video",
  "grana-warp",
+ "grana-zarr",
  "rayon",
  "serde",
  "toml",
@@ -4188,6 +4181,7 @@ dependencies = [
  "grana-store",
  "grana-video",
  "grana-warp",
+ "grana-zarr",
  "rayon",
  "serde",
  "serde_json",
@@ -4386,6 +4380,7 @@ dependencies = [
  "grana-restore",
  "grana-store",
  "grana-warp",
+ "grana-zarr",
  "hdf5-pure",
  "rustfft",
  "serde",
@@ -4429,6 +4424,32 @@ version = "0.3.0"
 dependencies = [
  "grana-core",
  "serde",
+]
+
+[[package]]
+name = "grana-zarr"
+version = "0.3.0"
+dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-schema",
+ "bytes",
+ "grana-artifact",
+ "grana-base",
+ "grana-core",
+ "grana-file",
+ "grana-format",
+ "grana-net",
+ "grana-store",
+ "grana-warp",
+ "half",
+ "num-complex",
+ "parquet",
+ "rayon",
+ "serde_json",
+ "thiserror 2.0.21",
+ "zarrs",
+ "zip 9.4.1",
 ]
 
 [[package]]

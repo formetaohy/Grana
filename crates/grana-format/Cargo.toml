@@ -7,23 +7,17 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-arrow-array = { workspace = true }
-arrow-buffer = { workspace = true }
-arrow-schema = { workspace = true }
 base64 = { workspace = true }
 blosc-src = { workspace = true }
 bytemuck = { workspace = true }
-bytes = { workspace = true }
 crc32fast = { workspace = true }
 dicom-toolkit-jpeg2000 = { workspace = true, optional = true }
 fax = { workspace = true }
 flate2 = { workspace = true }
 glob = { workspace = true }
-grana-artifact = { workspace = true }
 grana-base = { workspace = true }
 grana-core = { workspace = true }
 grana-file = { workspace = true }
-grana-net = { workspace = true }
 grana-store = { workspace = true }
 grana-warp = { workspace = true }
 half = { workspace = true }
@@ -34,10 +28,8 @@ jxl-oxide = { workspace = true, optional = true }
 lerc-rs = { workspace = true }
 lz4_flex = { workspace = true, optional = true }
 miniz_oxide = { workspace = true }
-num-complex = "0.4"
 oxiarc-lzma = { workspace = true }
 oxideav-mjpeg = { workspace = true }
-parquet = { workspace = true }
 png = { workspace = true }
 pure_jpegls = { workspace = true, optional = true }
 quick-xml = { workspace = true }
@@ -52,8 +44,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 weezl = { workspace = true, optional = true }
 xxhash-rust = { workspace = true }
-zarrs = { workspace = true }
-zip = { workspace = true }
 zstd = { workspace = true, optional = true }
 zune-jpeg = { workspace = true, optional = true }
 

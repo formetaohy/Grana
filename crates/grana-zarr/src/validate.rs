@@ -1,0 +1,589 @@
+use std::path::Path;
+
+use crate::Error;
+use crate::image::Image;
+use crate::root::Root;
+use crate::{collection, consolidate, hcs, spatial};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    OmeZarr,
+    SpatialData,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OmeZarr => "ome-zarr",
+            Self::SpatialData => "spatialdata",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Validation {
+    kind: Kind,
+    version: String,
+    series: usize,
+    levels: usize,
+    extent: [u32; 3],
+    spacing: [f32; 3],
+    orientation: [Option<&'static str>; 3],
+    calibration: &'static str,
+    frame_interval: f32,
+    channels: usize,
+    frames: u32,
+    images: usize,
+    labels: usize,
+    shapes: usize,
+    points: usize,
+    tables: usize,
+    consolidated: bool,
+    systems: usize,
+    transforms: usize,
+    scene: Option<crate::SceneInfo>,
+    notices: Vec<String>,
+}
+
+impl Validation {
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    pub fn series(&self) -> usize {
+        self.series
+    }
+
+    pub fn levels(&self) -> usize {
+        self.levels
+    }
+
+    pub fn extent(&self) -> [u32; 3] {
+        self.extent
+    }
+
+    pub fn spacing(&self) -> [f32; 3] {
+        self.spacing
+    }
+
+    pub fn orientation(&self) -> [Option<&'static str>; 3] {
+        self.orientation
+    }
+
+    pub fn calibration(&self) -> &'static str {
+        self.calibration
+    }
+
+    pub fn frame_interval(&self) -> f32 {
+        self.frame_interval
+    }
+
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    pub fn frames(&self) -> u32 {
+        self.frames
+    }
+
+    pub fn images(&self) -> usize {
+        self.images
+    }
+
+    pub fn labels(&self) -> usize {
+        self.labels
+    }
+
+    pub fn shapes(&self) -> usize {
+        self.shapes
+    }
+
+    pub fn points(&self) -> usize {
+        self.points
+    }
+
+    pub fn tables(&self) -> usize {
+        self.tables
+    }
+
+    pub fn consolidated(&self) -> bool {
+        self.consolidated
+    }
+
+    pub fn systems(&self) -> usize {
+        self.systems
+    }
+
+    pub fn transforms(&self) -> usize {
+        self.transforms
+    }
+
+    pub fn scene(&self) -> Option<&crate::SceneInfo> {
+        self.scene.as_ref()
+    }
+
+    pub fn notices(&self) -> &[String] {
+        &self.notices
+    }
+}
+
+pub fn calibration_name(calibration: grana_core::Calibration) -> &'static str {
+    match calibration {
+        grana_core::Calibration::Recorded => "recorded",
+        grana_core::Calibration::Inferred => "inferred",
+        grana_core::Calibration::Assumed => "assumed",
+        grana_core::Calibration::Declared => "declared",
+        grana_core::Calibration::Uncalibrated => "uncalibrated",
+    }
+}
+
+struct ImageSummary {
+    version: String,
+    levels: usize,
+    extent: [u32; 3],
+    spacing: [f32; 3],
+    orientation: [Option<&'static str>; 3],
+    calibration: &'static str,
+    frame_interval: f32,
+    channels: usize,
+    frames: u32,
+    systems: usize,
+    transforms: usize,
+}
+
+impl ImageSummary {
+    fn empty(version: &str) -> Self {
+        Self {
+            version: version.to_string(),
+            levels: 0,
+            extent: [0; 3],
+            spacing: [0.0; 3],
+            orientation: [None; 3],
+            calibration: calibration_name(grana_core::Calibration::Uncalibrated),
+            frame_interval: 0.0,
+            channels: 0,
+            frames: 0,
+            systems: 0,
+            transforms: 0,
+        }
+    }
+}
+
+fn summarize(image: &Image, tag: &str) -> Result<ImageSummary, Error> {
+    validate_metadata_consistency(image, tag)?;
+    let pyramid = image.pyramid();
+    let levels = pyramid.level_count();
+    if levels == 0 {
+        return Err(Error::Metadata {
+            path: tag.to_string(),
+            detail: "the image lists no resolution levels".to_string(),
+        });
+    }
+    let finest = pyramid.level(0);
+    let extent = finest.extent();
+    let spacing = finest.spacing();
+    let spacing_values = [spacing.x(), spacing.y(), spacing.z()];
+    if spacing_values
+        .iter()
+        .any(|value| !value.is_finite() || *value <= 0.0)
+    {
+        return Err(Error::Metadata {
+            path: tag.to_string(),
+            detail: format!("the voxel spacing {spacing_values:?} is not finite and positive"),
+        });
+    }
+    let interval = pyramid.frame_interval();
+    if !interval.is_finite() || interval <= 0.0 {
+        return Err(Error::Metadata {
+            path: tag.to_string(),
+            detail: format!("the frame interval {interval} is not a finite positive duration"),
+        });
+    }
+    let mut previous_extent = extent;
+    let mut previous_spacing = spacing;
+    for index in 1..levels {
+        let level = pyramid.level(index);
+        let coarse = level.extent();
+        let step = level.spacing();
+        if coarse.x() > previous_extent.x()
+            || coarse.y() > previous_extent.y()
+            || coarse.z() > previous_extent.z()
+        {
+            return Err(Error::Metadata {
+                path: tag.to_string(),
+                detail: format!(
+                    "resolution level {index} is larger than the finer level before it"
+                ),
+            });
+        }
+        if step.x() < previous_spacing.x()
+            || step.y() < previous_spacing.y()
+            || step.z() < previous_spacing.z()
+        {
+            return Err(Error::Metadata {
+                path: tag.to_string(),
+                detail: format!(
+                    "resolution level {index} carries finer voxels than the level before it"
+                ),
+            });
+        }
+        previous_extent = coarse;
+        previous_spacing = step;
+    }
+    let orientation = pyramid
+        .orientations()
+        .map(|value| value.map(grana_core::Orientation::name));
+    if image.name().trim().is_empty() {
+        return Err(Error::Metadata {
+            path: tag.to_string(),
+            detail: "the image carries an empty name".to_string(),
+        });
+    }
+    Ok(ImageSummary {
+        version: image.version().unwrap_or("0.5").to_string(),
+        levels,
+        extent: [extent.x(), extent.y(), extent.z()],
+        spacing: spacing_values,
+        orientation,
+        calibration: calibration_name(pyramid.calibration()),
+        frame_interval: interval,
+        channels: pyramid.channel_count(),
+        frames: pyramid.frame_count(),
+        systems: image.systems().len(),
+        transforms: image.transforms(),
+    })
+}
+
+fn validate_metadata_consistency(image: &Image, tag: &str) -> Result<(), Error> {
+    if !image.calibration_declared() || image.version() == Some("0.5-dev-spatialdata") {
+        return Ok(());
+    }
+    let measured = image.pyramid().calibration().measured();
+    let units = image
+        .axes()
+        .iter()
+        .filter(|axis| axis.kind() == crate::metadata::AxisKind::Space)
+        .map(|axis| axis.unit().is_some())
+        .collect::<Vec<_>>();
+    if measured && units.iter().any(|unit| !unit) {
+        return Err(Error::Metadata {
+            path: tag.to_string(),
+            detail: "the calibration annotation declares measured spacing but a spatial axis carries no unit".to_string(),
+        });
+    }
+    if !measured && units.iter().any(|unit| *unit) {
+        return Err(Error::Metadata {
+            path: tag.to_string(),
+            detail: "the calibration annotation declares uncalibrated spacing but a spatial axis carries a unit".to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn spatial_legacy(root: &Root) -> Error {
+    Error::Unsupported {
+        path: root.tag("/"),
+        detail: "the SpatialData store uses a legacy storage format (container 0.1 or Zarr v2); re-export it with grana analyze as storage format 0.4.1 (container 0.2, Zarr v3)".to_string(),
+    }
+}
+
+pub fn validate(path: &Path) -> Result<Validation, Error> {
+    let root = Root::local(path)?;
+    let consolidated = match root.path() {
+        Some(local) if local.is_dir() => {
+            consolidate::verify(local).map_err(|detail| Error::Metadata {
+                path: root.tag("/"),
+                detail,
+            })?
+        }
+        _ => false,
+    };
+    match spatial::Container::of_root(&root)? {
+        Some(spatial::Container::Storage04 | spatial::Container::Storage05) => {
+            return validate_spatial(&root, consolidated);
+        }
+        Some(spatial::Container::Legacy) => return Err(spatial_legacy(&root)),
+        None => {}
+    }
+    if spatial::legacy(&root)? {
+        return Err(spatial_legacy(&root));
+    }
+    if hcs::kind(&root)? == hcs::Kind::Plate {
+        let plate = hcs::open(&root)?;
+        let mut primary = None;
+        for field in plate.fields() {
+            let image = Image::open_root(root.clone(), field.path())?;
+            let summary = summarize(&image, &root.tag(field.path()))?;
+            if primary.is_none() {
+                primary = Some(summary);
+            }
+        }
+        let summary = primary.ok_or_else(|| Error::Metadata {
+            path: root.tag("/"),
+            detail: "the plate lists no field image".to_string(),
+        })?;
+        return Ok(Validation {
+            kind: Kind::OmeZarr,
+            version: summary.version,
+            series: plate.fields().len(),
+            levels: summary.levels,
+            extent: summary.extent,
+            spacing: summary.spacing,
+            orientation: summary.orientation,
+            calibration: summary.calibration,
+            frame_interval: summary.frame_interval,
+            channels: summary.channels,
+            frames: summary.frames,
+            images: plate.fields().len(),
+            labels: 0,
+            shapes: 0,
+            points: 0,
+            tables: 0,
+            consolidated,
+            systems: summary.systems,
+            transforms: summary.transforms,
+            scene: None,
+            notices: Vec::new(),
+        });
+    }
+    if let Some(collection) = collection::collection(&root)? {
+        let mut primary = None;
+        for series in collection.series() {
+            let image = Image::open_root(root.clone(), series.path())?;
+            let summary = summarize(&image, &root.tag(series.path()))?;
+            if primary.is_none() {
+                primary = Some(summary);
+            }
+        }
+        let summary = primary.ok_or_else(|| Error::Metadata {
+            path: root.tag("/"),
+            detail: "the collection lists no image series".to_string(),
+        })?;
+        return Ok(Validation {
+            kind: Kind::OmeZarr,
+            version: summary.version,
+            series: collection.series().len(),
+            levels: summary.levels,
+            extent: summary.extent,
+            spacing: summary.spacing,
+            orientation: summary.orientation,
+            calibration: summary.calibration,
+            frame_interval: summary.frame_interval,
+            channels: summary.channels,
+            frames: summary.frames,
+            images: collection.series().len(),
+            labels: 0,
+            shapes: 0,
+            points: 0,
+            tables: 0,
+            consolidated,
+            systems: summary.systems,
+            transforms: summary.transforms,
+            scene: None,
+            notices: Vec::new(),
+        });
+    }
+    let image = Image::open_root(root.clone(), "/")?;
+    let summary = summarize(&image, &root.tag("/"))?;
+    Ok(Validation {
+        kind: Kind::OmeZarr,
+        version: summary.version,
+        series: 1,
+        levels: summary.levels,
+        extent: summary.extent,
+        spacing: summary.spacing,
+        orientation: summary.orientation,
+        calibration: summary.calibration,
+        frame_interval: summary.frame_interval,
+        channels: summary.channels,
+        frames: summary.frames,
+        images: 1,
+        labels: 0,
+        shapes: 0,
+        points: 0,
+        tables: 0,
+        consolidated,
+        systems: summary.systems,
+        transforms: summary.transforms,
+        scene: image.scene_info(),
+        notices: Vec::new(),
+    })
+}
+
+fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error> {
+    let mut notices = spatial::validate_with_notices(root)?;
+    let inventory = spatial::inventory(root)?.ok_or_else(|| Error::Metadata {
+        path: root.tag("/"),
+        detail: "the store declares no SpatialData container metadata".to_string(),
+    })?;
+    for notice in inventory.notices() {
+        if !notices.contains(notice) {
+            notices.push(notice.clone());
+        }
+    }
+    let mut primary = None;
+    for name in inventory.images() {
+        let group = hcs::join("/images", name);
+        let image = Image::open_spatial(root.clone(), &group)?;
+        let summary = summarize(&image, &root.tag(&group))?;
+        if primary.is_none() {
+            primary = Some(summary);
+        }
+    }
+    for name in inventory.labels() {
+        let group = hcs::join("/labels", name);
+        let image = Image::open_spatial(root.clone(), &group)?;
+        let summary = summarize(&image, &root.tag(&group))?;
+        if primary.is_none() {
+            primary = Some(summary);
+        }
+    }
+    let version = if spatial::storage05(root)? {
+        "0.5".to_string()
+    } else {
+        "0.4".to_string()
+    };
+    let summary = primary.unwrap_or_else(|| ImageSummary::empty(&version));
+    Ok(Validation {
+        kind: Kind::SpatialData,
+        version,
+        series: inventory.images().len() + inventory.labels().len(),
+        levels: summary.levels,
+        extent: summary.extent,
+        spacing: summary.spacing,
+        orientation: summary.orientation,
+        calibration: summary.calibration,
+        frame_interval: summary.frame_interval,
+        channels: summary.channels,
+        frames: summary.frames,
+        images: inventory.images().len(),
+        labels: inventory.labels().len(),
+        shapes: inventory.shapes().len(),
+        points: inventory.points().len(),
+        tables: inventory.tables().len(),
+        consolidated,
+        systems: summary.systems,
+        transforms: summary.transforms,
+        scene: None,
+        notices,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::write_image;
+    use grana_base::sync::Cancel;
+    use grana_core::{
+        Calibration, Extent, Intensity, Level, NoData, Orientation, Spacing, VoxelData,
+        VoxelFormat, VoxelSemantics,
+    };
+    use grana_format::archive::{Block, Channel, Fill, ImageSpec};
+
+    #[test]
+    fn validation_round_trips_ome_zarr_orientation_calibration_and_consolidated_metadata() {
+        let path = std::env::temp_dir().join(format!(
+            "grana-zarr-validate-test-{}.ome.zarr",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        let levels = [Level::new(
+            Extent::new(4, 3, 2),
+            Spacing::new(0.5, 1.0, 2.0),
+        )];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [1.0, 1.0, 1.0],
+            data: Intensity::new(0.0, 255.0),
+            window: Intensity::new(0.0, 255.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U8(0),
+            semantics: VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U8(vec![3; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let orientations = [
+            Some(Orientation::LeftToRight),
+            Some(Orientation::AnteriorToPosterior),
+            Some(Orientation::InferiorToSuperior),
+        ];
+        let mut spec = ImageSpec {
+            name: "oriented",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [0.0; 3],
+            frames: 1,
+            interval: Some(2.5),
+            sample: VoxelFormat::U8,
+            calibration: Calibration::Declared,
+            orientations,
+            fill: Fill::EveryLevel(&fill),
+            cancel: &cancel,
+            progress: &mut progress,
+            sidecar: None,
+            metadata: &[],
+        };
+        write_image(&path, &mut spec).unwrap();
+        let report = validate(&path).unwrap();
+        assert_eq!(report.kind(), Kind::OmeZarr);
+        assert_eq!(report.version(), "0.6");
+        assert_eq!(report.levels(), 1);
+        assert_eq!(report.extent(), [4, 3, 2]);
+        assert_eq!(report.spacing(), [0.5, 1.0, 2.0]);
+        assert_eq!(
+            report.orientation(),
+            [
+                Some("left-to-right"),
+                Some("anterior-to-posterior"),
+                Some("inferior-to-superior")
+            ]
+        );
+        assert_eq!(report.calibration(), "declared");
+        assert_eq!(report.frame_interval(), 2.5);
+        assert!(report.consolidated());
+        let metadata_path = path.join("zarr.json");
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
+        let entry = document["consolidated_metadata"]["metadata"]
+            .as_object_mut()
+            .unwrap()
+            .iter_mut()
+            .next()
+            .unwrap();
+        entry.1["attributes"] = serde_json::json!({"stale": true});
+        std::fs::write(&metadata_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let error = validate(&path).unwrap_err().to_string();
+        assert!(error.contains("consolidated metadata"), "{error}");
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn validation_hints_legacy_spatialdata_migration() {
+        let path = std::env::temp_dir().join(format!(
+            "grana-zarr-legacy-spatial-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join(".zgroup"), br#"{"zarr_format":2}"#).unwrap();
+        std::fs::write(
+            path.join(".zattrs"),
+            br#"{"spatialdata_attrs":{"version":"0.1"}}"#,
+        )
+        .unwrap();
+        let error = validate(&path).unwrap_err().to_string();
+        assert!(error.contains("storage format 0.4"), "{error}");
+        assert!(error.contains("legacy"), "{error}");
+        let _ = std::fs::remove_dir_all(&path);
+    }
+}

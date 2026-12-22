@@ -202,7 +202,7 @@ pub fn stitch_resumable(
 ) -> Result<Summary, Error> {
     stitch_run(
         request,
-        Some(grana_format::zarr::Resume::new(fingerprint, resume)),
+        Some(grana_zarr::Resume::new(fingerprint, resume)),
         None,
         cancel,
         progress,
@@ -219,7 +219,7 @@ pub fn stitch_resumable_budgeted(
 ) -> Result<Summary, Error> {
     stitch_run(
         request,
-        Some(grana_format::zarr::Resume::new(fingerprint, resume)),
+        Some(grana_zarr::Resume::new(fingerprint, resume)),
         memory_budget,
         cancel,
         progress,
@@ -249,7 +249,7 @@ fn check_memory_budget(budget: Option<u64>) -> Result<Option<u64>, Error> {
 
 fn stitch_run(
     request: &Request,
-    checkpoint: Option<grana_format::zarr::Resume<'_>>,
+    checkpoint: Option<grana_zarr::Resume<'_>>,
     memory_budget: Option<u64>,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Stage, usize, usize),
@@ -328,17 +328,15 @@ fn stitch_run(
                 metadata: &[],
             };
             let written = match checkpoint {
-                Some(resume) => grana_format::zarr::write_image_resumable_budgeted(
+                Some(resume) => grana_zarr::write_image_resumable_budgeted(
                     &request.output,
                     &mut image,
                     resume,
                     writer_budget,
                 ),
-                None => grana_format::zarr::write_image_budgeted(
-                    &request.output,
-                    &mut image,
-                    writer_budget,
-                ),
+                None => {
+                    grana_zarr::write_image_budgeted(&request.output, &mut image, writer_budget)
+                }
             }
             .map_err(|error| Error::new(error.to_string()))?;
             (written.bytes(), written.resumed())
@@ -379,7 +377,7 @@ fn write_scene(
     request: &Request,
     mosaic: &Mosaic,
     sidecar: Option<(&str, &str)>,
-    checkpoint: Option<grana_format::zarr::Resume<'_>>,
+    checkpoint: Option<grana_zarr::Resume<'_>>,
     memory_budget: Option<u64>,
     writer_budget: Option<u64>,
     cancel: &Cancel,
@@ -397,10 +395,8 @@ fn write_scene(
         ));
     }
     let mut writer = match checkpoint {
-        Some(resume) => {
-            grana_format::zarr::SceneWriter::resumable(&request.output, resume, writer_budget)
-        }
-        None => grana_format::zarr::SceneWriter::create_budgeted(&request.output, writer_budget),
+        Some(resume) => grana_zarr::SceneWriter::resumable(&request.output, resume, writer_budget),
+        None => grana_zarr::SceneWriter::create_budgeted(&request.output, writer_budget),
     }
     .map_err(|error| Error::new(error.to_string()))?;
     if let Some((name, text)) = sidecar {
@@ -1103,7 +1099,7 @@ mod tests {
         assert!(interrupted.is_err());
         assert!(!output.exists());
         assert!(crate::saved_registration(&output, &fingerprint) >= 1);
-        let chunks = grana_format::zarr::resume_chunks(&output, &fingerprint);
+        let chunks = grana_zarr::resume_chunks(&output, &fingerprint);
         assert!(
             chunks >= 1,
             "the interrupted scene recorded {chunks} chunks"
@@ -1123,8 +1119,8 @@ mod tests {
             "resumed {} for {chunks} chunks",
             summary.resumed()
         );
-        assert_eq!(grana_format::zarr::resume_chunks(&output, &fingerprint), 0);
-        let report = grana_format::zarr::validate_store(&output).unwrap();
+        assert_eq!(grana_zarr::resume_chunks(&output, &fingerprint), 0);
+        let report = grana_zarr::validate_store(&output).unwrap();
         let scene = report.scene().expect("the stitch scene reports its graph");
         assert_eq!(scene.members().len(), 2);
         assert!(scene.members().iter().all(|member| member.connected()));

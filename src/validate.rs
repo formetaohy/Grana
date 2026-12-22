@@ -282,7 +282,7 @@ fn is_zarr(path: &Path) -> bool {
 }
 
 fn validate_zarr(target: &Path) -> Result<String, Error> {
-    let validation = grana_format::zarr::validate_store(target).map_err(|error| {
+    let validation = grana_zarr::validate_store(target).map_err(|error| {
         let detail = error.to_string();
         let hint = zarr_hint(&detail);
         failed_report("store", target, &detail, "store validation failed", hint)
@@ -329,7 +329,7 @@ fn validate_zarr(target: &Path) -> Result<String, Error> {
         }
         output.push_str(&format!("  {}\n", parts.join(", ")));
     }
-    if validation.kind() == grana_format::zarr::ValidationKind::SpatialData {
+    if validation.kind() == grana_zarr::ValidationKind::SpatialData {
         output.push_str(&format!(
             "  elements: {} images, {} labels, {} shapes, {} points, {} tables\n",
             validation.images(),
@@ -375,7 +375,7 @@ fn validate_project(target: &Path) -> Result<String, Error> {
         spacing[0],
         spacing[1],
         spacing[2],
-        grana_format::zarr::calibration_name(validation.calibration()),
+        grana_zarr::calibration_name(validation.calibration()),
         validation.frame_interval()
     ));
     output.push_str(&format!(

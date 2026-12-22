@@ -6,13 +6,13 @@ use grana_base::fault::Fault;
 use grana_base::sync::Cancel;
 use grana_core::{Calibration, Level, NoData, Orientation, VoxelData, VoxelFormat};
 use grana_format::archive::Block;
-use grana_format::zarr::{
-    CircleRow, PointRow, PointsSpec, PolygonRow, ShapeKind, ShapesSpec, SpatialImageSpec,
-    SpatialLabelSpec, SpatialStore, TableColumn, TableSpec,
-};
 use grana_measure::{Aggregate, Column, Group, Table};
 use grana_scene::{ObjectSetId, ObjectSource, Scene, slug};
 use grana_warp::Warps;
+use grana_zarr::{
+    CircleRow, PointRow, PointsSpec, PolygonRow, ShapeKind, ShapesSpec, SpatialImageSpec,
+    SpatialLabelSpec, SpatialStore, TableColumn, TableSpec,
+};
 
 use crate::channels::Channels;
 use crate::export::{ChannelLayer, LabelLayer, cropped_levels};

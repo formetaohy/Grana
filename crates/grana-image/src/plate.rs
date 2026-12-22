@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use grana_format::readout;
-use grana_format::zarr;
+use grana_zarr as zarr;
 
 use crate::{Error, Source};
 

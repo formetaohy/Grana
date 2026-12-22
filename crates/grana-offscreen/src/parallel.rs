@@ -834,7 +834,7 @@ fn run_chunk(
 }
 
 fn evict_decode_cache() -> u64 {
-    let freed = grana_format::zarr::clear_decode_cache();
+    let freed = grana_zarr::clear_decode_cache();
     if freed > 0 {
         grana_artifact::metric::observe_evicted(freed);
     }

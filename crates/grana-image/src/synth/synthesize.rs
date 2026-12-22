@@ -183,7 +183,7 @@ pub fn synthesize_file_resumable(
     synthesize_file_run(
         spec,
         output,
-        Some(grana_format::zarr::Resume::new(fingerprint, resume)),
+        Some(grana_zarr::Resume::new(fingerprint, resume)),
         cancel,
         progress,
     )
@@ -192,7 +192,7 @@ pub fn synthesize_file_resumable(
 fn synthesize_file_run(
     spec: &Path,
     output: &Path,
-    checkpoint: Option<grana_format::zarr::Resume<'_>>,
+    checkpoint: Option<grana_zarr::Resume<'_>>,
     cancel: &grana_base::sync::Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<u64, Error> {
@@ -221,7 +221,7 @@ pub fn synthesize_with(
 fn synthesize_run(
     spec: &Spec,
     output: &Path,
-    checkpoint: Option<grana_format::zarr::Resume<'_>>,
+    checkpoint: Option<grana_zarr::Resume<'_>>,
     cancel: &grana_base::sync::Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<u64, Error> {
@@ -268,8 +268,8 @@ fn synthesize_run(
         metadata: &[],
     };
     let written = match checkpoint {
-        Some(resume) => grana_format::zarr::write_image_resumable(output, &mut image, resume),
-        None => grana_format::zarr::write_image(output, &mut image),
+        Some(resume) => grana_zarr::write_image_resumable(output, &mut image, resume),
+        None => grana_zarr::write_image(output, &mut image),
     }
     .map_err(|error| Error::Write(error.to_string()))?;
     Ok(written.resumed())

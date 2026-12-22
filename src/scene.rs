@@ -1,4 +1,4 @@
-use grana_format::zarr::{SceneInfo, SceneTransform};
+use grana_zarr::{SceneInfo, SceneTransform};
 
 fn endpoint(path: &str, name: &str) -> String {
     match path.is_empty() {

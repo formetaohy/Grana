@@ -358,7 +358,7 @@ pub struct DeconvolveRequest<'a> {
     pub output: &'a Path,
     pub time: u32,
     pub settings: &'a Settings,
-    pub resume: Option<grana_format::zarr::Resume<'a>>,
+    pub resume: Option<grana_zarr::Resume<'a>>,
     pub gpu_budget: u64,
     pub memory_budget: Option<u64>,
     pub scene: bool,
@@ -391,7 +391,7 @@ fn check_memory(
         if held.is_none() {
             *held = Some(detail);
             drop(held);
-            grana_format::zarr::clear_decode_cache();
+            grana_zarr::clear_decode_cache();
             cancel.trigger();
         }
     }
@@ -655,13 +655,13 @@ pub fn deconvolve_to(
         };
         let writer_budget = memory_budget.map(|budget| budget.saturating_sub(baseline));
         let written = match checkpoint {
-            Some(resume) => grana_format::zarr::write_image_resumable_budgeted(
+            Some(resume) => grana_zarr::write_image_resumable_budgeted(
                 output,
                 &mut image,
                 resume,
                 writer_budget,
             ),
-            None => grana_format::zarr::write_image_budgeted(output, &mut image, writer_budget),
+            None => grana_zarr::write_image_budgeted(output, &mut image, writer_budget),
         };
         let written = match written {
             Ok(written) => written,
@@ -729,7 +729,7 @@ fn write_scene(
     restored_channels: &[RestoredChannel],
     levels: &[Level],
     placement: [f32; 3],
-    checkpoint: Option<grana_format::zarr::Resume<'_>>,
+    checkpoint: Option<grana_zarr::Resume<'_>>,
     cancel: &Cancel,
     failure: &grana_base::sync::Mutex<Option<String>>,
     notify: &RefCell<&mut dyn FnMut(DeconvolveUpdate)>,
@@ -746,10 +746,8 @@ fn write_scene(
     }
     let writer_budget = memory_budget.map(|budget| budget.saturating_sub(baseline));
     let mut writer = match checkpoint {
-        Some(resume) => {
-            grana_format::zarr::SceneWriter::resumable(request.output, resume, writer_budget)
-        }
-        None => grana_format::zarr::SceneWriter::create_budgeted(request.output, writer_budget),
+        Some(resume) => grana_zarr::SceneWriter::resumable(request.output, resume, writer_budget),
+        None => grana_zarr::SceneWriter::create_budgeted(request.output, writer_budget),
     }
     .map_err(|error| Error::new(error.to_string()))?;
     let total: usize = prepared_channels
@@ -775,7 +773,7 @@ fn write_scene(
                 0.5 * extent.z() as f32 * spacing[2],
             ];
             let (linear, offset) = affine_of(&view.inverse)?;
-            let scene_placement = grana_format::zarr::ScenePlacement::physical(
+            let scene_placement = grana_zarr::ScenePlacement::physical(
                 linear.map(|row| row.map(f64::from)),
                 offset.map(f64::from),
             );
@@ -1331,7 +1329,7 @@ mod tests {
         };
         let summary = deconvolve_to(&request, &Cancel::new(), &mut |_| {}).unwrap();
         assert_eq!(summary.width(), 33);
-        let report = grana_format::zarr::validate_store(&output).unwrap();
+        let report = grana_zarr::validate_store(&output).unwrap();
         let scene = report.scene().expect("the scene output reports its graph");
         assert_eq!(scene.systems().len(), 1);
         assert_eq!(scene.transforms().len(), 3);
@@ -1350,7 +1348,7 @@ mod tests {
                 .any(|line| line.contains("member restored-channel-0 physical ok")),
             "{lines:?}"
         );
-        let image = grana_format::zarr::Image::open(&output).unwrap();
+        let image = grana_zarr::Image::open(&output).unwrap();
         assert_eq!(image.pyramid().level(0).extent(), Extent::new(33, 8, 4));
         let data = image.read_region(0, 0, 0, 0..33, 0..8, 0..4).unwrap();
         assert!(data.value(0).is_finite());
@@ -1377,7 +1375,7 @@ mod tests {
             output: &output,
             time: 0,
             settings: &settings,
-            resume: Some(grana_format::zarr::Resume::new(fingerprint, false)),
+            resume: Some(grana_zarr::Resume::new(fingerprint, false)),
             gpu_budget: 1 << 30,
             memory_budget: None,
             scene: true,
@@ -1392,19 +1390,19 @@ mod tests {
         assert!(interrupted.is_err());
         assert!(!output.exists());
         assert!(
-            grana_format::zarr::resume_chunks(&output, fingerprint) >= 1,
+            grana_zarr::resume_chunks(&output, fingerprint) >= 1,
             "the interrupted scene write recorded verified member chunks"
         );
         assert_eq!(crate::saved_iterations(&output, fingerprint, 0), Some(2));
         let second = DeconvolveRequest {
-            resume: Some(grana_format::zarr::Resume::new(fingerprint, true)),
+            resume: Some(grana_zarr::Resume::new(fingerprint, true)),
             ..first
         };
         let summary = deconvolve_to(&second, &Cancel::new(), &mut |_| {}).unwrap();
         assert!(summary.resumed() >= 3, "resumed {}", summary.resumed());
-        assert_eq!(grana_format::zarr::resume_chunks(&output, fingerprint), 0);
+        assert_eq!(grana_zarr::resume_chunks(&output, fingerprint), 0);
         assert_eq!(crate::saved_iterations(&output, fingerprint, 0), None);
-        let report = grana_format::zarr::validate_store(&output).unwrap();
+        let report = grana_zarr::validate_store(&output).unwrap();
         let scene = report.scene().expect("the scene output reports its graph");
         assert_eq!(scene.members().len(), 3);
         assert!(scene.members().iter().all(|member| member.connected()));
@@ -1424,7 +1422,7 @@ mod tests {
             output: &output,
             time: 0,
             settings: &settings,
-            resume: Some(grana_format::zarr::Resume::new("scene-budget", false)),
+            resume: Some(grana_zarr::Resume::new("scene-budget", false)),
             gpu_budget: 1 << 30,
             memory_budget: Some(1),
             scene: true,
@@ -1457,7 +1455,7 @@ mod tests {
             output: &output,
             time: 0,
             settings: &settings,
-            resume: Some(grana_format::zarr::Resume::new(fingerprint, false)),
+            resume: Some(grana_zarr::Resume::new(fingerprint, false)),
             gpu_budget: 1 << 30,
             memory_budget: None,
             scene: false,
@@ -1471,19 +1469,19 @@ mod tests {
         });
         assert!(interrupted.is_err());
         assert!(
-            grana_format::zarr::resume_chunks(&output, fingerprint) >= 1,
+            grana_zarr::resume_chunks(&output, fingerprint) >= 1,
             "the interrupted write recorded verified output chunks"
         );
         assert_eq!(crate::saved_iterations(&output, fingerprint, 0), Some(2));
         let second = DeconvolveRequest {
-            resume: Some(grana_format::zarr::Resume::new(fingerprint, true)),
+            resume: Some(grana_zarr::Resume::new(fingerprint, true)),
             ..first
         };
         let summary = deconvolve_to(&second, &Cancel::new(), &mut |_| {}).unwrap();
         assert!(summary.resumed() >= 3, "resumed {}", summary.resumed());
-        assert_eq!(grana_format::zarr::resume_chunks(&output, fingerprint), 0);
+        assert_eq!(grana_zarr::resume_chunks(&output, fingerprint), 0);
         assert_eq!(crate::saved_iterations(&output, fingerprint, 0), None);
-        grana_format::zarr::validate_store(&output).unwrap();
+        grana_zarr::validate_store(&output).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1594,7 +1592,7 @@ mod tests {
         let summary = deconvolve_to(&request, &Cancel::new(), &mut |_| {}).unwrap();
         assert_eq!(summary.width(), 33);
         assert_eq!(summary.channels(), 1);
-        let report = grana_format::zarr::validate_store(&output).unwrap();
+        let report = grana_zarr::validate_store(&output).unwrap();
         let scene = report.scene().expect("the scene output reports its graph");
         assert_eq!(scene.members().len(), 3);
         assert!(scene.members().iter().all(|member| member.connected()));
@@ -1607,7 +1605,7 @@ mod tests {
                 "{lines:?}"
             );
         }
-        let image = grana_format::zarr::Image::open(&output).unwrap();
+        let image = grana_zarr::Image::open(&output).unwrap();
         assert_eq!(image.pyramid().level(0).extent(), Extent::new(33, 8, 4));
         assert_eq!(image.pyramid().channels()[0].name(), "GFP");
         let data = image.read_region(0, 0, 0, 0..33, 0..8, 0..4).unwrap();
@@ -1619,7 +1617,7 @@ mod tests {
             output: &low_output,
             time: 0,
             settings: &settings,
-            resume: Some(grana_format::zarr::Resume::new("channels-budget", false)),
+            resume: Some(grana_zarr::Resume::new("channels-budget", false)),
             gpu_budget: 1 << 30,
             memory_budget: Some(1),
             scene: true,
@@ -1672,7 +1670,7 @@ mod tests {
         };
         let summary = deconvolve_to(&scene_request, &Cancel::new(), &mut |_| {}).unwrap();
         assert_eq!(summary.channels(), 2);
-        let report = grana_format::zarr::validate_store(&scene_output).unwrap();
+        let report = grana_zarr::validate_store(&scene_output).unwrap();
         let scene = report.scene().expect("the scene output reports its graph");
         assert_eq!(scene.members().len(), 6);
         assert!(scene.members().iter().all(|member| member.connected()));
@@ -1705,7 +1703,7 @@ mod tests {
         };
         let summary = deconvolve_to(&image_request, &Cancel::new(), &mut |_| {}).unwrap();
         assert_eq!(summary.channels(), 2);
-        let image = grana_format::zarr::Image::open(&image_output).unwrap();
+        let image = grana_zarr::Image::open(&image_output).unwrap();
         assert_eq!(image.pyramid().channel_count(), 2);
         assert_eq!(image.pyramid().channels()[0].name(), "DAPI");
         assert_eq!(image.pyramid().channels()[1].name(), "GFP");
@@ -1714,7 +1712,7 @@ mod tests {
             assert!(data.value(0).is_finite());
             assert!(data.value(data.voxel_count() / 2) > 0.0);
         }
-        grana_format::zarr::validate_store(&image_output).unwrap();
+        grana_zarr::validate_store(&image_output).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1751,7 +1749,7 @@ mod tests {
                 scene: false,
             };
             deconvolve_to(&request, &Cancel::new(), &mut |_| {}).unwrap();
-            let image = grana_format::zarr::Image::open(&output).unwrap();
+            let image = grana_zarr::Image::open(&output).unwrap();
             let data = image.read_region(0, 0, 0, 0..8, 0..8, 0..8).unwrap();
             (0..data.voxel_count())
                 .map(|index| data.value(index))
@@ -1804,7 +1802,7 @@ mod tests {
                 scene: false,
             };
             deconvolve_to(&request, &Cancel::new(), &mut |_| {}).unwrap();
-            let image = grana_format::zarr::Image::open(&output).unwrap();
+            let image = grana_zarr::Image::open(&output).unwrap();
             let data = image.read_region(0, 0, 0, 0..8, 0..8, 0..4).unwrap();
             (0..data.voxel_count())
                 .map(|index| data.value(index))
