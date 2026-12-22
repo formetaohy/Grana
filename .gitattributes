@@ -1,1 +1,1 @@
-* text=auto eol=lf
+tests/snapshots/*.txt text eol=lf
