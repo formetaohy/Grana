@@ -2,7 +2,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grana_sync::Mutex;
+use grana_base::sync::Mutex;
 
 use crate::error::{Error, Format};
 

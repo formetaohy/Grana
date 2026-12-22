@@ -1,4 +1,4 @@
-use grana_volume::Space;
+use grana_core::Space;
 
 use crate::child::Child;
 use crate::metric::Measurement;

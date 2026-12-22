@@ -1,5 +1,5 @@
+use grana_core::{Spacing, Stretch};
 use grana_geometry::{Bounds, Reframe};
-use grana_volume::{Spacing, Stretch};
 
 const SNAP_VOXELS: f32 = 3.0;
 const SNAP_SHARE: f32 = 0.5;

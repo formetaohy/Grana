@@ -4,9 +4,9 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_codec::{Decoder, Encoder, Fault};
+use grana_base::codec::{Decoder, Encoder, Fault};
+use grana_base::sync::Cancel;
 use grana_store::SpillStore;
-use grana_sync::Cancel;
 
 pub(crate) trait Encode {
     fn encode(&self, writer: &mut Encoder<'_>);

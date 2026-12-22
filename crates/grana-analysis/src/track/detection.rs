@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use glam::Vec3;
+use grana_core::{Reach, Spacing};
 use grana_object::{ObjectId, TrackDetection};
-use grana_volume::{Reach, Spacing};
 
 pub(super) struct Detection {
     centroid: Vec3,

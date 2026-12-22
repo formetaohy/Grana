@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use grana_volume::{Extent, Spacing};
+use grana_core::{Extent, Spacing};
 use grana_warp::Warp;
 
 use crate::Error;

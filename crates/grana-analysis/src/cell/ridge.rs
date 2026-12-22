@@ -1,7 +1,7 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::ops::Range;
 
-use grana_volume::{Level, Reach};
+use grana_core::{Level, Reach};
 
 use super::{TOP, schedule};
 
@@ -37,7 +37,7 @@ impl Smoothing {
                 return vec![1.0];
             }
             let radius = ((3.0 * sigma).ceil() as usize).min(KERNEL_LIMIT);
-            grana_volume::gaussian(sigma, radius)
+            grana_core::gaussian(sigma, radius)
         });
         let radii = kernels.each_ref().map(|kernel| (kernel.len() - 1) / 2);
         let weights = scaled.voxels().map(|value| value * value);

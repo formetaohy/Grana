@@ -1,6 +1,6 @@
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::Spacing;
 use grana_object::{Spot, SpotEdit, SpotEditKind, SpotSet};
-use grana_volume::Spacing;
 
 pub fn apply_spot_edit(set: &SpotSet, edit: &SpotEdit, voxel: Spacing) -> Result<SpotSet, Fault> {
     match edit.kind() {

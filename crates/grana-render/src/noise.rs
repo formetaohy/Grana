@@ -1,3 +1,16 @@
+pub const SIDE: u32 = 64;
+pub const WGSL: &str = include_str!("noise.wgsl");
+
+include!(concat!(env!("OUT_DIR"), "/pattern.rs"));
+
+pub fn texel(x: u32, y: u32) -> f32 {
+    values()[((y % SIDE) as usize) * SIDE as usize + (x % SIDE) as usize] - 0.5
+}
+
+pub(crate) fn values() -> &'static [f32] {
+    &VALUES
+}
+
 use wgpu::{BindGroupEntry, Buffer, BufferDescriptor, BufferUsages, Device};
 
 pub(crate) struct Noise {
@@ -6,7 +19,7 @@ pub(crate) struct Noise {
 
 impl Noise {
     pub(crate) fn new(device: &Device) -> Self {
-        let values = grana_noise::values();
+        let values = crate::noise::values();
         let buffer = device.create_buffer(&BufferDescriptor {
             label: Some("grana.noise"),
             size: size_of_val(values) as u64,

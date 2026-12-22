@@ -1,22 +1,22 @@
 use glam::Vec3;
-use grana_animation::{ChannelLook, Keyframe, Look, SetLook, Timeline};
+use grana_core::{Clip, Intensity, Projection, Reach, Stop, TransferFunction};
 use grana_display::{CameraState, Material, OutputSize, Palette, Shading};
+use grana_geometry::export::Format as MeshFormat;
 use grana_measure::{
     Aggregate, CLASS_MAXIMUM, CLASS_MINIMUM, Filter, Group, Grouping, Lasso, MeasureView, Quantile,
     Scope, Table, Threshold,
 };
-use grana_mesh::Format as MeshFormat;
 use grana_object::{
     CellParams, FilamentParams, SpotParams, SurfaceFilter, SurfaceParams,
     Threshold as ObjectThreshold, TrackParams,
 };
 use grana_optics::PsfParams;
 use grana_project::{Export, ViewState};
+use grana_scene::animation::{ChannelLook, Keyframe, Look, SetLook, Timeline};
 use grana_scene::{
     Annotation, ChannelState, ChannelStateParts, ObjectKind, ObjectParams, ObjectSet, Presentation,
     Scene, SegmentParams,
 };
-use grana_volume::{Clip, Intensity, Projection, Reach, Stop, TransferFunction};
 use grana_warp::{Grid, Interpolation, Warp};
 use serde::{Deserialize, Serialize};
 
@@ -838,8 +838,8 @@ pub struct DistanceProfileSpec {
 }
 
 impl DistanceProfileSpec {
-    pub fn of(profile: &grana_profile::DistanceProfile, set: &str) -> Self {
-        let bins = |bins: &[grana_profile::DistanceBin]| {
+    pub fn of(profile: &grana_measure::profile::DistanceProfile, set: &str) -> Self {
+        let bins = |bins: &[grana_measure::profile::DistanceBin]| {
             bins.iter()
                 .map(|bin| DistanceBinSpec {
                     stats: bin
@@ -863,8 +863,8 @@ impl DistanceProfileSpec {
         }
     }
 
-    fn build(&self) -> Option<grana_profile::DistanceProfile> {
-        let bins = |specs: &[DistanceBinSpec]| -> Option<Vec<grana_profile::DistanceBin>> {
+    fn build(&self) -> Option<grana_measure::profile::DistanceProfile> {
+        let bins = |specs: &[DistanceBinSpec]| -> Option<Vec<grana_measure::profile::DistanceBin>> {
             specs
                 .iter()
                 .map(|bin| {
@@ -880,17 +880,17 @@ impl DistanceProfileSpec {
                         {
                             return None;
                         }
-                        stats.push(grana_profile::DistanceStat::new(
+                        stats.push(grana_measure::profile::DistanceStat::new(
                             stat.voxels,
                             stat.mean,
                             stat.deviation,
                         ));
                     }
-                    Some(grana_profile::DistanceBin::new(stats))
+                    Some(grana_measure::profile::DistanceBin::new(stats))
                 })
                 .collect()
         };
-        grana_profile::DistanceProfile::try_new(
+        grana_measure::profile::DistanceProfile::try_new(
             self.bin_width,
             self.channels.clone(),
             bins(&self.inside)?,
@@ -898,7 +898,7 @@ impl DistanceProfileSpec {
         )
     }
 
-    pub fn profile(&self) -> grana_profile::DistanceProfile {
+    pub fn profile(&self) -> grana_measure::profile::DistanceProfile {
         self.build()
             .expect("a checked distance profile carries finite bins")
     }
@@ -939,7 +939,7 @@ pub struct ProfileSampleSpec {
 }
 
 impl ProfileSpec {
-    pub fn of(profile: &grana_profile::Profile) -> Self {
+    pub fn of(profile: &grana_measure::profile::Profile) -> Self {
         Self {
             frame: profile.context().frame(),
             digest: profile.context().digest(),
@@ -956,16 +956,18 @@ impl ProfileSpec {
         }
     }
 
-    pub fn profile(&self, line: grana_profile::Line) -> grana_profile::Profile {
-        grana_profile::Profile::new(
+    pub fn profile(&self, line: grana_measure::profile::Line) -> grana_measure::profile::Profile {
+        grana_measure::profile::Profile::new(
             line,
             self.spacing,
             self.channels.clone(),
             self.samples
                 .iter()
-                .map(|sample| grana_profile::Sample::new(sample.offset, sample.values.clone()))
+                .map(|sample| {
+                    grana_measure::profile::Sample::new(sample.offset, sample.values.clone())
+                })
                 .collect(),
-            grana_profile::SampleContext::new(self.frame, self.digest),
+            grana_measure::profile::SampleContext::new(self.frame, self.digest),
         )
     }
 
@@ -1011,7 +1013,7 @@ pub struct KymographFrameSpec {
 }
 
 impl KymographSpec {
-    pub fn of(kymograph: &grana_profile::Kymograph) -> Self {
+    pub fn of(kymograph: &grana_measure::profile::Kymograph) -> Self {
         Self {
             spacing: kymograph.spacing(),
             channels: kymograph.names().to_vec(),
@@ -1039,11 +1041,14 @@ impl KymographSpec {
         }
     }
 
-    pub fn kymograph(&self, line: grana_profile::Line) -> grana_profile::Kymograph {
+    pub fn kymograph(
+        &self,
+        line: grana_measure::profile::Line,
+    ) -> grana_measure::profile::Kymograph {
         let contexts = self
             .frames
             .iter()
-            .map(|frame| grana_profile::SampleContext::new(frame.frame, frame.digest))
+            .map(|frame| grana_measure::profile::SampleContext::new(frame.frame, frame.digest))
             .collect::<Vec<_>>();
         let frames = self
             .frames
@@ -1052,11 +1057,13 @@ impl KymographSpec {
                 frame
                     .samples
                     .iter()
-                    .map(|sample| grana_profile::Sample::new(sample.offset, sample.values.clone()))
+                    .map(|sample| {
+                        grana_measure::profile::Sample::new(sample.offset, sample.values.clone())
+                    })
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        grana_profile::Kymograph::try_new(
+        grana_measure::profile::Kymograph::try_new(
             line,
             self.spacing,
             self.channels.clone(),
@@ -2476,21 +2483,20 @@ impl DriftSpec {
         Ok(())
     }
 
-    pub fn built(&self) -> Result<Vec<Warp>, grana_fault::Fault> {
+    pub fn built(&self) -> Result<Vec<Warp>, grana_base::fault::Fault> {
         let mut warps = Vec::with_capacity(self.warps.len());
         for (index, warp) in self.warps.iter().enumerate() {
             warps.push(match warp {
                 WarpSpec::Shift { offset } => Warp::shift(*offset),
                 WarpSpec::Affine { matrix, offset } => Warp::affine(*matrix, *offset),
                 WarpSpec::Field { values } => {
-                    let lattice = self
-                        .lattice
-                        .as_ref()
-                        .ok_or(grana_fault::Fault::DeformLatticeMissing { frame: index + 1 })?;
+                    let lattice = self.lattice.as_ref().ok_or(
+                        grana_base::fault::Fault::DeformLatticeMissing { frame: index + 1 },
+                    )?;
                     let count =
                         lattice.dims[0] as u64 * lattice.dims[1] as u64 * lattice.dims[2] as u64;
                     if count != values.len() as u64 {
-                        return Err(grana_fault::Fault::DeformLatticeCount {
+                        return Err(grana_base::fault::Fault::DeformLatticeCount {
                             frame: index + 1,
                             nodes: values.len() as u64,
                             lattice: count,
@@ -2591,7 +2597,7 @@ impl RegistrationSpec {
         Ok(())
     }
 
-    pub fn built(&self) -> Result<Vec<Warp>, grana_fault::Fault> {
+    pub fn built(&self) -> Result<Vec<Warp>, grana_base::fault::Fault> {
         let mut warps = Vec::with_capacity(self.warps.len());
         for (index, warp) in self.warps.iter().enumerate() {
             warps.push(match warp {
@@ -2599,10 +2605,10 @@ impl RegistrationSpec {
                 WarpSpec::Affine { matrix, offset } => Warp::affine(*matrix, *offset),
                 WarpSpec::Field { values } => {
                     let lattice = self.lattice.as_ref().ok_or(
-                        grana_fault::Fault::RegistrationLatticeMissing { channel: index + 1 },
+                        grana_base::fault::Fault::RegistrationLatticeMissing { channel: index + 1 },
                     )?;
                     if lattice.nodes() != values.len() as u64 {
-                        return Err(grana_fault::Fault::RegistrationLatticeCount {
+                        return Err(grana_base::fault::Fault::RegistrationLatticeCount {
                             channel: index + 1,
                             nodes: values.len() as u64,
                             lattice: lattice.nodes(),
@@ -3334,12 +3340,12 @@ impl CurationSpec {
     pub fn curation(
         &self,
         set: &grana_scene::ObjectSet,
-    ) -> Result<grana_scene::Curation, grana_fault::Fault> {
+    ) -> Result<grana_scene::Curation, grana_base::fault::Fault> {
         let frames = set.frame_count() as usize;
         let mut removed = vec![Vec::new(); frames];
         for spec in &self.removed {
             let Some(slot) = removed.get_mut(spec.frame as usize) else {
-                return Err(grana_fault::Fault::ProtocolRemovedFrame {
+                return Err(grana_base::fault::Fault::ProtocolRemovedFrame {
                     frame: spec.frame,
                     frames,
                 });
@@ -3349,7 +3355,7 @@ impl CurationSpec {
         let mut hidden = vec![Vec::new(); frames];
         for spec in &self.hidden {
             let Some(slot) = hidden.get_mut(spec.frame as usize) else {
-                return Err(grana_fault::Fault::ProtocolHiddenFrame {
+                return Err(grana_base::fault::Fault::ProtocolHiddenFrame {
                     frame: spec.frame,
                     frames,
                 });
@@ -3439,16 +3445,19 @@ impl EditSpec {
         mut resolve: impl FnMut(
             u32,
             [f32; 3],
-        ) -> Result<Option<grana_object::ObjectId>, grana_fault::Fault>,
-    ) -> Result<grana_scene::TrackEdit, grana_fault::Fault> {
-        let mut node = |spec: NodeSpec| -> Result<grana_scene::TrackAnchor, grana_fault::Fault> {
-            let id =
-                resolve(spec.frame, spec.position)?.ok_or(grana_fault::Fault::TrackEditObject {
-                    frame: spec.frame,
-                    position: spec.position,
-                })?;
-            Ok(grana_scene::TrackAnchor::new(spec.frame, id, spec.position))
-        };
+        )
+            -> Result<Option<grana_object::ObjectId>, grana_base::fault::Fault>,
+    ) -> Result<grana_scene::TrackEdit, grana_base::fault::Fault> {
+        let mut node =
+            |spec: NodeSpec| -> Result<grana_scene::TrackAnchor, grana_base::fault::Fault> {
+                let id = resolve(spec.frame, spec.position)?.ok_or(
+                    grana_base::fault::Fault::TrackEditObject {
+                        frame: spec.frame,
+                        position: spec.position,
+                    },
+                )?;
+                Ok(grana_scene::TrackAnchor::new(spec.frame, id, spec.position))
+            };
         match self {
             Self::Cut { node: spec } => Ok(grana_scene::TrackEdit::Cut(node(spec)?)),
             Self::Join { source, target } => Ok(grana_scene::TrackEdit::Join {
@@ -3523,7 +3532,7 @@ impl SurfaceEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_scene::SurfaceEdit, grana_fault::Fault> {
+    pub(super) fn edit(self) -> Result<grana_scene::SurfaceEdit, grana_base::fault::Fault> {
         match self {
             Self::Merge { frame, anchors } => grana_scene::SurfaceEdit::restored(
                 frame,
@@ -3644,7 +3653,7 @@ impl SpineEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_scene::SpineEdit, grana_fault::Fault> {
+    pub(super) fn edit(self) -> Result<grana_scene::SpineEdit, grana_base::fault::Fault> {
         match self {
             Self::Add {
                 frame,
@@ -3664,7 +3673,7 @@ impl SpineEditSpec {
                 let parsed = grana_scene::SpineKind::ALL
                     .into_iter()
                     .find(|kind| kind.label().eq_ignore_ascii_case(&class))
-                    .ok_or_else(|| grana_fault::Fault::SpineEditValue {
+                    .ok_or_else(|| grana_base::fault::Fault::SpineEditValue {
                         verb: "classification".to_string(),
                     })?;
                 Ok(grana_scene::SpineEdit::classify(
@@ -3727,7 +3736,7 @@ impl SpotEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_scene::SpotEdit, grana_fault::Fault> {
+    pub(super) fn edit(self) -> Result<grana_scene::SpotEdit, grana_base::fault::Fault> {
         match self {
             Self::Add {
                 frame,
@@ -3821,7 +3830,7 @@ impl FilamentEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_scene::FilamentEdit, grana_fault::Fault> {
+    pub(super) fn edit(self) -> Result<grana_scene::FilamentEdit, grana_base::fault::Fault> {
         let restored = |kind, frame, anchor: AnchorSpec, at, target, radius| {
             grana_scene::FilamentEdit::restored(
                 frame,
@@ -3951,7 +3960,7 @@ impl MaskEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_object::MaskEdit, grana_fault::Fault> {
+    pub(super) fn edit(self) -> Result<grana_object::MaskEdit, grana_base::fault::Fault> {
         match self {
             Self::Brush {
                 frame,
@@ -3990,11 +3999,11 @@ fn mask_mode(mode: grana_object::MaskMode) -> &'static str {
     }
 }
 
-fn mask_mode_of(mode: &str) -> Result<grana_object::MaskMode, grana_fault::Fault> {
+fn mask_mode_of(mode: &str) -> Result<grana_object::MaskMode, grana_base::fault::Fault> {
     match mode {
         "add" => Ok(grana_object::MaskMode::Add),
         "remove" => Ok(grana_object::MaskMode::Remove),
-        _ => Err(grana_fault::Fault::MaskEditMode {
+        _ => Err(grana_base::fault::Fault::MaskEditMode {
             mode: mode.to_string(),
         }),
     }
@@ -4918,7 +4927,7 @@ impl ChannelSpec {
                 self.name
             )));
         }
-        if !(grana_volume::GAMMA_MINIMUM..=grana_volume::GAMMA_MAXIMUM).contains(&self.gamma) {
+        if !(grana_core::GAMMA_MINIMUM..=grana_core::GAMMA_MAXIMUM).contains(&self.gamma) {
             return Err(ProtocolError::Invalid(format!(
                 "the gamma of {} sits in the display gamma domain",
                 self.name
@@ -5120,7 +5129,7 @@ impl ClipSpec {
 }
 
 impl RegionSpec {
-    pub fn of(region: grana_volume::Region, world: Vec3) -> Option<Self> {
+    pub fn of(region: grana_core::Region, world: Vec3) -> Option<Self> {
         if !region.enabled() {
             return None;
         }
@@ -5133,14 +5142,14 @@ impl RegionSpec {
         })
     }
 
-    pub fn region(self, world: Vec3) -> grana_volume::Region {
+    pub fn region(self, world: Vec3) -> grana_core::Region {
         let half = 0.5 * world;
         let center = Vec3::new(
             self.center[0] * world.x - half.x,
             self.center[1] * world.y - half.y,
             self.center[2] * world.z - half.z,
         );
-        grana_volume::Region::checked(center.to_array(), self.axes, self.half)
+        grana_core::Region::checked(center.to_array(), self.axes, self.half)
             .expect("a checked region spec describes an orthonormal box")
     }
 
@@ -5161,7 +5170,7 @@ impl RegionSpec {
                 "a region box holds a positive extent on every axis".to_string(),
             ));
         }
-        if grana_volume::Region::checked(self.center, self.axes, self.half).is_none() {
+        if grana_core::Region::checked(self.center, self.axes, self.half).is_none() {
             return Err(ProtocolError::Invalid(
                 "a region box carries orthonormal axes".to_string(),
             ));

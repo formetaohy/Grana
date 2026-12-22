@@ -1,11 +1,11 @@
 use glam::Vec3;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::Spacing;
 use grana_geometry::{Mesh, MeshVertex};
 use grana_object::{
     FilamentSet, IntensityTable, ObjectAnchor, ObjectIds, SpineEdit, SpineEditKind, SpineKind,
     SpineSet, SpineStatistics, spine_bounds, spine_mesh,
 };
-use grana_volume::Spacing;
 
 const EPSILON_SQUARED: f32 = 1.0e-12;
 

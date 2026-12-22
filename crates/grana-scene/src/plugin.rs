@@ -1,4 +1,4 @@
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 use grana_plugin_api::{Capability, Pinned};
 
 #[derive(Clone, Debug)]

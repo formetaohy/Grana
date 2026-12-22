@@ -5,7 +5,7 @@ use grana_measure::{
     Nearest, Plot, PlotAxis, Scope, Table, Window,
 };
 
-use grana_volume::Region;
+use grana_core::Region;
 
 use crate::object_set::{ObjectSetId, Visibility};
 use crate::provenance::{FilterRange, LassoPath};
@@ -64,7 +64,7 @@ pub struct Measure {
     origin: Option<MeasureKey>,
     pending: Option<MeasureKey>,
     pending_state: Option<MeasureState>,
-    fault: Option<grana_fault::Fault>,
+    fault: Option<grana_base::fault::Fault>,
     materialize_pending: Option<Vec<usize>>,
     deferred_filter: Option<FilterIntent>,
     time: u32,
@@ -120,7 +120,7 @@ impl Measure {
         }
     }
 
-    pub fn take_fault(&mut self) -> Option<grana_fault::Fault> {
+    pub fn take_fault(&mut self) -> Option<grana_base::fault::Fault> {
         self.fault.take()
     }
 
@@ -881,7 +881,9 @@ impl Measure {
                             || "an object set".to_string(),
                             |set| format!("object set \"{}\"", set.name()),
                         );
-                        grana_fault::Fault::external(format!("{fault} while measuring {owner}"))
+                        grana_base::fault::Fault::external(format!(
+                            "{fault} while measuring {owner}"
+                        ))
                     }
                     None => fault,
                 };

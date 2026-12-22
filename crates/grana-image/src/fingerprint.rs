@@ -3,7 +3,7 @@ use std::ops::Range;
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
-use grana_volume::{Fingerprint, Pyramid};
+use grana_core::{Fingerprint, Pyramid};
 
 use crate::{Error, Image};
 

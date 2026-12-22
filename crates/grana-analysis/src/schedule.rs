@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-use grana_fault::Fault;
-use grana_sync::{Cancel, Condvar, Mutex};
+use grana_base::fault::Fault;
+use grana_base::sync::{Cancel, Condvar, Mutex};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
 pub(crate) const WORKER_LIMIT: usize = 16;
@@ -188,13 +188,14 @@ where
                     let mut notify = |done: usize, units: usize| {
                         let _ = reports.send((index, done, units));
                     };
-                    let message = match grana_exec::contain(|| work(state, index, &mut notify)) {
-                        Ok(Ok(value)) => Message::Unit { index, value },
-                        Ok(Err(detail)) => Message::Failed(detail),
-                        Err(fault) => Message::Failed(
-                            fault.describe(&format!("unit {index} of the ordered analysis")),
-                        ),
-                    };
+                    let message =
+                        match grana_base::exec::contain(|| work(state, index, &mut notify)) {
+                            Ok(Ok(value)) => Message::Unit { index, value },
+                            Ok(Err(detail)) => Message::Failed(detail),
+                            Err(fault) => Message::Failed(
+                                fault.describe(&format!("unit {index} of the ordered analysis")),
+                            ),
+                        };
                     if results.send(message).is_err() {
                         return;
                     }
@@ -290,7 +291,7 @@ where
             scope.spawn(move |_| {
                 for (position, (target, item)) in slot.iter_mut().zip(group.iter()).enumerate() {
                     let index = block * chunk + position;
-                    match grana_exec::contain(|| work(item)) {
+                    match grana_base::exec::contain(|| work(item)) {
                         Ok(value) => *target = Some(value),
                         Err(fault) => panic!(
                             "unit {index} of the parallel map panicked: {}",

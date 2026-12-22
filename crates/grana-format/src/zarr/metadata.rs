@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use grana_volume::Calibration;
+use grana_core::Calibration;
 use serde_json::{Map, Value};
 
 use crate::zarr::Error;
@@ -89,10 +89,10 @@ impl Axis {
         self.unit
     }
 
-    pub(crate) fn orientation(&self) -> Option<grana_volume::Orientation> {
+    pub(crate) fn orientation(&self) -> Option<grana_core::Orientation> {
         self.orientation
             .as_deref()
-            .and_then(grana_volume::Orientation::from_name)
+            .and_then(grana_core::Orientation::from_name)
     }
 
     pub(crate) fn json(&self) -> Value {
@@ -183,9 +183,9 @@ pub(crate) struct ChannelMetadata {
     pub tint: [f32; 3],
     pub data: Option<[f32; 2]>,
     pub window: Option<[f32; 2]>,
-    pub color_table: Option<grana_volume::ColorTable>,
-    pub prior: grana_archive::ChannelPrior,
-    pub appearance: Option<grana_volume::Appearance>,
+    pub color_table: Option<grana_core::ColorTable>,
+    pub prior: crate::archive::ChannelPrior,
+    pub appearance: Option<grana_core::Appearance>,
 }
 
 #[derive(Clone, Debug)]
@@ -529,7 +529,7 @@ fn spatial_draft_layout(
 }
 
 fn calibration(path: &str, attributes: &Map<String, Value>) -> Result<Option<Calibration>, Error> {
-    let Some(entry) = attributes.get(grana_archive::ANNOTATION) else {
+    let Some(entry) = attributes.get(crate::archive::ANNOTATION) else {
         return Ok(None);
     };
     let Some(entry) = entry.as_object() else {
@@ -547,7 +547,7 @@ fn calibration(path: &str, attributes: &Map<String, Value>) -> Result<Option<Cal
             "the grana calibration is not a string".to_string(),
         ));
     };
-    grana_archive::calibration_of(name)
+    crate::archive::calibration_of(name)
         .map(Some)
         .ok_or_else(|| {
             metadata_error(
@@ -560,34 +560,34 @@ fn calibration(path: &str, attributes: &Map<String, Value>) -> Result<Option<Cal
 fn color_tables(
     path: &str,
     attributes: &Map<String, Value>,
-) -> Result<Vec<(usize, grana_volume::ColorTable)>, Error> {
+) -> Result<Vec<(usize, grana_core::ColorTable)>, Error> {
     let value = attributes
-        .get(grana_archive::ANNOTATION)
+        .get(crate::archive::ANNOTATION)
         .and_then(Value::as_object)
-        .and_then(|entry| entry.get(grana_archive::COLOR_TABLES));
-    grana_archive::color_tables_from(value).map_err(|detail| metadata_error(path, detail))
+        .and_then(|entry| entry.get(crate::archive::COLOR_TABLES));
+    crate::archive::color_tables_from(value).map_err(|detail| metadata_error(path, detail))
 }
 
 fn priors(
     path: &str,
     attributes: &Map<String, Value>,
-) -> Result<Vec<(usize, grana_archive::ChannelPrior)>, Error> {
+) -> Result<Vec<(usize, crate::archive::ChannelPrior)>, Error> {
     let value = attributes
-        .get(grana_archive::ANNOTATION)
+        .get(crate::archive::ANNOTATION)
         .and_then(Value::as_object)
-        .and_then(|entry| entry.get(grana_archive::PRIOR));
-    grana_archive::prior_of(value).map_err(|detail| metadata_error(path, detail))
+        .and_then(|entry| entry.get(crate::archive::PRIOR));
+    crate::archive::prior_of(value).map_err(|detail| metadata_error(path, detail))
 }
 
 fn appearances(
     path: &str,
     attributes: &Map<String, Value>,
-) -> Result<Vec<(usize, grana_volume::Appearance)>, Error> {
+) -> Result<Vec<(usize, grana_core::Appearance)>, Error> {
     let value = attributes
-        .get(grana_archive::ANNOTATION)
+        .get(crate::archive::ANNOTATION)
         .and_then(Value::as_object)
-        .and_then(|entry| entry.get(grana_archive::APPEARANCE));
-    grana_archive::appearance_of(value).map_err(|detail| metadata_error(path, detail))
+        .and_then(|entry| entry.get(crate::archive::APPEARANCE));
+    crate::archive::appearance_of(value).map_err(|detail| metadata_error(path, detail))
 }
 
 fn minor_version(path: &str, version: &str) -> Result<u32, Error> {
@@ -1936,7 +1936,7 @@ fn axis_of(path: &str, value: &Value) -> Result<Axis, Error> {
 pub(crate) fn axis_orientation(
     path: &str,
     axis: &Value,
-) -> Result<Option<grana_volume::Orientation>, Error> {
+) -> Result<Option<grana_core::Orientation>, Error> {
     let name = axis.get("name").and_then(Value::as_str).unwrap_or("?");
     let declared = axis.get("type").and_then(Value::as_str);
     let spatial = match declared {
@@ -1945,7 +1945,7 @@ pub(crate) fn axis_orientation(
         None => matches!(name, "x" | "y" | "z"),
     };
     let orientation = orientation_of(path, name, spatial, axis.get("orientation"))?;
-    Ok(orientation.and_then(|name| grana_volume::Orientation::from_name(&name)))
+    Ok(orientation.and_then(|name| grana_core::Orientation::from_name(&name)))
 }
 
 fn orientation_of(
@@ -2117,7 +2117,7 @@ fn channels(
                 data: window.0,
                 window: window.1,
                 color_table: None,
-                prior: grana_archive::ChannelPrior::none(),
+                prior: crate::archive::ChannelPrior::none(),
                 appearance: None,
             })
         })

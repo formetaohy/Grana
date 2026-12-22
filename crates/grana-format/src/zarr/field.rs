@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use grana_volume::{VoxelData, voxel_count};
+use grana_core::{VoxelData, voxel_count};
 use grana_warp::{Grid, Warp};
 use zarrs::array::{Array, ArraySubset};
 use zarrs::storage::ReadableStorageTraits;
@@ -158,7 +158,7 @@ pub(crate) fn load(root: &Root, group: &str, spec: &FieldTransform) -> Result<Wa
     let element = element::of(&field_tag, &array)?;
     if !matches!(
         element.format(),
-        grana_volume::VoxelFormat::F32 | grana_volume::VoxelFormat::F64
+        grana_core::VoxelFormat::F32 | grana_core::VoxelFormat::F64
     ) || element.components() != 1
     {
         return Err(unsupported(

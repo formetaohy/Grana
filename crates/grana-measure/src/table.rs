@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Write};
 use std::sync::Arc;
 
-use grana_sync::RwLock;
+use grana_base::sync::RwLock;
 
 use grana_object::{
     CellSet, FilamentSet, IntensityTable, ObjectId, ObjectIds, SpineSet, SpotSet, SurfaceSet,
@@ -22,7 +22,7 @@ use crate::points::Points;
 use crate::relation::{RelationField, RelationRow};
 use crate::sample::Sample;
 use crate::spatial;
-use grana_volume::Space;
+use grana_core::Space;
 
 pub fn neighbour_key() -> String {
     length_key("nearest_distance")
@@ -821,19 +821,19 @@ impl Table {
         self.write_store().align(self.columns.len());
     }
 
-    fn read_store(&self) -> grana_sync::RwLockReadGuard<'_, Store> {
+    fn read_store(&self) -> grana_base::sync::RwLockReadGuard<'_, Store> {
         let len = self.columns.len();
         self.store.read_or_reset(|store| {
             store.reset(len);
-            grana_log::alert!("the measurement table cache was reset after a lock was poisoned");
+            grana_base::alert!("the measurement table cache was reset after a lock was poisoned");
         })
     }
 
-    fn write_store(&self) -> grana_sync::RwLockWriteGuard<'_, Store> {
+    fn write_store(&self) -> grana_base::sync::RwLockWriteGuard<'_, Store> {
         let len = self.columns.len();
         self.store.write_or_reset(|store| {
             store.reset(len);
-            grana_log::alert!("the measurement table cache was reset after a lock was poisoned");
+            grana_base::alert!("the measurement table cache was reset after a lock was poisoned");
         })
     }
 

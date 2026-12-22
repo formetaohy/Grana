@@ -228,7 +228,7 @@ fn inside(position: &[f32; 3], upper: [f32; 3]) -> bool {
 
 fn gaussian(values: &[f32], shape: [usize; 3]) -> Vec<f32> {
     let radius = ((3.0 * SIGMA).ceil() as usize).max(1);
-    let kernel = grana_volume::gaussian_half(SIGMA as f32, radius);
+    let kernel = grana_core::gaussian_half(SIGMA as f32, radius);
     let mut current = values.to_vec();
     if shape[2] > 1 {
         current = convolve_axis(&current, shape, 2, &kernel);

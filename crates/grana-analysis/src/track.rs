@@ -1,7 +1,7 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 
+use grana_core::Spacing;
 use grana_object::{TrackDetection, TrackParams, TrackSet};
-use grana_volume::Spacing;
 
 mod calibration;
 mod candidate;

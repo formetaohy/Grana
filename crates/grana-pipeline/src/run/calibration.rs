@@ -1,11 +1,11 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::sync::Arc;
 
-use grana_calibration::{Settings, calibrate as measure};
+use crate::calibration::{Settings, calibrate as measure};
 use grana_image::Image;
 
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub fn calibrate(
     image: Arc<Image>,
@@ -21,7 +21,7 @@ pub fn calibrate(
     });
     let calibration = match measure(&image, settings, cancel) {
         Ok(calibration) => calibration,
-        Err(grana_calibration::Error::Cancelled) => return Ok(()),
+        Err(crate::calibration::Error::Cancelled) => return Ok(()),
         Err(error) => return Err(Fault::external(error.to_string())),
     };
     let beads = calibration.beads();

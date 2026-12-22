@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use grana_volume::Reel;
+use grana_core::Reel;
 
 const HOLLOW_BYTES: u64 = 8 << 20;
 

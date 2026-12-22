@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use grana_volume::{Calibration, Illumination, Spacing, name_of, tint_of};
+use grana_core::{Calibration, Illumination, Spacing, name_of, tint_of};
 
 use crate::lif::Error;
 use crate::lif::codec::{SampleFormat, sample_format};

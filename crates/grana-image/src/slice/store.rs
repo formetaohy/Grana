@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use grana_core::{VoxelData, VoxelFormat};
 use grana_store::{Crc32, DiskCache, DiskEntry};
-use grana_volume::{VoxelData, VoxelFormat};
 
 use crate::slice::Key;
 
@@ -66,7 +66,7 @@ impl Store {
         let stored = crc(&head, &bytes[HEADER..]);
         bytes.extend_from_slice(&stored.to_le_bytes());
         if let Err(error) = self.disk.save(&entry(key), &bytes) {
-            grana_log::error!(target: "grana::image", %error, "failed to write the pyramid slice cache");
+            grana_base::error!(target: "grana::image", %error, "failed to write the pyramid slice cache");
         }
     }
 
@@ -134,7 +134,7 @@ impl Store {
             .disk
             .save(&hollow_entry(namespace, level, time), &bytes)
         {
-            grana_log::error!(target: "grana::image", %error, "failed to write the hollow brick cache");
+            grana_base::error!(target: "grana::image", %error, "failed to write the hollow brick cache");
         }
     }
 }
@@ -154,7 +154,7 @@ pub(crate) fn default_root() -> Option<PathBuf> {
         let root = PathBuf::from(value);
         return (!root.as_os_str().is_empty()).then_some(root);
     }
-    grana_dir::cache().map(|root| root.join("pyramid"))
+    grana_base::dir::cache().map(|root| root.join("pyramid"))
 }
 
 pub(crate) fn mix(mut hash: u64, bytes: &[u8]) -> u64 {

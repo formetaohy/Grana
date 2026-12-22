@@ -1,12 +1,12 @@
 use std::ops::Range;
 
+use grana_base::sync::Cancel;
+use grana_core::{Intensity, NoData, VoxelData};
 use grana_object::Mask;
-use grana_sync::Cancel;
-use grana_volume::{Intensity, NoData, VoxelData};
 use grana_warp::Warps;
 
 use crate::channels::Channels;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 const SAMPLE_PLANES: u32 = 8;
 const SAMPLE_VOXELS: usize = 1 << 18;

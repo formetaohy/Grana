@@ -2,10 +2,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
+use grana_core::srgb_to_linear;
 use grana_display::Plane;
 use grana_geometry::{PackedMesh, SectionCutter, SectionIndex, SectionPlane, SectionResume};
 use grana_gpu::{Pipelines, Table};
-use grana_volume::srgb_to_linear;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BlendComponent, BlendFactor, BlendOperation,
     BlendState, Buffer, BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device,

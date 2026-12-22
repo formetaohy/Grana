@@ -22,8 +22,8 @@ pub enum Error {
     Poisoned,
 }
 
-impl From<grana_sync::Poisoned> for Error {
-    fn from(_: grana_sync::Poisoned) -> Self {
+impl From<grana_base::sync::Poisoned> for Error {
+    fn from(_: grana_base::sync::Poisoned) -> Self {
         Self::Poisoned
     }
 }

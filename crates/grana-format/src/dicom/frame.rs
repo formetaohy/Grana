@@ -323,6 +323,7 @@ fn read_plane_sample(bytes: &[u8], width: usize) -> u32 {
     }
 }
 
+#[cfg(feature = "jpegls")]
 fn jpegls(source: &Source, header: &Header, input: &[u8]) -> Result<Vec<u8>, Error> {
     if header.samples != 1 {
         return Err(source.fault("multi-component JPEG-LS DICOM frames are not supported"));
@@ -339,6 +340,11 @@ fn jpegls(source: &Source, header: &Header, input: &[u8]) -> Result<Vec<u8>, Err
             .copy_from_slice(&u32::from(value).to_le_bytes()[..header.bytes_per_sample]);
     }
     Ok(out)
+}
+
+#[cfg(not(feature = "jpegls"))]
+fn jpegls(source: &Source, _header: &Header, _input: &[u8]) -> Result<Vec<u8>, Error> {
+    Err(source.fault("the jpegls feature is not compiled"))
 }
 
 fn jpeg2000(source: &Source, header: &Header, input: &[u8]) -> Result<Vec<u8>, Error> {

@@ -1,11 +1,11 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 
 use grana_analysis::{LocalizationFrames, LocalizationPoint};
 use grana_scene::{Drift, ObjectSource};
 use grana_warp::Warp;
 
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub struct LocalizationDriftRequest {
     source: LocalizationCloud,

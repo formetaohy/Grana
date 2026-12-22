@@ -1,4 +1,4 @@
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 use grana_measure::{ColocMetric, Measurement, RelationField, channel_keys, is_classifier_key};
 
 use crate::{ObjectSetId, Scene};
@@ -84,12 +84,12 @@ pub(crate) fn columns(scene: &Scene, id: ObjectSetId) -> Result<Vec<ClassifierCo
 mod tests {
     use std::sync::Arc;
 
-    use grana_measure::{Aggregate, Group, Unit};
-    use grana_object::{IntensityTable, Spot, SpotSet};
-    use grana_volume::{
+    use grana_core::{
         Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
         VoxelFormat,
     };
+    use grana_measure::{Aggregate, Group, Unit};
+    use grana_object::{IntensityTable, Spot, SpotSet};
 
     use super::*;
     use crate::{Coloring, ColumnKey, Dataset, FormulaColumn, ObjectFrame, ObjectKind};

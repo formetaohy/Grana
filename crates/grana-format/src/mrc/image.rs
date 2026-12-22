@@ -2,7 +2,7 @@ use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use grana_volume::{
+use grana_core::{
     Calibration, Census, ChannelInfo, Extent, Level, Pyramid, Spacing, VoxelData, name_of, tint_of,
 };
 
@@ -329,7 +329,7 @@ fn pixels(
         ranges[2].end - ranges[2].start,
     ];
     let out_bps = spec.format.bytes();
-    let voxels = grana_volume::voxel_count(dimensions, out_bps).ok_or_else(|| {
+    let voxels = grana_core::voxel_count(dimensions, out_bps).ok_or_else(|| {
         crate::error::Error::region(
             crate::error::Format::Mrc,
             path,

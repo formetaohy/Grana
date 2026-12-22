@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
+use grana_core::{Level, NoData, VoxelData};
 use grana_geometry::Bounds;
 use grana_object::{
     IntensityTable, ObjectIds, Occupancy, SampleAccumulator, SurfaceMeasure, SurfaceSet,
     SurfaceStatistics, Truncation,
 };
-use grana_volume::{Level, NoData, VoxelData};
 
 use crate::cube::CubeSet;
 use crate::trace::{TraceBand, Tracer};

@@ -286,7 +286,7 @@ impl Scene {
         frame: u32,
         object: ObjectId,
         axis: MorphAxis,
-    ) -> Result<Option<MorphProfileId>, grana_fault::Fault> {
+    ) -> Result<Option<MorphProfileId>, grana_base::fault::Fault> {
         let Some(shape) = self.objects.morph_profile(set, frame, object, axis, None)? else {
             return Ok(None);
         };
@@ -298,7 +298,7 @@ impl Scene {
         &mut self,
         id: MorphProfileId,
         axis: MorphAxis,
-    ) -> Result<bool, grana_fault::Fault> {
+    ) -> Result<bool, grana_base::fault::Fault> {
         let Some(profile) = self.profiles.get(id).cloned() else {
             return Ok(false);
         };
@@ -319,7 +319,7 @@ impl Scene {
         &mut self,
         id: MorphProfileId,
         station: usize,
-    ) -> Result<bool, grana_fault::Fault> {
+    ) -> Result<bool, grana_base::fault::Fault> {
         let Some(profile) = self.profiles.get(id).cloned() else {
             return Ok(false);
         };
@@ -346,7 +346,7 @@ impl Scene {
         self.profiles.remove(id)
     }
 
-    pub fn refresh_morph_profiles(&mut self) -> Result<(), grana_fault::Fault> {
+    pub fn refresh_morph_profiles(&mut self) -> Result<(), grana_base::fault::Fault> {
         let entries = self
             .profiles
             .entries()

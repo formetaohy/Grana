@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
+use grana_core::Stretch;
+use grana_geometry::lod::{LodMesh, LodView};
 use grana_geometry::{PackedMesh, Reframe};
-use grana_lod::{LodMesh, LodView};
-use grana_volume::Stretch;
 
 use crate::intensity::IntensityTable;
 use crate::surface::{SurfaceSet, SurfaceStatistics};
 use crate::{ObjectId, ObjectIds};
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 #[derive(Clone, Debug)]
 pub struct CellSet {

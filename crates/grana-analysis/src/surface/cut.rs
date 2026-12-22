@@ -1,8 +1,8 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::sync::Arc;
 
 use glam::Vec3;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
 use grana_object::{
     Basin, IntensityTable, ObjectIds, SampleAccumulator, SampleStatistics, SurfaceSet,

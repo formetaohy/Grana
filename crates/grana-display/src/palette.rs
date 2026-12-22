@@ -42,7 +42,7 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> [f32; 3] {
 }
 
 pub fn identity(identity: u32) -> [f32; 3] {
-    grana_volume::identity_color(identity)
+    grana_core::identity_color(identity)
 }
 
 pub fn group_tint(group: Option<u32>) -> [f32; 3] {

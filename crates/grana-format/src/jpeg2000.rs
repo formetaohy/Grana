@@ -7,6 +7,7 @@ pub(crate) struct Decoded {
     pub data: Vec<u8>,
 }
 
+#[cfg(feature = "jpeg2000")]
 pub(crate) fn decode(input: &[u8]) -> Result<Decoded, String> {
     let image = dicom_toolkit_jpeg2000::Image::new(
         input,
@@ -22,4 +23,9 @@ pub(crate) fn decode(input: &[u8]) -> Result<Decoded, String> {
         sample_bytes: usize::from(raw.bytes_per_sample),
         data: raw.data,
     })
+}
+
+#[cfg(not(feature = "jpeg2000"))]
+pub(crate) fn decode(_input: &[u8]) -> Result<Decoded, String> {
+    Err("the jpeg2000 feature is not compiled".to_string())
 }

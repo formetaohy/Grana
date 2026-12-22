@@ -1,4 +1,4 @@
-use grana_volume::VoxelData;
+use grana_core::VoxelData;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Key {

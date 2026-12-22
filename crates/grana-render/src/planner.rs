@@ -1,5 +1,5 @@
 use glam::Vec3;
-use grana_volume::{BRICK_SIDE, BrickGrid, LEVEL_MARGIN, Level, LodMeter, Pyramid, level_union};
+use grana_core::{BRICK_SIDE, BrickGrid, LEVEL_MARGIN, Level, LodMeter, Pyramid, level_union};
 
 use grana_display::{Camera, CameraProjection};
 

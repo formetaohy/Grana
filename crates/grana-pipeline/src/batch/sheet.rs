@@ -1,7 +1,7 @@
-use grana_fault::Fault;
-use grana_raster::{Cell, Group, Raster, Row, Sheet, Table};
+use grana_base::fault::Fault;
+use grana_graphics::font::Fonts;
+use grana_graphics::{Cell, Group, Raster, Row, Sheet, Table};
 use grana_report::{ComparisonReport, Metric, Significance};
-use grana_text::Fonts;
 
 use super::artifact::{SHEET_CSV, SHEET_PNG, SIGNIFICANCE_PNG};
 use super::{Plan, Row as ResultRow};
@@ -43,7 +43,7 @@ pub(super) fn write(
             .status
             .captured()
             .then(|| {
-                grana_raster::read(&path).map_err(|error| Fault::Read {
+                grana_graphics::read(&path).map_err(|error| Fault::Read {
                     path: path.display().to_string(),
                     detail: error.to_string(),
                 })
@@ -83,7 +83,7 @@ pub(super) fn write(
     let groups = groups(&entries, &tables);
     let mut fonts = Fonts::system();
     let sheet = Sheet::new(TILE, COLUMNS).compose(&mut fonts, &groups);
-    grana_raster::write(&plan.output.join(SHEET_PNG), &sheet).map_err(|error| Fault::Write {
+    grana_graphics::write(&plan.output.join(SHEET_PNG), &sheet).map_err(|error| Fault::Write {
         path: plan.output.join(SHEET_PNG).display().to_string(),
         detail: error.to_string(),
     })?;
@@ -210,7 +210,7 @@ pub(super) fn significance(
         .collect::<Vec<_>>();
     let mut fonts = Fonts::system();
     let sheet = Sheet::grid(SIGNIFICANCE_TILE, 1).compose(&mut fonts, &groups);
-    grana_raster::write(&plan.output.join(SIGNIFICANCE_PNG), &sheet).map_err(|error| {
+    grana_graphics::write(&plan.output.join(SIGNIFICANCE_PNG), &sheet).map_err(|error| {
         Fault::Write {
             path: plan.output.join(SIGNIFICANCE_PNG).display().to_string(),
             detail: error.to_string(),

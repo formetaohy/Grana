@@ -3,11 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use grana_base::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use grana_plugin_api::{
     Capabilities, Capability, Digest, Failure, Manifest, ManifestError, Parameter, Parameters,
     Pinned, Runtime,
 };
-use grana_sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use thiserror::Error;
 
 use crate::audit::{self, AuditEntry};
@@ -840,7 +840,7 @@ impl Registry {
     }
 
     fn trust_root() -> Option<PathBuf> {
-        grana_dir::data().map(|data| data.join(DIRECTORY))
+        grana_base::dir::data().map(|data| data.join(DIRECTORY))
     }
 
     pub fn check(source: &Path) -> Result<Entry, PluginError> {
@@ -1750,7 +1750,7 @@ impl Registry {
     pub fn installed() -> &'static Arc<Registry> {
         static REGISTRY: OnceLock<Arc<Registry>> = OnceLock::new();
         REGISTRY.get_or_init(|| {
-            let root = grana_dir::data().map(|data| data.join(DIRECTORY));
+            let root = grana_base::dir::data().map(|data| data.join(DIRECTORY));
             let state = match root.as_deref().map(scan) {
                 Some(Ok(state)) => state,
                 Some(Err(error)) => State {
@@ -1765,7 +1765,7 @@ impl Registry {
                 None => State::default(),
             };
             for diagnostic in &state.failures {
-                grana_log::warn!(
+                grana_base::warn!(
                     target: "grana::plugin",
                     path = %diagnostic.path(),
                     hint = %diagnostic.hint(),
@@ -1782,7 +1782,7 @@ impl Registry {
     pub fn install_runtime() {
         let registry = Arc::clone(Self::installed());
         if grana_plugin_api::install(registry).is_err() {
-            grana_log::error!(
+            grana_base::error!(
                 target: "grana::plugin",
                 "the plugin runtime was already installed"
             );

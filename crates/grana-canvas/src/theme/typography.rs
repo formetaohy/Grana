@@ -41,8 +41,8 @@ impl TypeStyle {
     pub(crate) const fn with_tracking(self, tracking: f32) -> Self {
         Self { tracking, ..self }
     }
-    pub const fn glyph(self, hint: bool) -> grana_text::GlyphStyle {
-        grana_text::GlyphStyle::new(self.size, self.weight)
+    pub const fn glyph(self, hint: bool) -> grana_graphics::font::GlyphStyle {
+        grana_graphics::font::GlyphStyle::new(self.size, self.weight)
             .with_axes(self.width, self.grade)
             .hinted(hint)
     }

@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use glam::Vec3;
+use grana_base::sync::Cancel;
+use grana_core::Reach;
 use grana_geometry::Ellipsoid;
 use grana_object::TrackParams;
-use grana_sync::Cancel;
-use grana_volume::Reach;
 
 use super::calibration::Hypothesis;
 use super::detection::{Detections, Grid};

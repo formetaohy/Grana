@@ -1,11 +1,11 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::{Level, NoData, Region};
 use grana_measure::{ColocPair, ObjectColocValue};
 use grana_object::ObjectAnchor;
-use grana_volume::{Level, NoData, Region};
 
 use crate::coloc::ColocRead;
 use crate::schedule;
@@ -18,7 +18,7 @@ pub(crate) const OBJECT_COLOC_FIELDS: usize = 6;
 const TILE: [u32; 3] = [128, 128, 16];
 
 pub fn object_coloc_level(
-    pyramid: &grana_volume::Pyramid,
+    pyramid: &grana_core::Pyramid,
     frames: u32,
     region: Region,
     anchors: &dyn Fn(u32) -> Vec<ObjectAnchor>,

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Once};
 
-use grana_sync::Mutex;
+use grana_base::sync::Mutex;
 use std::time::Duration;
 
 use memmap2::MmapMut;
@@ -203,7 +203,7 @@ fn retire(path: &Path) {
     if let Err(error) = std::fs::remove_file(path)
         && error.kind() != io::ErrorKind::NotFound
     {
-        grana_log::alert!(
+        grana_base::alert!(
             "the spill file {} could not be removed: {error}",
             path.display()
         );
@@ -245,7 +245,7 @@ fn release(bytes: u64) {
     match RESERVED.lock() {
         Ok(mut reserved) => *reserved = reserved.saturating_sub(bytes),
         Err(error) => {
-            grana_log::alert!("the spill reservation release failed: {error}");
+            grana_base::alert!("the spill reservation release failed: {error}");
         }
     }
 }

@@ -1,7 +1,7 @@
 use std::ops::Range;
 
+use grana_core::Level;
 use grana_geometry::{Ellipsoid, PackedMesh};
-use grana_volume::Level;
 
 use crate::Shape;
 

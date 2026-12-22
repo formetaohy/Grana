@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use grana_volume::{
+use grana_core::{
     BRICK_SIDE, BrickCoord, BrickGrid, Extent, NoData, Pyramid, Reduction, VoxelData,
 };
 use rayon::prelude::*;
@@ -167,7 +167,7 @@ fn mark(hollow: &mut [u64], grid: BrickGrid, [x, y, z]: [u32; 3], tile: &Plane) 
     let size = [tile.width(), tile.height(), 1];
     let extent = grid.extent();
     let limit = [extent.x(), extent.y(), extent.z()];
-    let apron = (grana_volume::PADDED_SIDE - BRICK_SIDE) / 2;
+    let apron = (grana_core::PADDED_SIDE - BRICK_SIDE) / 2;
     let padded = [0, 1, 2]
         .map(|i| origin[i].saturating_sub(apron)..(origin[i] + size[i] + apron).min(limit[i]));
     let (first, last) = grid.cover(&padded);

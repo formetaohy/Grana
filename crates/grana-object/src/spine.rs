@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use glam::Vec3;
-use grana_codec::Encoder;
-use grana_fault::Fault;
+use grana_base::codec::Encoder;
+use grana_base::fault::Fault;
+use grana_core::Stretch;
 use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, MeshVertex, PackedMesh, Reframe};
-use grana_volume::Stretch;
 
 use crate::skeleton::SpineKind;
 use crate::{IntensityTable, ObjectAnchor, ObjectId, ObjectIds};

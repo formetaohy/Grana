@@ -14,7 +14,7 @@ mod label;
 mod layout;
 mod mask;
 mod mesh;
-mod noise;
+pub mod noise;
 mod occupancy;
 mod oit;
 mod oit_resolve;

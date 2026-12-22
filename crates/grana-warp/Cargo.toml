@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-grana-volume = { workspace = true }
+grana-core = { workspace = true }
 serde = { workspace = true }
 
 [lints]

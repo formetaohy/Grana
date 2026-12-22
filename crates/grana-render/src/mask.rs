@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use grana_volume::{BrickGrid, Pyramid};
+use grana_core::{BrickGrid, Pyramid};
 
 #[derive(Default)]
 pub struct BrickMask {

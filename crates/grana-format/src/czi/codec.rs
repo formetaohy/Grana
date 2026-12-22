@@ -1,5 +1,5 @@
 use crate::jpegxr::SampleType;
-use grana_volume::VoxelFormat;
+use grana_core::VoxelFormat;
 
 use crate::czi::directory::{Compression, PixelType};
 
@@ -263,9 +263,7 @@ fn chunked(
         let mut data = if method == 0 {
             zstd(decoder, chunk, want)?
         } else {
-            let block = lz4_flex::block::decompress(chunk, want)
-                .map_err(|error| format!("the CZI chunked LZ4 chunk cannot be decoded: {error}"))?;
-            fit(block, want, "chunked lz4")?
+            lz4_block(chunk, want)?
         };
         if hilo {
             data = unpack_chunk_hi_lo(&data)?;
@@ -276,6 +274,17 @@ fn chunked(
         return Err("the CZI chunked subblock carries bytes past its last chunk".to_string());
     }
     fit(decoded, expected, "chunked")
+}
+
+#[cfg(feature = "lz4")]
+fn lz4_block(block: &[u8], want: usize) -> Result<Vec<u8>, String> {
+    lz4_flex::block::decompress(block, want)
+        .map_err(|error| format!("the CZI chunked LZ4 chunk cannot be decoded: {error}"))
+}
+
+#[cfg(not(feature = "lz4"))]
+fn lz4_block(_block: &[u8], _want: usize) -> Result<Vec<u8>, String> {
+    Err("the lz4 feature is not compiled".to_string())
 }
 
 fn chunked_varint(input: &[u8], at: &mut usize, bound: usize, what: &str) -> Result<u64, String> {

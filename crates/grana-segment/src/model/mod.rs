@@ -71,7 +71,7 @@ impl Model {
                 "the segmentation device was lost while the model was loading",
             ));
         }
-        grana_log::info!(
+        grana_base::info!(
             target: "grana::segment",
             archive_ms,
             load_ms,

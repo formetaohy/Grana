@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use grana_volume::{BrickGrid, Level, Pyramid};
+use grana_core::{BrickGrid, Level, Pyramid};
 use std::ops::Range;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoder, Device};
 

@@ -1,4 +1,4 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use grana_scene::{Alignment, ObjectFrame, ObjectSetId, Revision, Scene};
 use super::localization_window::LocalizationWindow;
 use crate::channels::Channels;
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub struct RenderPlan {
     pub revision: Revision,

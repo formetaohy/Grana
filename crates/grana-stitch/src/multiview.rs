@@ -2,15 +2,15 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::path::Path;
 
-use grana_archive::{Block, Channel as WriteChannel, Fill, ImageSpec};
-use grana_exec::Cancel;
-use grana_image::{Image, Source};
-use grana_optics::{KernelBank, Psf};
-use grana_restore::{DEFAULT_JOINT_BUDGET, JointGrid, JointParams, JointView, Restorer, Spill};
-use grana_volume::{
+use grana_base::exec::Cancel;
+use grana_core::{
     Calibration, ChannelInfo, Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat,
     VoxelSemantics,
 };
+use grana_format::archive::{Block, Channel as WriteChannel, Fill, ImageSpec};
+use grana_image::{Image, Source};
+use grana_optics::{KernelBank, Psf};
+use grana_restore::{DEFAULT_JOINT_BUDGET, JointGrid, JointParams, JointView, Restorer, Spill};
 use grana_warp::Warp;
 
 use crate::compute::IterationCheckpoint;
@@ -371,14 +371,14 @@ fn memory_detail(peak: u64, budget: u64) -> String {
 }
 
 fn memory_failure(budget: u64) -> Option<String> {
-    let peak = grana_log::memory::meter().peak;
+    let peak = grana_base::log::memory::meter().peak;
     (peak > budget).then(|| memory_detail(peak, budget))
 }
 
 fn check_memory(
     memory_budget: Option<u64>,
     cancel: &Cancel,
-    failure: &grana_sync::Mutex<Option<String>>,
+    failure: &grana_base::sync::Mutex<Option<String>>,
 ) {
     let Some(budget) = memory_budget else {
         return;
@@ -398,7 +398,7 @@ fn check_memory(
 }
 
 fn pending_failure(
-    failure: &grana_sync::Mutex<Option<String>>,
+    failure: &grana_base::sync::Mutex<Option<String>>,
     cancel: &Cancel,
     local: &Cancel,
 ) -> Option<Error> {
@@ -454,7 +454,7 @@ pub fn deconvolve_to(
         return Err(Error::new(detail));
     }
     let local = Cancel::new();
-    let failure = grana_sync::Mutex::new(None::<String>);
+    let failure = grana_base::sync::Mutex::new(None::<String>);
     let mut forward = |update: DeconvolveUpdate| {
         if cancel.cancelled() {
             local.trigger();
@@ -561,7 +561,7 @@ pub fn deconvolve_to(
                 if let Some(budget) = memory_budget
                     && (detail.contains("host") || detail.contains("memory budget"))
                 {
-                    grana_log::memory::observe_peak(budget.saturating_add(1));
+                    grana_base::log::memory::observe_peak(budget.saturating_add(1));
                 }
                 return Err(pending_failure(&failure, cancel, &local).unwrap_or(error));
             }
@@ -585,7 +585,7 @@ pub fn deconvolve_to(
     let placement =
         [0, 1, 2].map(|axis| dataset.origin[axis] + 0.5 * axes[axis] as f32 * spacing[axis]);
     let levels = levels_of(extent, dataset.spacing);
-    let baseline = grana_log::memory::meter().bytes;
+    let baseline = grana_base::log::memory::meter().bytes;
     if let Some(budget) = memory_budget {
         if let Some(detail) = memory_failure(budget) {
             return Err(Error::new(detail));
@@ -644,7 +644,7 @@ pub fn deconvolve_to(
             placement,
             frames: 1,
             interval: Some(meta.interval),
-            sample: grana_volume::VoxelFormat::F32,
+            sample: grana_core::VoxelFormat::F32,
             calibration: meta.calibration,
             orientations: [None; 3],
             fill: Fill::FinestLevel(&fill),
@@ -670,7 +670,7 @@ pub fn deconvolve_to(
                 if let Some(budget) = memory_budget
                     && (detail.contains("memory budget") || detail.contains("host memory"))
                 {
-                    grana_log::memory::observe_peak(budget.saturating_add(1));
+                    grana_base::log::memory::observe_peak(budget.saturating_add(1));
                 }
                 return Err(
                     pending_failure(&failure, cancel, &local).unwrap_or_else(|| Error::new(detail))
@@ -731,11 +731,11 @@ fn write_scene(
     placement: [f32; 3],
     checkpoint: Option<grana_format::zarr::Resume<'_>>,
     cancel: &Cancel,
-    failure: &grana_sync::Mutex<Option<String>>,
+    failure: &grana_base::sync::Mutex<Option<String>>,
     notify: &RefCell<&mut dyn FnMut(DeconvolveUpdate)>,
 ) -> Result<(u64, u64), Error> {
     let memory_budget = request.memory_budget;
-    let baseline = grana_log::memory::meter().bytes;
+    let baseline = grana_base::log::memory::meter().bytes;
     if let Some(budget) = memory_budget {
         if let Some(detail) = memory_failure(budget) {
             return Err(Error::new(detail));
@@ -763,7 +763,8 @@ fn write_scene(
         let member_channels = std::slice::from_ref(&write_channel);
         for (index, view) in channel.prepared.iter().enumerate() {
             writer.set_memory(
-                memory_budget.map(|budget| budget.saturating_sub(grana_log::memory::meter().bytes)),
+                memory_budget
+                    .map(|budget| budget.saturating_sub(grana_base::log::memory::meter().bytes)),
             );
             (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, done, total));
             let extent = view.extent;
@@ -819,7 +820,8 @@ fn write_scene(
             (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, done, total));
         }
         writer.set_memory(
-            memory_budget.map(|budget| budget.saturating_sub(grana_log::memory::meter().bytes)),
+            memory_budget
+                .map(|budget| budget.saturating_sub(grana_base::log::memory::meter().bytes)),
         );
         (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, done, total));
         let fill = |block: Block| -> Result<VoxelData, String> {
@@ -1102,7 +1104,7 @@ fn restore(
         channel: restore_channel,
         bytes: restorer.allocated_gpu_bytes(),
     });
-    let baseline = grana_log::memory::meter().bytes;
+    let baseline = grana_base::log::memory::meter().bytes;
     if let Some(budget) = memory_budget {
         if let Some(detail) = memory_failure(budget) {
             return Err(Error::new(detail));
@@ -1311,7 +1313,7 @@ mod tests {
         if !gpu_available() {
             return;
         }
-        grana_log::memory::reset_peak();
+        grana_base::log::memory::reset_peak();
         let root = workspace("scene");
         let xml = fixture(&root, [32, 8, 4], 1.0);
         let dataset = crate::load_bdv(&xml, 0, &[0], &|_| psf()).unwrap();
@@ -1361,7 +1363,7 @@ mod tests {
         if !gpu_available() {
             return;
         }
-        grana_log::memory::reset_peak();
+        grana_base::log::memory::reset_peak();
         let root = workspace("scene-resume");
         let xml = fixture(&root, [320, 12, 8], 0.0);
         let dataset = crate::load_bdv(&xml, 0, &[0], &|_| psf()).unwrap();
@@ -1411,7 +1413,7 @@ mod tests {
 
     #[test]
     fn deconvolve_scene_rejects_a_tiny_memory_budget_without_output() {
-        grana_log::memory::reset_peak();
+        grana_base::log::memory::reset_peak();
         let root = workspace("scene-budget");
         let xml = fixture(&root, [32, 8, 4], 0.0);
         let dataset = crate::load_bdv(&xml, 0, &[0], &|_| psf()).unwrap();
@@ -1441,7 +1443,7 @@ mod tests {
         if !gpu_available() {
             return;
         }
-        grana_log::memory::reset_peak();
+        grana_base::log::memory::reset_peak();
         let root = workspace("resume");
         let xml = fixture(&root, [320, 12, 8], 0.0);
         let dataset = crate::load_bdv(&xml, 0, &[0], &|_| psf()).unwrap();
@@ -1490,7 +1492,7 @@ mod tests {
         if !gpu_available() {
             return;
         }
-        grana_log::memory::reset_peak();
+        grana_base::log::memory::reset_peak();
         let root = workspace("budget");
         let xml = fixture(&root, [32, 8, 4], 0.0);
         let dataset = crate::load_bdv(&xml, 0, &[0], &|_| psf()).unwrap();
@@ -1543,7 +1545,7 @@ mod tests {
         if !gpu_available() {
             return;
         }
-        grana_log::memory::reset_peak();
+        grana_base::log::memory::reset_peak();
         let root = workspace("channels");
         let xml = multi_channel_fixture(&root, [32, 8, 4]);
         let psf0 = psf();
@@ -1636,7 +1638,7 @@ mod tests {
         if !gpu_available() {
             return;
         }
-        grana_log::memory::reset_peak();
+        grana_base::log::memory::reset_peak();
         let root = workspace("batch-channels");
         let xml = multi_channel_fixture(&root, [16, 8, 4]);
         let psf0 = psf();
@@ -1721,7 +1723,7 @@ mod tests {
         if !gpu_available() {
             return;
         }
-        grana_log::memory::reset_peak();
+        grana_base::log::memory::reset_peak();
         let root = workspace("theoretical-depth");
         let xml = fixture(&root, [8, 8, 8], 0.0);
         let spacing = Spacing::new(1.0, 1.0, 1.0);
@@ -1773,7 +1775,7 @@ mod tests {
         if !gpu_available() {
             return;
         }
-        grana_log::memory::reset_peak();
+        grana_base::log::memory::reset_peak();
         let root = workspace("measured-depth");
         let xml = fixture(&root, [8, 8, 4], 0.0);
         let mut first = vec![0.0f32; 27];

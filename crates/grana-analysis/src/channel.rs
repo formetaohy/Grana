@@ -1,4 +1,4 @@
-use grana_volume::NoData;
+use grana_core::NoData;
 
 #[derive(Clone)]
 pub struct ChannelSet {

@@ -5,9 +5,9 @@ use wgpu::{
     TextureViewDescriptor, TextureViewDimension,
 };
 
-use grana_volume::CHANNEL_LIMIT;
-use grana_volume::PADDED_SIDE;
-use grana_volume::{ChannelInfo, Depth, PACK_LIMIT, PackLayout};
+use grana_core::CHANNEL_LIMIT;
+use grana_core::PADDED_SIDE;
+use grana_core::{ChannelInfo, Depth, PACK_LIMIT, PackLayout};
 
 use crate::book::Book;
 pub(crate) use crate::book::{Journaled, ResidentBrick, Standing};

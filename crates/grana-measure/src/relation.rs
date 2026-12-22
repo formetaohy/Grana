@@ -31,7 +31,7 @@ impl RelationMetric {
         }
     }
 
-    pub fn unit(self, space: grana_volume::Space) -> Unit {
+    pub fn unit(self, space: grana_core::Space) -> Unit {
         match self {
             Self::Contact => Unit::area(space),
             Self::Distance | Self::Center => Unit::length(space),
@@ -46,7 +46,7 @@ impl RelationMetric {
         }
     }
 
-    pub fn format(self, value: f32, space: grana_volume::Space) -> String {
+    pub fn format(self, value: f32, space: grana_core::Space) -> String {
         crate::format::with_unit(f64::from(value), self.unit(space), self.decimals())
     }
 

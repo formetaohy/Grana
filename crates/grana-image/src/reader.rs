@@ -4,8 +4,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use grana_core::{Extent, Pyramid, VoxelData};
 use grana_format::zarr::Labels;
-use grana_volume::{Extent, Pyramid, VoxelData};
 use grana_warp::Warp;
 
 use crate::{Error, Plate, Series, Source};
@@ -422,8 +422,8 @@ impl Reader {
         &self,
         time: u32,
         level: usize,
-        coord: grana_volume::BrickCoord,
-    ) -> Result<Option<grana_volume::NoData>, Error> {
+        coord: grana_core::BrickCoord,
+    ) -> Result<Option<grana_core::NoData>, Error> {
         match self {
             Self::Zarr(image) => Ok(image.empty(time, level, coord)?),
             Self::Tiff(image) => Ok(image.empty(time, level, coord)?),
@@ -1054,7 +1054,7 @@ pub fn remote_series_names(url: &str) -> Result<Vec<Option<String>>, Error> {
     series_names_at(&grana_format::zarr::Root::remote(url)?)
 }
 
-pub fn remote_digest(url: &str) -> Result<Option<(grana_volume::Fingerprint, u64)>, Error> {
+pub fn remote_digest(url: &str) -> Result<Option<(grana_core::Fingerprint, u64)>, Error> {
     use sha2::{Digest, Sha256};
     let root = grana_format::zarr::Root::remote(url).map_err(|error| Error::Unsupported {
         path: PathBuf::from(url),
@@ -1105,7 +1105,7 @@ pub fn remote_digest(url: &str) -> Result<Option<(grana_volume::Fingerprint, u64
         bytes = bytes.saturating_add(*size);
     }
     Ok(Some((
-        grana_volume::Fingerprint::new(hasher.finalize().into()),
+        grana_core::Fingerprint::new(hasher.finalize().into()),
         bytes,
     )))
 }

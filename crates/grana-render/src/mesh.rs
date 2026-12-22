@@ -20,8 +20,8 @@ use crate::schema::{Layer, LayerKey, SceneFrame, Style};
 use crate::shader::Part;
 use crate::target::{NORMAL_FORMAT, SCENE_FORMAT};
 use crate::volume::depth_state;
+use grana_core::srgb_to_linear;
 use grana_display::Shading;
-use grana_volume::srgb_to_linear;
 
 const CULL_PARTS: &[Part] = &[
     Part::Fragment(crate::shader::SOBOL),
@@ -504,7 +504,7 @@ impl MeshPasses {
                 accepted.push(layer);
             } else {
                 dropped += 1;
-                grana_log::warn!(
+                grana_base::warn!(
                     target: "grana::render",
                     bytes,
                     budget = self.budget,

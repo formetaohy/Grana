@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use grana_core::{BrickGrid, Extent, Pyramid, VoxelData};
 use grana_store::Pages;
-use grana_volume::{BrickGrid, Extent, Pyramid, VoxelData};
 
 use crate::Error;
 use crate::read::Read;

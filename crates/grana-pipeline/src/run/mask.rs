@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
 use grana_analysis::{LabelBuilder, LabelSlab, trace_halo};
+use grana_base::sync::Cancel;
+use grana_core::{Level, Spacing, VoxelData};
 use grana_object::{
     Mask, MaskEdit, MaskMode, MaskTool, ObjectAnchor, Roi, Shape, SurfaceSet, assign,
 };
 use grana_scene::{Drifts, ObjectFrame, ObjectSource};
-use grana_sync::Cancel;
-use grana_volume::{Level, Spacing, VoxelData};
 
 use crate::channels::Channels;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 const SLAB: u32 = 32;
 const WAND_MARGIN: u32 = 16;

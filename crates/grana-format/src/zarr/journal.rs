@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use grana_checkpoint::Ledger;
-use grana_sync::Mutex;
+use grana_artifact::checkpoint::Ledger;
+use grana_base::sync::Mutex;
 
 use crate::zarr::Error;
 
@@ -31,7 +31,7 @@ pub fn directory(output: &Path) -> PathBuf {
 
 pub(crate) fn saved(output: &Path, fingerprint: &str) -> usize {
     let directory = directory(output);
-    grana_checkpoint::peek_ledger(&directory, &directory, fingerprint)
+    grana_artifact::checkpoint::peek_ledger(&directory, &directory, fingerprint)
         .map_or(0, |report| report.saved())
 }
 

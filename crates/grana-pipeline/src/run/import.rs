@@ -1,13 +1,13 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 
 use crate::channels::Channels;
 use grana_analysis::{LabelBuilder, LabelSlab, trace_halo};
+use grana_core::{Pyramid, VoxelData};
 use grana_object::ObjectIdSource;
 use grana_scene::{Drifts, ObjectFrame};
-use grana_volume::{Pyramid, VoxelData};
 
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 const TILE_X: u32 = 128;
 const TILE_Y: u32 = 128;
@@ -164,7 +164,7 @@ fn warped(
     time: u32,
     level: usize,
     ranges: &[std::ops::Range<u32>; 3],
-    info: grana_volume::Level,
+    info: grana_core::Level,
     warp: &grana_warp::Warp,
     limits: [u32; 3],
 ) -> Result<Vec<u32>, Fault> {
@@ -293,7 +293,7 @@ fn match_levels(pyramid: &Pyramid, label: &grana_image::Label) -> Result<(usize,
     Ok((label_level, image_level))
 }
 
-fn grids(levels: impl Iterator<Item = grana_volume::Level>) -> String {
+fn grids(levels: impl Iterator<Item = grana_core::Level>) -> String {
     let held = levels
         .map(|level| {
             let extent = level.extent();

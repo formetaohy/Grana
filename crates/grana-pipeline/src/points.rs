@@ -1,14 +1,14 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use grana_base::sync::Cancel;
+use grana_core::{Level, Reach};
 use grana_measure::{Aggregate, FrameSource, Group, Table};
 use grana_object::{IntensityTable, SampleAccumulator};
 use grana_scene::{PointSampler, PointsSource, Scene};
-use grana_sync::Cancel;
-use grana_volume::{Level, Reach};
 
 use crate::channels::Channels;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub struct Sampler {
     channels: Arc<Channels>,

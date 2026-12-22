@@ -1,4 +1,4 @@
-use grana_raster::Overlay;
+use grana_graphics::Overlay;
 
 use crate::dataset::Dataset;
 use crate::object_set::ObjectSetId;

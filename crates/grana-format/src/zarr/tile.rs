@@ -2,8 +2,8 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use grana_core::{Extent, NoData, VoxelData};
 use grana_store::Pages;
-use grana_volume::{Extent, NoData, VoxelData};
 use zarrs::array::{Array, ArraySubset};
 use zarrs::storage::ReadableStorageTraits;
 
@@ -202,16 +202,15 @@ fn serve(
         "a voxel view names a component of its element"
     );
     let extents = [0, 1, 2].map(|axis| ranges[axis].end - ranges[axis].start);
-    let voxels =
-        grana_volume::voxel_count(extents, format.bytes()).ok_or_else(|| Error::Region {
-            array: unit.path.to_string(),
-            detail: "the requested region exceeds the voxel budget".to_string(),
-        })?;
+    let voxels = grana_core::voxel_count(extents, format.bytes()).ok_or_else(|| Error::Region {
+        array: unit.path.to_string(),
+        detail: "the requested region exceeds the voxel budget".to_string(),
+    })?;
     gain.requested += voxels as u64 * format.bytes() as u64;
     let mut output = VoxelData::filled(unit.no_data, voxels);
     let cache = pages();
     let shape = unit.shape;
-    let sized = grana_volume::voxel_count(shape, format.bytes()).is_some_and(|count| {
+    let sized = grana_core::voxel_count(shape, format.bytes()).is_some_and(|count| {
         count as u64 * format.bytes() as u64 * element.components() as u64 <= cache.capacity()
     });
     let identity = unit.identity.filter(|_| sized);

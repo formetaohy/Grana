@@ -1,0 +1,18 @@
+[package]
+name = "grana-graphics"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flate2 = { workspace = true }
+grana-core = { workspace = true }
+grana-file = { workspace = true }
+png = { workspace = true }
+swash = "0.2"
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

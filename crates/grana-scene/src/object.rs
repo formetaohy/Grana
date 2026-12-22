@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use grana_core::{Reach, Spacing, Stretch};
 use grana_geometry::{Bounds, PackedMesh};
 use grana_measure::{Dimension, Measurement, Objects};
 use grana_object::{
@@ -7,7 +8,6 @@ use grana_object::{
     ObjectIdSource, ObjectIds, Shape, SpineParams, SpineSet, Spot, SpotParams, SpotSet,
     SurfaceFilter, SurfaceParams, SurfaceSet, Threshold, TrackDetection, TrackEvents, TrackParams,
 };
-use grana_volume::{Reach, Spacing, Stretch};
 
 const SPOT_STEP: f32 = 8.0;
 const SURFACE_STEP: f32 = 12.0;
@@ -556,16 +556,16 @@ pub enum ObjectFrame {
 }
 
 impl ObjectFrame {
-    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_fault::Fault> {
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_base::fault::Fault> {
         Ok(match self {
             Self::Spots(set) => Self::Spots(Arc::new(set.scaled(stretch))),
             Self::Surfaces(set) => Self::Surfaces(
                 set.scaled(stretch)
-                    .map_err(|error| grana_fault::Fault::external(error.to_string()))?,
+                    .map_err(|error| grana_base::fault::Fault::external(error.to_string()))?,
             ),
             Self::Filaments(set) => Self::Filaments(set.scaled(stretch)?),
             Self::Cells(_) => {
-                return Err(grana_fault::Fault::CellRescale);
+                return Err(grana_base::fault::Fault::CellRescale);
             }
             Self::Spines(set) => Self::Spines(set.scaled(stretch)?),
         })
@@ -844,8 +844,9 @@ impl ObjectFrame {
         object: usize,
         axis: grana_object::MorphAxis,
         station: Option<usize>,
-    ) -> Result<Option<grana_object::MorphProfile>, grana_fault::Fault> {
-        let fault = |error: grana_geometry::Error| grana_fault::Fault::external(error.to_string());
+    ) -> Result<Option<grana_object::MorphProfile>, grana_base::fault::Fault> {
+        let fault =
+            |error: grana_geometry::Error| grana_base::fault::Fault::external(error.to_string());
         let mesh = |mesh: Result<Arc<PackedMesh>, grana_geometry::Error>| mesh.map_err(fault);
         Ok(match self {
             Self::Spots(set) => set
@@ -881,8 +882,9 @@ impl ObjectFrame {
         direction: [f32; 3],
         start: [f32; 3],
         offset: f32,
-    ) -> Result<Option<Vec<Vec<[f32; 2]>>>, grana_fault::Fault> {
-        let fault = |error: grana_geometry::Error| grana_fault::Fault::external(error.to_string());
+    ) -> Result<Option<Vec<Vec<[f32; 2]>>>, grana_base::fault::Fault> {
+        let fault =
+            |error: grana_geometry::Error| grana_base::fault::Fault::external(error.to_string());
         let mesh = |mesh: Result<Arc<PackedMesh>, grana_geometry::Error>| mesh.map_err(fault);
         Ok(match self {
             Self::Spots(set) => set
@@ -947,7 +949,7 @@ impl ObjectFrame {
         }))
     }
 
-    pub fn merge(&self, other: &Self) -> Result<Self, grana_fault::Fault> {
+    pub fn merge(&self, other: &Self) -> Result<Self, grana_base::fault::Fault> {
         Ok(match (self, other) {
             (Self::Spots(carried), Self::Spots(absorbed)) => {
                 Self::Spots(Arc::new(carried.merge(absorbed)))
@@ -955,37 +957,37 @@ impl ObjectFrame {
             (Self::Surfaces(carried), Self::Surfaces(absorbed)) => Self::Surfaces(
                 carried
                     .merge(absorbed)
-                    .map_err(|error| grana_fault::Fault::external(error.to_string()))?,
+                    .map_err(|error| grana_base::fault::Fault::external(error.to_string()))?,
             ),
             (Self::Filaments(carried), Self::Filaments(absorbed)) => Self::Filaments(
                 carried
                     .merge(absorbed)
-                    .map_err(|error| grana_fault::Fault::external(error.to_string()))?,
+                    .map_err(|error| grana_base::fault::Fault::external(error.to_string()))?,
             ),
             (Self::Cells(carried), Self::Cells(absorbed)) => Self::Cells(
                 carried
                     .merge(absorbed)
-                    .map_err(|error| grana_fault::Fault::external(error.to_string()))?,
+                    .map_err(|error| grana_base::fault::Fault::external(error.to_string()))?,
             ),
             (Self::Spines(carried), Self::Spines(absorbed)) => Self::Spines(
                 carried
                     .merge(absorbed)
-                    .map_err(|error| grana_fault::Fault::external(error.to_string()))?,
+                    .map_err(|error| grana_base::fault::Fault::external(error.to_string()))?,
             ),
-            _ => return Err(grana_fault::Fault::FrameMergeKind),
+            _ => return Err(grana_base::fault::Fault::FrameMergeKind),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use grana_core::{
+        Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
+        VoxelFormat,
+    };
     use grana_measure::{Aggregate, Group};
     use grana_object::{
         SpineKind, SpineSet, SpineStatistics, grouped_tracks, spine_bounds, spine_mesh,
-    };
-    use grana_volume::{
-        Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
-        VoxelFormat,
     };
 
     use super::*;

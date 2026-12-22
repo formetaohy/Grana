@@ -1,18 +1,18 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::path::{Path, PathBuf};
 
 use grana_analysis::localization::{
     CompositionEntry, CompositionSpec, LocalizationComposition, LocalizationDepth,
     LocalizationGeometry, LocalizationLayout, LocalizationPreview, LocalizationRenderer,
 };
-use grana_archive::{Block, Channel, Fill, ImageSpec};
+use grana_core::{Calibration, Extent, Level, Spacing, VoxelData};
+use grana_format::archive::{Block, Channel, Fill, ImageSpec};
+use grana_graphics::{Bitmap, Overlay};
 use grana_object::LocalizationSpec;
-use grana_raster::{Bitmap, Overlay};
-use grana_volume::{Calibration, Extent, Level, Spacing, VoxelData};
 
 use super::localization_window::LocalizationWindow;
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 const COMPOSITION_CHANNELS: [(&str, [f32; 3]); 3] = [
     ("Red", [1.0, 0.0, 0.0]),
@@ -143,11 +143,11 @@ pub fn localization_image(
     let preview = match raster {
         Raster::Png => {
             renderer.begin(layer as u32)?;
-            grana_raster::write_stream(&path, geometry.size(), &mut |_, row| renderer.row(row))
+            grana_graphics::write_stream(&path, geometry.size(), &mut |_, row| renderer.row(row))
                 .map_err(|error| Fault::Write {
-                    path: path.display().to_string(),
-                    detail: error.to_string(),
-                })?;
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            })?;
             None
         }
         Raster::Stack => Some(write_stack(
@@ -184,7 +184,7 @@ pub fn localization_overlay(
         [origin[0] + width, origin[1] + height, z],
         [origin[0], origin[1] + height, z],
     ];
-    Overlay::new(bitmap, corners, grana_volume::srgb_to_linear(tint), opacity)
+    Overlay::new(bitmap, corners, grana_core::srgb_to_linear(tint), opacity)
 }
 
 struct StackSpace {
@@ -226,14 +226,14 @@ fn write_stack(
     let channels = COMPOSITION_CHANNELS.map(|(name, tint)| Channel {
         name,
         tint,
-        data: grana_volume::Intensity::new(0.0, 1.0),
-        window: grana_volume::Intensity::new(0.0, 1.0),
+        data: grana_core::Intensity::new(0.0, 1.0),
+        window: grana_core::Intensity::new(0.0, 1.0),
         background: 0.0,
         color_table: None,
         illumination: None,
         appearance: None,
-        no_data: grana_volume::NoData::zero(grana_volume::VoxelFormat::U8),
-        semantics: grana_volume::VoxelSemantics::Scalar,
+        no_data: grana_core::NoData::zero(grana_core::VoxelFormat::U8),
+        semantics: grana_core::VoxelSemantics::Scalar,
     });
     let fill = |block: Block| -> Result<VoxelData, String> {
         let width = size[0] as usize;
@@ -263,7 +263,7 @@ fn write_stack(
             placement: [0.0; 3],
             frames: 1,
             interval: None,
-            sample: grana_volume::VoxelFormat::U8,
+            sample: grana_core::VoxelFormat::U8,
             calibration,
             orientations: [None; 3],
             fill: Fill::EveryLevel(&fill),

@@ -3,16 +3,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use grana_animation::{Animations, Timeline};
-use grana_board::Figure;
+use grana_base::sync::Cancel;
+use grana_core::{Calibration, Fingerprint};
 use grana_display::CameraState;
+use grana_figure::Figure;
 use grana_localization::LocalizationReport;
+use grana_scene::animation::{Animations, Timeline};
 use grana_scene::{Dataset, Measure, MeasureState, Presentation, Scene, SceneShape, SceneState};
 use grana_store::SpillStore;
-use grana_sync::Cancel;
-use grana_volume::{Calibration, Fingerprint};
 
-use grana_codec::Encoder;
+use grana_base::codec::Encoder;
 
 use crate::codec::{Decode, Encode, Reader};
 use crate::error::Error;

@@ -1,10 +1,10 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use grana_volume::{
+use grana_core::{
     Calibration, Census, ChannelInfo, Intensity, Measured, NoData, Pyramid, Statistics, VoxelData,
     VoxelSemantics, name_of, tint_of,
 };
@@ -155,7 +155,7 @@ impl Image {
         &self,
         time: u32,
         level: usize,
-        coord: grana_volume::BrickCoord,
+        coord: grana_core::BrickCoord,
     ) -> Result<Option<NoData>, Error> {
         match &self.kind {
             Kind::Group(image) => image.empty(time, level, coord),
@@ -670,7 +670,7 @@ impl GroupImage {
         &self,
         time: u32,
         level: usize,
-        coord: grana_volume::BrickCoord,
+        coord: grana_core::BrickCoord,
     ) -> Result<Option<NoData>, Error> {
         if self.root.path().is_none() {
             return Ok(None);
@@ -681,7 +681,7 @@ impl GroupImage {
         if time >= held.layout.frame_count() {
             return Ok(None);
         }
-        let grid = grana_volume::BrickGrid::new(held.layout.extent);
+        let grid = grana_core::BrickGrid::new(held.layout.extent);
         let counts = grid.counts();
         if coord.x() >= counts[0] || coord.y() >= counts[1] || coord.z() >= counts[2] {
             return Ok(None);

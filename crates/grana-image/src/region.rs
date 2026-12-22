@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use grana_volume::{NoData, VoxelData};
+use grana_core::{NoData, VoxelData};
 
 pub(crate) fn allocate(
     no_data: NoData,
@@ -8,12 +8,11 @@ pub(crate) fn allocate(
 ) -> Result<VoxelData, crate::Error> {
     let dimensions =
         std::array::from_fn(|axis| ranges[axis].end.saturating_sub(ranges[axis].start));
-    let count =
-        grana_volume::voxel_count(dimensions, no_data.format().bytes()).ok_or_else(|| {
-            crate::Error::Resolved {
-                detail: "the requested region exceeds the voxel budget".to_string(),
-            }
-        })?;
+    let count = grana_core::voxel_count(dimensions, no_data.format().bytes()).ok_or_else(|| {
+        crate::Error::Resolved {
+            detail: "the requested region exceeds the voxel budget".to_string(),
+        }
+    })?;
     Ok(VoxelData::filled(no_data, count))
 }
 

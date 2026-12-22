@@ -1,4 +1,4 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -9,15 +9,15 @@ use grana_analysis::{
     RelationRun, SeedPolicy, Sources, SpotScanner, SurfaceBuilder, SurfaceScan, SurfaceWorker,
     coloc_sampling, filament_level, relate_frames, spot_level, surface_level,
 };
+use grana_core::VoxelData;
 use grana_measure::{ColocPair, ColocSettings, ObjectColoc, ObjectColocValue};
 use grana_object::{LabelRaster, ObjectIdSource, Roi, SurfaceSet};
 use grana_scene::{Drift, Drifts, ObjectFrame, ObjectParams, ObjectSource};
 use grana_store::SpillStore;
-use grana_volume::VoxelData;
 use grana_warp::Warp;
 
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 mod calibration;
 mod domain;
@@ -71,7 +71,7 @@ const MINIMUM_AGREEMENT: f32 = 0.1;
 
 const FILAMENT_VOXEL_BYTES: u64 = 32;
 
-fn voxel_count(level: grana_volume::Level, region: grana_volume::Region) -> u64 {
+fn voxel_count(level: grana_core::Level, region: grana_core::Region) -> u64 {
     region.voxel_range(level).map_or(0, |ranges| {
         ranges
             .iter()
@@ -109,7 +109,7 @@ pub struct DetectRequest {
     channel: usize,
     ids: ObjectIdSource,
     params: ObjectParams,
-    region: grana_volume::Region,
+    region: grana_core::Region,
     roi: Option<Roi>,
     seeds: Vec<Vec<[f32; 3]>>,
     seed_policy: SeedPolicy,
@@ -122,7 +122,7 @@ impl DetectRequest {
     pub fn new(
         channel: usize,
         params: ObjectParams,
-        region: grana_volume::Region,
+        region: grana_core::Region,
         sources: DetectSources,
     ) -> Self {
         Self {
@@ -168,7 +168,7 @@ pub fn detect(
 pub fn tracks(
     frames: Vec<Vec<grana_object::TrackDetection>>,
     params: grana_object::TrackParams,
-    spacing: grana_volume::Spacing,
+    spacing: grana_core::Spacing,
     frame_interval: f32,
     cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
@@ -199,7 +199,7 @@ pub fn tracks(
 pub struct RelationRequest {
     pub shift: i32,
     pub same: bool,
-    pub gate: grana_volume::Reach,
+    pub gate: grana_core::Reach,
     pub workers: usize,
 }
 
@@ -266,7 +266,7 @@ fn object_shape(frame: Option<Arc<ObjectFrame>>) -> Result<Option<ObjectShape>, 
 
 pub struct ColocRequest {
     pair: ColocPair,
-    region: grana_volume::Region,
+    region: grana_core::Region,
     roi: Option<Roi>,
     mask: Option<u64>,
     settings: ColocSettings,
@@ -277,7 +277,7 @@ pub struct ColocRequest {
 impl ColocRequest {
     pub fn new(
         pair: ColocPair,
-        region: grana_volume::Region,
+        region: grana_core::Region,
         roi: Option<Roi>,
         mask: Option<u64>,
         settings: ColocSettings,
@@ -399,7 +399,7 @@ pub fn coloc(
 
 pub struct ObjectColocRequest {
     pair: ColocPair,
-    region: grana_volume::Region,
+    region: grana_core::Region,
     source: ObjectSource,
     drifts: Drifts,
     workers: usize,
@@ -409,7 +409,7 @@ pub struct ObjectColocRequest {
 impl ObjectColocRequest {
     pub fn new(
         pair: ColocPair,
-        region: grana_volume::Region,
+        region: grana_core::Region,
         source: ObjectSource,
         drifts: Drifts,
         workers: usize,
@@ -849,7 +849,7 @@ fn filaments(
 
 fn full_region(
     reader: &Channels,
-    pyramid: &grana_volume::Pyramid,
+    pyramid: &grana_core::Pyramid,
     time: u32,
     level: usize,
     channel: usize,

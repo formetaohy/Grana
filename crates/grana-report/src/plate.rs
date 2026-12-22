@@ -208,7 +208,7 @@ pub fn summary_pages(
     title: &str,
     facts: &[(String, String)],
     table: &PlateTable,
-) -> Result<Vec<grana_vector::Page>, String> {
+) -> Result<Vec<grana_graphics::vector::Page>, String> {
     if table.headers.is_empty() {
         return Ok(Vec::new());
     }

@@ -1,5 +1,5 @@
 use glam::Vec3;
-use grana_volume::{Calibration, ChannelInfo, Extent, Pyramid, Space, Spacing, VoxelFormat};
+use grana_core::{Calibration, ChannelInfo, Extent, Pyramid, Space, Spacing, VoxelFormat};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {

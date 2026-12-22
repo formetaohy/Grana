@@ -8,11 +8,11 @@ repository.workspace = true
 
 [dependencies]
 grana-chart = { workspace = true }
-grana-fault = { workspace = true }
+grana-base = { workspace = true }
 grana-measure = { workspace = true }
 grana-page = { workspace = true }
 grana-canvas = { workspace = true }
-grana-vector = { workspace = true }
+grana-graphics = { workspace = true }
 serde = { workspace = true }
 
 [lints]

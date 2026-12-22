@@ -1,8 +1,8 @@
 use std::path::Path;
 
+use grana_base::fault::Fault;
 use grana_chart::{DistributionStyle, Heading, KymographChart, Page, SeriesPage};
-use grana_fault::Fault;
-use grana_profile::{Kymograph, Profile};
+use grana_measure::profile::{Kymograph, Profile};
 use grana_scene::{Annotation, Scene};
 
 const FALLBACK_TINT: [f32; 3] = [0.72, 0.78, 0.88];

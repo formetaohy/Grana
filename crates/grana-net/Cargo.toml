@@ -7,9 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-grana-dir = { workspace = true }
+grana-base = { workspace = true }
 grana-file = { workspace = true }
-grana-sync = { workspace = true }
 hmac = { workspace = true }
 percent-encoding = { workspace = true }
 quick-xml = { workspace = true }

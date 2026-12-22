@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::Vec2;
-use grana_text::{Contour, Fonts, GlyphStyle, ShapedRun};
+use grana_graphics::font::{Contour, Fonts, GlyphStyle, ShapedRun};
 
 use crate::atlas::{Atlas, GlyphRequest, GlyphSlot};
 use crate::color::Color;

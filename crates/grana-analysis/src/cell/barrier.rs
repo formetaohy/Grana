@@ -1,10 +1,10 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::collections::HashSet;
 use std::ops::Range;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::Level;
 use grana_object::CellParams;
-use grana_volume::Level;
 
 use super::ridge::{self, BINS};
 use super::{CellField, CellSeed, SNAP, dims};

@@ -1,12 +1,14 @@
 use std::ops::Range;
 
 use grana_analysis::distance_field;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_base::sync::Cancel;
+use grana_core::ChannelInfo;
+use grana_measure::profile::{
+    DISTANCE_BIN_LIMIT, DistanceBin, DistanceProfile, DistanceSide, DistanceStat,
+};
 use grana_object::LabelRaster;
-use grana_profile::{DISTANCE_BIN_LIMIT, DistanceBin, DistanceProfile, DistanceSide, DistanceStat};
 use grana_scene::{Drifts, ObjectSource};
-use grana_sync::Cancel;
-use grana_volume::ChannelInfo;
 
 use crate::channels::Channels;
 

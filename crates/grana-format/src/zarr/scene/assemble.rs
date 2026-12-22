@@ -1,4 +1,4 @@
-use grana_volume::{Calibration, ChannelInfo};
+use grana_core::{Calibration, ChannelInfo};
 
 use crate::zarr::Error;
 

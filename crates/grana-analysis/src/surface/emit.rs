@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use glam::Vec3;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 use grana_geometry::MeshVertex;
 
 use super::tile::Contact;

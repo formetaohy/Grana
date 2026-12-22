@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
+use grana_core::Stretch;
 use grana_measure::RelationField;
 use grana_object::{ObjectId, RelationFrame, Roi, Shape};
-use grana_volume::Stretch;
 
 use crate::object_set::ObjectSetId;
 use crate::source::ObjectSource;
@@ -125,7 +125,7 @@ impl MaskGate {
         self.source.frames()
     }
 
-    pub(crate) fn shape(&self, time: u32) -> Result<Option<Shape>, grana_fault::Fault> {
+    pub(crate) fn shape(&self, time: u32) -> Result<Option<Shape>, grana_base::fault::Fault> {
         let Some(frame) = self.source.frame(time)? else {
             return Ok(None);
         };
@@ -133,13 +133,13 @@ impl MaskGate {
             return frame
                 .shape()
                 .map(Some)
-                .map_err(|error| grana_fault::Fault::external(error.to_string()));
+                .map_err(|error| grana_base::fault::Fault::external(error.to_string()));
         }
         let objects = frame.object_count();
         let ids = frame.ids();
         let mut keep = (0..objects)
             .map(|object| self.source.visible_object(time, object))
-            .collect::<Result<Vec<_>, grana_fault::Fault>>()?;
+            .collect::<Result<Vec<_>, grana_base::fault::Fault>>()?;
         if let Some(filter) = self.filter
             && keep.iter().any(|kept| *kept)
         {
@@ -151,13 +151,13 @@ impl MaskGate {
                 .frames
                 .get(time as usize)
                 .and_then(Option::as_deref)
-                .ok_or_else(|| grana_fault::Fault::MaskRelationMissing {
+                .ok_or_else(|| grana_base::fault::Fault::MaskRelationMissing {
                     source: relation.source.clone(),
                     target: relation.target.clone(),
                     time,
                 })?;
             if measured.sources() != ids {
-                return Err(grana_fault::Fault::MaskRelationMismatch {
+                return Err(grana_base::fault::Fault::MaskRelationMismatch {
                     source: relation.source.clone(),
                     target: relation.target.clone(),
                     time,
@@ -172,7 +172,7 @@ impl MaskGate {
         } else {
             let Some(retained) = frame
                 .retain(&keep)
-                .map_err(|error| grana_fault::Fault::external(error.to_string()))?
+                .map_err(|error| grana_base::fault::Fault::external(error.to_string()))?
             else {
                 return Ok(None);
             };
@@ -181,7 +181,7 @@ impl MaskGate {
         frame
             .shape()
             .map(Some)
-            .map_err(|error| grana_fault::Fault::external(error.to_string()))
+            .map_err(|error| grana_base::fault::Fault::external(error.to_string()))
     }
 
     pub(crate) fn roi(self: &Arc<Self>) -> Roi {

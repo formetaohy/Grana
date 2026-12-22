@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
+use grana_core::Level;
 use grana_object::{LocalizationParams, Spot};
-use grana_volume::Level;
 use rayon::prelude::*;
 
 const SMOOTH_LIMIT: usize = 12;
@@ -367,7 +367,7 @@ impl Spatial {
 
 fn kernel_of(sigma: f32) -> Vec<f32> {
     let radius = (3.0 * sigma).ceil().min(SMOOTH_LIMIT as f32) as usize;
-    grana_volume::gaussian(sigma, radius)
+    grana_core::gaussian(sigma, radius)
 }
 
 fn statistics(values: &[f32]) -> (f64, f64) {

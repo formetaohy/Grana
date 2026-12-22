@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use grana_base::sync::{Mutex, RwLock};
 use grana_file::modified;
-use grana_sync::{Mutex, RwLock};
 
 use crate::Error;
 

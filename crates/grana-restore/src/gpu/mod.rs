@@ -108,7 +108,7 @@ impl Gpu {
         &mut self,
         bank: &KernelBank,
         jobs: &[Job<'_>],
-        cancel: &grana_exec::Cancel,
+        cancel: &grana_base::exec::Cancel,
     ) -> Result<Vec<Vec<f32>>, String> {
         let kernel = bank.dims();
         let mut results = Vec::with_capacity(jobs.len());
@@ -150,7 +150,7 @@ impl Gpu {
         &mut self,
         bank: &KernelBank,
         jobs: &[Job<'_>],
-        cancel: &grana_exec::Cancel,
+        cancel: &grana_base::exec::Cancel,
     ) -> Result<Vec<Vec<f32>>, String> {
         let kernel = bank.dims();
         let mut active = Vec::with_capacity(jobs.len());
@@ -286,7 +286,7 @@ impl Gpu {
         shared: &JointGrid,
         initial: Spill,
         views: &[JointView<'_>],
-        cancel: &grana_exec::Cancel,
+        cancel: &grana_base::exec::Cancel,
         run: JointRun,
         sink: &mut JointSink<'_>,
     ) -> Result<JointOutcome, String> {

@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use glam::Vec3;
+use grana_core::Stretch;
+use grana_measure::profile::{Kymograph, Profile, SampleContext};
 use grana_object::SampleStatistics;
-use grana_profile::{Kymograph, Profile, SampleContext};
-use grana_volume::Stretch;
 
 use crate::state::{HASH_OFFSET, mix};
 

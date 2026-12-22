@@ -1,10 +1,10 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
-use grana_fault::Fault;
-use grana_mesh::{Format, Material};
+use grana_base::fault::Fault;
+use grana_geometry::export::{Format, Material};
 use grana_scene::{ObjectSetId, ObjectSource, Scene};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,12 +87,17 @@ impl Job {
         };
         match format {
             Format::Obj => atomic(target, |file| {
-                grana_mesh::write_obj(BufWriter::new(file), &geometry, key)
+                grana_geometry::export::write_obj(BufWriter::new(file), &geometry, key)
             })?,
             Format::Glb => {
                 let materials = self.materials(geometry.object_count());
                 atomic(target, |file| {
-                    grana_mesh::write_glb(BufWriter::new(file), &geometry, key, &materials)
+                    grana_geometry::export::write_glb(
+                        BufWriter::new(file),
+                        &geometry,
+                        key,
+                        &materials,
+                    )
                 })?
             }
             Format::Stl => {
@@ -104,7 +109,7 @@ impl Job {
                     }
                     let path = atomic.staging().join(format!("{index:06}.stl"));
                     let file = File::create(&path).map_err(|error| failed(&path, error))?;
-                    grana_mesh::write_stl(BufWriter::new(file), &geometry, index)
+                    grana_geometry::export::write_stl(BufWriter::new(file), &geometry, index)
                         .map_err(|error| failed(&path, mesh_error(error)))?;
                 }
                 atomic.commit().map_err(|error| failed(target, error))?;
@@ -122,7 +127,7 @@ impl Job {
                     .and_then(|colors| colors.get(index).copied())
                     .unwrap_or(self.color);
                 Material::new(
-                    grana_volume::srgb_to_linear(color),
+                    grana_core::srgb_to_linear(color),
                     self.opacity,
                     self.surface,
                 )
@@ -143,7 +148,7 @@ pub fn write(
 
 fn atomic(
     target: &Path,
-    write: impl FnOnce(File) -> Result<(), grana_mesh::Error>,
+    write: impl FnOnce(File) -> Result<(), grana_geometry::export::Error>,
 ) -> Result<(), Fault> {
     let atomic = grana_file::Atomic::file(target).map_err(|error| failed(target, error))?;
     let file = File::create(atomic.staging()).map_err(|error| failed(target, error))?;
@@ -151,7 +156,7 @@ fn atomic(
     atomic.commit().map_err(|error| failed(target, error))
 }
 
-fn mesh_error(error: grana_mesh::Error) -> std::io::Error {
+fn mesh_error(error: grana_geometry::export::Error) -> std::io::Error {
     std::io::Error::other(error.to_string())
 }
 

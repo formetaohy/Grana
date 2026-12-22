@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use grana_volume::Spacing;
+use grana_core::Spacing;
 use serde::{Deserialize, Serialize};
 
 use crate::{Kernel, MeasuredPsf, Psf, PsfParams};
@@ -177,7 +177,7 @@ fn measured_psf(measured: Measured) -> Result<Psf, String> {
 
 #[cfg(test)]
 mod tests {
-    use grana_volume::Spacing;
+    use grana_core::Spacing;
 
     use super::*;
 

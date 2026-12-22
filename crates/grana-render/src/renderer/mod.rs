@@ -21,9 +21,9 @@ use std::sync::Arc;
 
 use bytemuck::cast_slice;
 use glam::Vec3;
+use grana_core::{BrickRequest, Clip, Damage, Level, PackedBrick, Pyramid, Region, RequestSet};
 use grana_display::Camera;
 use grana_gpu::Pipelines;
-use grana_volume::{BrickRequest, Clip, Damage, Level, PackedBrick, Pyramid, Region, RequestSet};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, CommandEncoder, Device, Extent3d, LoadOp,
     Operations, Queue, RenderPassColorAttachment, RenderPassDepthStencilAttachment,
@@ -52,7 +52,7 @@ use crate::statistics::Statistics;
 use crate::target::SceneTarget;
 use crate::temporal;
 use crate::volume::VolumePass;
-use grana_volume::{CHANNEL_LIMIT, PACK};
+use grana_core::{CHANNEL_LIMIT, PACK};
 
 const DUMMY_VOXEL: [u16; PACK] = [0; PACK];
 
@@ -924,7 +924,7 @@ impl Renderer {
                             least as f64 / (1u64 << 20) as f64
                         ));
                     };
-                    grana_log::warn!(
+                    grana_base::warn!(
                         target: "grana::render",
                         budget = smaller.budget(),
                         "the graphics device is short of memory, so the brick residency shrinks"

@@ -1,8 +1,9 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use grana_core::{Level, VoxelData};
 use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
 use grana_interop::{Kind, Objects, Shape};
 use grana_object::{
@@ -11,11 +12,10 @@ use grana_object::{
 };
 use grana_scene::{Drifts, ObjectFrame};
 use grana_store::SpillStore;
-use grana_volume::{Level, VoxelData};
 
 use crate::channels::Channels;
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub struct InteropRequest {
     file: String,

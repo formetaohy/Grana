@@ -2,16 +2,16 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grana_archive::Block;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_base::sync::Cancel;
+use grana_core::{Calibration, Level, NoData, Orientation, VoxelData, VoxelFormat};
+use grana_format::archive::Block;
 use grana_format::zarr::{
     CircleRow, PointRow, PointsSpec, PolygonRow, ShapeKind, ShapesSpec, SpatialImageSpec,
     SpatialLabelSpec, SpatialStore, TableColumn, TableSpec,
 };
 use grana_measure::{Aggregate, Column, Group, Table};
 use grana_scene::{ObjectSetId, ObjectSource, Scene, slug};
-use grana_sync::Cancel;
-use grana_volume::{Calibration, Level, NoData, Orientation, VoxelData, VoxelFormat};
 use grana_warp::Warps;
 
 use crate::channels::Channels;
@@ -275,7 +275,7 @@ impl SpatialExport {
         let common = common_fill(sample, &fills);
         let write_channels = layers
             .iter()
-            .map(|layer| grana_archive::Channel {
+            .map(|layer| grana_format::archive::Channel {
                 name: &layer.name,
                 tint: layer.tint,
                 data: layer.data,

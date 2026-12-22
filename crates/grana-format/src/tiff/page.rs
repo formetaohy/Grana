@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use grana_core::{NoData, Placement, VoxelData, VoxelFormat};
 use grana_store::Pages;
-use grana_volume::{NoData, Placement, VoxelData, VoxelFormat};
 
 use crate::tiff::codec::{Block as CodecBlock, Compression, reverse_predictor, swap};
 use crate::tiff::color::{ColorModel, ColorValues};

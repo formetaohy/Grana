@@ -1,4 +1,4 @@
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum What {

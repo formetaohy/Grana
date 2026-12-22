@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_volume::{
+use grana_core::{
     BRICK_SIDE, BrickCoord, BrickData, BrickGrid, ChannelInfo, Extent, NoData, Pyramid, VoxelData,
     pad_brick,
 };
@@ -150,7 +150,7 @@ impl Image {
         self.identity.identity()
     }
 
-    pub(crate) fn publish_identity(&self, fingerprint: grana_volume::Fingerprint) {
+    pub(crate) fn publish_identity(&self, fingerprint: grana_core::Fingerprint) {
         self.identity.publish(fingerprint);
     }
 
@@ -233,7 +233,7 @@ impl Image {
         if let Some(fill) = self.empty(time, level, coord, warps)? {
             return Ok(BrickData::new(
                 (0..self.pyramid.channel_count())
-                    .map(|_| grana_volume::blank_brick(fill))
+                    .map(|_| grana_core::blank_brick(fill))
                     .collect(),
             ));
         }

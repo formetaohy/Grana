@@ -3,7 +3,7 @@ use std::hash::BuildHasher;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use grana_sync::{Condvar, Mutex, MutexGuard};
+use grana_base::sync::{Condvar, Mutex, MutexGuard};
 
 use foldhash::fast::RandomState;
 

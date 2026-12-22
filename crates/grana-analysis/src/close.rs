@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use grana_volume::Level;
+use grana_core::Level;
 use rayon::prelude::*;
 
 const WORD: usize = 64;

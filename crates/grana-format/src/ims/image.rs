@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use grana_volume::{
+use grana_core::{
     Calibration, Census, ChannelInfo, Extent, Level, Pyramid, Spacing, VoxelData, VoxelFormat,
     name_of, tint_of,
 };
@@ -66,7 +66,7 @@ pub(crate) struct Document {
     pub(crate) calibration: Calibration,
     pub(crate) channel_names: Vec<String>,
     pub(crate) channel_tints: Vec<[f32; 3]>,
-    pub(crate) channel_tables: Vec<Option<grana_volume::ColorTable>>,
+    pub(crate) channel_tables: Vec<Option<grana_core::ColorTable>>,
     pub(crate) planes: Mutex<HashMap<String, Arc<PlaneDataset>>>,
     pub(crate) chunks: ChunkCache,
 }
@@ -273,7 +273,7 @@ fn color_table_of(
     path: &Path,
     channel: u32,
     declared: Option<&String>,
-) -> Result<grana_volume::ColorTable, Error> {
+) -> Result<grana_core::ColorTable, Error> {
     let dataset_path = format!("DataSetInfo/Channel {channel}/ColorTable");
     let invalid =
         |detail: String| crate::error::Error::metadata(crate::error::Format::Ims, path, detail);
@@ -301,7 +301,7 @@ fn parse_color_table(
     declared: Option<&String>,
     path: &Path,
     channel: u32,
-) -> Result<grana_volume::ColorTable, Error> {
+) -> Result<grana_core::ColorTable, Error> {
     let invalid =
         |detail: String| crate::error::Error::metadata(crate::error::Format::Ims, path, detail);
     let mut values = Vec::new();
@@ -337,13 +337,13 @@ fn parse_color_table(
             "the color table of channel {channel} holds {entries} colours where {declared_entries} are declared"
         )));
     }
-    if !(2..=grana_volume::ColorTable::LIMIT).contains(&entries) {
+    if !(2..=grana_core::ColorTable::LIMIT).contains(&entries) {
         return Err(invalid(format!(
             "the color table of channel {channel} holds {entries} colours outside two to {}",
-            grana_volume::ColorTable::LIMIT
+            grana_core::ColorTable::LIMIT
         )));
     }
-    Ok(grana_volume::ColorTable::new(
+    Ok(grana_core::ColorTable::new(
         values
             .as_chunks::<3>()
             .0

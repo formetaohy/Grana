@@ -1,4 +1,4 @@
-use grana_volume::{Basis, Extent, Level};
+use grana_core::{Basis, Extent, Level};
 
 use crate::zarr::axes::Layout;
 

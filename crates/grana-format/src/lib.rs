@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod bdv;
 pub mod codecs;
 pub mod core;
@@ -17,6 +18,7 @@ pub mod mrc;
 pub mod nd2;
 pub mod oif;
 pub mod oir;
+pub mod ome;
 pub mod readout;
 mod szip;
 pub mod tiff;

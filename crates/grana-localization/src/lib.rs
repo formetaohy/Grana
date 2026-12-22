@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 
 use glam::Vec3;
+use grana_core::Region;
 pub use grana_object::{ClusterSpec, LocalizationFilter, LocalizationSpec, SpotWeight};
-use grana_volume::Region;
 
 mod cluster;
 mod composition;

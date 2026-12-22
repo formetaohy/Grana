@@ -6,7 +6,7 @@ mod report;
 
 use std::ops::Range;
 
-use grana_volume::{Level, Pyramid, VoxelData};
+use grana_core::{Level, Pyramid, VoxelData};
 use serde_json::{Map, Value};
 
 use crate::zarr::Error;

@@ -1,4 +1,4 @@
-use grana_volume::{BrickGrid, PADDED_SIDE, Pyramid};
+use grana_core::{BrickGrid, PADDED_SIDE, Pyramid};
 
 use crate::brick::{self, BrickArena};
 use crate::occupancy;

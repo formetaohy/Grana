@@ -1,4 +1,4 @@
-use grana_volume::Extent;
+use grana_core::Extent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outline {

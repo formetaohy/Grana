@@ -2,7 +2,8 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-use grana_codec::Encoder;
+use grana_base::codec::Encoder;
+use grana_base::sync::Cancel;
 use grana_measure::{
     ColocPair, ColocSeries, ColocSettings, ColocThresholds, ObjectColoc, RelationField,
 };
@@ -12,7 +13,6 @@ use grana_scene::{
     MorphProfile, ObjectSetId, Registration, SetState,
 };
 use grana_store::SpillStore;
-use grana_sync::Cancel;
 
 use crate::codec::{Decode, Encode, Reader};
 use crate::error::Error;

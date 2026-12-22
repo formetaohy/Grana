@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use grana_core::Region;
 use grana_object::{ClusterSpec, LocalizationFilter, LocalizationSpec};
-use grana_volume::Region;
 
 use super::depth::LocalizationDepth;
 use super::group::Groups;

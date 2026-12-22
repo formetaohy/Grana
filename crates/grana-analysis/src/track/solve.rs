@@ -1,6 +1,6 @@
 use glam::Vec3;
+use grana_base::sync::Cancel;
 use grana_object::TrackParams;
-use grana_sync::Cancel;
 
 use super::calibration::{self, Choice, Hypothesis};
 use super::candidate;

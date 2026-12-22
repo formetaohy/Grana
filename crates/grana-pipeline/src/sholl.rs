@@ -1,7 +1,7 @@
+use grana_core::Space;
 use grana_measure::{Unit, csv, header_of};
 use grana_object::Sholl;
 use grana_scene::{ObjectFrame, ObjectSetId, Scene};
-use grana_volume::Space;
 
 struct Sample {
     time: u32,
@@ -90,7 +90,7 @@ impl Sweep {
     }
 }
 
-pub fn sweep(scene: &Scene, set: ObjectSetId) -> Result<Option<Sweep>, grana_fault::Fault> {
+pub fn sweep(scene: &Scene, set: ObjectSetId) -> Result<Option<Sweep>, grana_base::fault::Fault> {
     let Some(object) = scene.objects.get(set) else {
         return Ok(None);
     };

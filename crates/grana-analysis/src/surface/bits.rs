@@ -1,4 +1,4 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::local::BlockField;

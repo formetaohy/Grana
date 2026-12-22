@@ -1,8 +1,8 @@
 use std::ops::Range;
 
-use grana_profile::{Line, Profile, SampleContext, Source};
-use grana_sync::Cancel;
-use grana_volume::{Extent, VoxelData};
+use grana_base::sync::Cancel;
+use grana_core::{Extent, VoxelData};
+use grana_measure::profile::{Line, Profile, SampleContext, Source};
 use grana_warp::Warps;
 
 use crate::channels::Channels;
@@ -34,13 +34,13 @@ impl<'a> ProfileSource<'a> {
         spacing: f32,
         names: &[String],
         context: SampleContext,
-    ) -> Result<Profile, grana_fault::Fault> {
+    ) -> Result<Profile, grana_base::fault::Fault> {
         assert_eq!(
             context.frame(),
             self.time,
             "a profile samples the frame its context names"
         );
-        grana_profile::sample(self, line, spacing, names, context)
+        grana_measure::profile::sample(self, line, spacing, names, context)
     }
 }
 
@@ -58,9 +58,9 @@ impl Source for ProfileSource<'_> {
         &self,
         channel: usize,
         ranges: &[Range<u32>; 3],
-    ) -> Result<VoxelData, grana_fault::Fault> {
+    ) -> Result<VoxelData, grana_base::fault::Fault> {
         self.channels
             .read_region(self.time, 0, channel, ranges, &self.warps, self.cancel)
-            .map_err(grana_fault::Fault::from)
+            .map_err(grana_base::fault::Fault::from)
     }
 }

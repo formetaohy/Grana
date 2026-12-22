@@ -1,10 +1,10 @@
 use grana_analysis::localization::{Clusters, LocalizationReport};
+use grana_core::Region;
+use grana_measure::profile::DistanceProfile;
 use grana_measure::{ColocSeries, ObjectColoc};
 use grana_object::{RelationFrame, TrackSet};
 use grana_optics::MeasuredPsf;
-use grana_profile::DistanceProfile;
 use grana_scene::{Alignment, Drift, ObjectFrame, ObjectSetId, Registration, Revision};
-use grana_volume::Region;
 
 pub enum Event {
     Progress {
@@ -70,5 +70,5 @@ pub enum Event {
         iterations: u32,
     },
     Done,
-    Failed(grana_fault::Fault),
+    Failed(grana_base::fault::Fault),
 }

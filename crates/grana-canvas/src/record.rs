@@ -1,5 +1,5 @@
-use grana_raster::Bitmap;
-use grana_text::Contour;
+use grana_graphics::Bitmap;
+use grana_graphics::font::Contour;
 
 use crate::color::Color;
 use crate::geometry::{Corners, Rect};

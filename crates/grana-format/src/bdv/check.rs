@@ -6,7 +6,7 @@ use crate::bdv::FORMAT_ID;
 use crate::bdv::image::{probe, resolve, voxel_format};
 use crate::core::model::CheckReport;
 use crate::validate::{Findings, failed_format_report};
-use grana_volume::VoxelFormat;
+use grana_core::VoxelFormat;
 
 type LevelShape = ([u32; 3], VoxelFormat);
 type TimepointLevels = (u32, Vec<LevelShape>);

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_volume::Stretch;
+use grana_core::Stretch;
 use serde::{Deserialize, Serialize};
 
 const LIMIT: f32 = 1_048_576.0;

@@ -1,4 +1,4 @@
-use grana_volume::Level;
+use grana_core::Level;
 
 use crate::applied::AppliedRadius;
 

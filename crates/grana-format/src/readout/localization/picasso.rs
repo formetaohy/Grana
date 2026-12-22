@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use grana_volume::Level;
+use grana_core::Level;
 use hdf5_pure::{Dataset, Datatype, File};
 
 use super::{BLOCK, Header, Row, frame, group, narrow, normalize};

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 use grana_interop::{Clock, Crate};
 
 use super::Plan;
@@ -181,8 +181,8 @@ fn coverage(subject: &str) -> String {
 }
 
 fn fingerprint(path: &Path, excluded: &[String]) -> Result<Fingerprint, Fault> {
-    let evidence =
-        resume::digested(path, excluded, &grana_exec::Cancel::new())?.ok_or(Fault::Cancelled)?;
+    let evidence = resume::digested(path, excluded, &grana_base::exec::Cancel::new())?
+        .ok_or(Fault::Cancelled)?;
     Ok(Fingerprint {
         sha256: evidence.content.hex(),
         size: evidence.bytes,

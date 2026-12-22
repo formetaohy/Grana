@@ -1,6 +1,6 @@
 use std::mem::size_of;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 use grana_store::Scratch;
 
 pub(super) enum Storage {

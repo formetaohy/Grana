@@ -93,7 +93,7 @@ pub struct Protocol {
     snapshot: Option<SnapshotSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "serde_json::Value")]
-    figure: Option<grana_board::Figure>,
+    figure: Option<grana_figure::Figure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     overrides: Vec<OverrideSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -274,7 +274,7 @@ impl Protocol {
         selected.checked()
     }
 
-    pub fn animation_library(&self) -> Option<grana_animation::Animations> {
+    pub fn animation_library(&self) -> Option<grana_scene::animation::Animations> {
         if self.animations.is_empty() {
             return None;
         }
@@ -289,12 +289,12 @@ impl Protocol {
             .and_then(|name| self.animations.iter().position(|entry| entry.name == *name))
             .unwrap_or(0);
         Some(
-            grana_animation::Animations::from_parts(entries, current)
+            grana_scene::animation::Animations::from_parts(entries, current)
                 .expect("a checked protocol holds a valid animation library"),
         )
     }
 
-    pub fn selected_timeline(&self) -> Option<grana_animation::Timeline> {
+    pub fn selected_timeline(&self) -> Option<grana_scene::animation::Timeline> {
         if self.animations.is_empty() {
             return None;
         }
@@ -320,11 +320,11 @@ impl Protocol {
         self.snapshot.clone()
     }
 
-    pub fn figure(&self) -> Option<&grana_board::Figure> {
+    pub fn figure(&self) -> Option<&grana_figure::Figure> {
         self.figure.as_ref()
     }
 
-    pub fn with_figure(mut self, figure: grana_board::Figure) -> Result<Self, ProtocolError> {
+    pub fn with_figure(mut self, figure: grana_figure::Figure) -> Result<Self, ProtocolError> {
         self.figure = (!figure.is_empty()).then_some(figure);
         self.checked()
     }
@@ -913,16 +913,16 @@ fn rewrite_source_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grana_animation::Animations;
-    use grana_mesh::Format as MeshFormat;
-    use grana_object::FilamentEdit;
-    use grana_object::SurfaceSet;
-    use grana_scene::{
-        Dataset, MaskFilter, Measure, ObjectFrame, ObjectKind, RelationField, Scene,
-    };
-    use grana_volume::{
+    use grana_core::{
         Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
         VoxelFormat,
+    };
+    use grana_geometry::export::Format as MeshFormat;
+    use grana_object::FilamentEdit;
+    use grana_object::SurfaceSet;
+    use grana_scene::animation::Animations;
+    use grana_scene::{
+        Dataset, MaskFilter, Measure, ObjectFrame, ObjectKind, RelationField, Scene,
     };
 
     #[test]
@@ -961,31 +961,31 @@ mod tests {
             None,
         )
         .unwrap()
-        .with_figure(grana_board::Figure {
+        .with_figure(grana_figure::Figure {
             title: "Plate".to_string(),
             columns: 1,
             panels: vec![
-                grana_board::Panel {
+                grana_figure::Panel {
                     title: "Note".to_string(),
-                    kind: grana_board::PanelKind::Note {
+                    kind: grana_figure::PanelKind::Note {
                         text: "Measured at 10 um".to_string(),
                     },
                 },
-                grana_board::Panel {
+                grana_figure::Panel {
                     title: "Chart".to_string(),
-                    kind: grana_board::PanelKind::Comparison {
+                    kind: grana_figure::PanelKind::Comparison {
                         metric: Some("area".to_string()),
-                        axis: grana_board::Axis::Frames,
+                        axis: grana_figure::Axis::Frames,
                         group: Some("control".to_string()),
                         key: None,
                     },
                 },
             ],
-            scale: grana_board::Scale {
+            scale: grana_figure::Scale {
                 enabled: true,
                 length: Some(5.0),
             },
-            legend: grana_board::Legend { enabled: false },
+            legend: grana_figure::Legend { enabled: false },
         })
         .unwrap();
         let text = protocol.to_toml().unwrap();
@@ -1148,13 +1148,13 @@ mod tests {
         let to = [1.0, 0.0, 0.0];
         let id = scene.annotations.add_distance(from, to, None);
         let contexts = (0..2)
-            .map(|time| grana_profile::SampleContext::new(time, 0x1234 + u64::from(time)))
+            .map(|time| grana_measure::profile::SampleContext::new(time, 0x1234 + u64::from(time)))
             .collect::<Vec<_>>();
         let frames = (0..2)
             .map(|time| {
                 (0..2)
                     .map(|index| {
-                        grana_profile::Sample::new(
+                        grana_measure::profile::Sample::new(
                             index as f32,
                             vec![time as f32 * 2.0 + index as f32 + 1.0],
                         )
@@ -1162,8 +1162,8 @@ mod tests {
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        let kymograph = grana_profile::Kymograph::try_new(
-            grana_profile::Line::new(from, to),
+        let kymograph = grana_measure::profile::Kymograph::try_new(
+            grana_measure::profile::Line::new(from, to),
             1.0,
             vec!["Channel 1".to_string()],
             contexts,
@@ -1212,19 +1212,19 @@ mod tests {
         let dataset = Dataset::synthetic("synthetic", pyramid);
         let mut scene = Scene::new(dataset.clone());
         let set = scene.add_object(ObjectKind::Spots, 0);
-        let profile = grana_profile::DistanceProfile::new(
+        let profile = grana_measure::profile::DistanceProfile::new(
             0.5,
             vec!["Channel 1".to_string()],
             vec![
-                grana_profile::DistanceBin::new(vec![grana_profile::DistanceStat::new(
-                    4, 0.75, 0.25,
-                )]),
-                grana_profile::DistanceBin::new(vec![grana_profile::DistanceStat::new(
-                    2, 0.5, 0.1,
-                )]),
+                grana_measure::profile::DistanceBin::new(vec![
+                    grana_measure::profile::DistanceStat::new(4, 0.75, 0.25),
+                ]),
+                grana_measure::profile::DistanceBin::new(vec![
+                    grana_measure::profile::DistanceStat::new(2, 0.5, 0.1),
+                ]),
             ],
-            vec![grana_profile::DistanceBin::new(vec![
-                grana_profile::DistanceStat::new(3, 0.2, 0.05),
+            vec![grana_measure::profile::DistanceBin::new(vec![
+                grana_measure::profile::DistanceStat::new(3, 0.2, 0.05),
             ])],
         );
         assert!(scene.install_distance_profile(set, profile.clone()));

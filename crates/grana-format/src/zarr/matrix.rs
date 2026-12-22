@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use grana_volume::VoxelData;
+use grana_core::VoxelData;
 use zarrs::array::data_type::{
     bfloat16, float16, float32, float64, int8, int16, int32, int64, uint8, uint16, uint32, uint64,
 };

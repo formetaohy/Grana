@@ -1,4 +1,4 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 mod spill;
 
 use std::borrow::Cow;
@@ -7,8 +7,8 @@ use std::mem::size_of;
 use std::ops::Range;
 use std::sync::mpsc;
 
-use grana_fault::Fault;
-use grana_volume::{Intensity, NoData, VoxelData};
+use grana_base::fault::Fault;
+use grana_core::{Intensity, NoData, VoxelData};
 
 use self::spill::Storage;
 use crate::budget::Budget;
@@ -141,7 +141,7 @@ impl Plan<'_> {
                         let ranges = [cover[0].clone(), cover[1].clone(), z..end];
                         let mut raw = recycle_rx.try_recv().unwrap_or_default();
                         raw.resize(plane * (end - z) as usize, 0.0);
-                        let band = match grana_exec::contain(|| read(&ranges)) {
+                        let band = match grana_base::exec::contain(|| read(&ranges)) {
                             Ok(Ok(data)) => {
                                 assert_eq!(
                                     data.voxel_count(),

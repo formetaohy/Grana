@@ -3,8 +3,8 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use grana_sync::Cancel;
-use grana_volume::Fingerprint;
+use grana_base::sync::Cancel;
+use grana_core::Fingerprint;
 use sha2::{Digest, Sha256};
 
 const BUFFER: usize = 256 << 10;

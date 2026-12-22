@@ -1,6 +1,6 @@
 use grana_warp::{Warp, Warps};
 
-use grana_volume::Stretch;
+use grana_core::Stretch;
 
 use crate::drift::Drift;
 
@@ -53,7 +53,7 @@ impl Drifts {
     pub fn placed(&self, drift: Drift) -> Self {
         let channel = drift.channel();
         assert!(
-            channel < grana_volume::CHANNEL_LIMIT,
+            channel < grana_core::CHANNEL_LIMIT,
             "a drift correction aligns a bounded channel"
         );
         let mut entries = self.entries.clone();

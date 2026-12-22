@@ -2,9 +2,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use glam::Vec3;
-use grana_codec::Encoder;
+use grana_base::codec::Encoder;
+use grana_core::Stretch;
 use grana_store::{Decode, Error, Page, RangeReader, SpillStore, SpilledWriter, StoreId, Stored};
-use grana_volume::Stretch;
 
 use crate::packed::{
     GeometryGroup, MeshProbe, PackedMesh, PackedVertex, UNIT, decode_normal, encode_normal,

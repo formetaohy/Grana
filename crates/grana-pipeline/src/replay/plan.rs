@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use grana_calibration::Settings;
-use grana_fault::Fault;
+use crate::calibration::Settings;
+use grana_base::fault::Fault;
 use grana_measure::{ColocSettings, ColocThresholds};
 use grana_object::SurfaceCut;
 use grana_scene::{Alignment, ObjectKind, ObjectParams, ObjectSetId, Provenance, Scene};

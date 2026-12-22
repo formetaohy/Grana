@@ -1,4 +1,4 @@
-use grana_volume::{Appearance, Intensity, Projection, TransferFunction};
+use grana_core::{Appearance, Intensity, Projection, TransferFunction};
 
 #[derive(Clone)]
 pub struct Channel {

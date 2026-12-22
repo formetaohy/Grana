@@ -234,7 +234,7 @@ impl Tile<'_> {
         core: &[Range<u32>; 3],
         array: &[Range<u32>; 3],
         measure: &Measure<'_>,
-    ) -> Result<(), grana_fault::Fault> {
+    ) -> Result<(), grana_base::fault::Fault> {
         let plan = self.pass.plan;
         let dims = self.dims;
         let core_dims = super::dims_of(core);

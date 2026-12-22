@@ -1,4 +1,4 @@
-use grana_volume::{Level, Orientation};
+use grana_core::{Level, Orientation};
 use serde_json::{Map, Value, json};
 
 const VERSION_DIRECT: &str = "0.5";

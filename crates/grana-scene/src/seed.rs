@@ -1,4 +1,4 @@
-use grana_volume::Stretch;
+use grana_core::Stretch;
 
 use crate::object_set::ObjectSetId;
 

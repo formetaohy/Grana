@@ -2,11 +2,11 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use grana_exec::Cancel;
-use grana_fault::Fault;
+use grana_base::exec::Cancel;
+use grana_base::fault::Fault;
+use grana_core::Fingerprint;
 use grana_protocol::ProtocolDigest;
 use grana_report::{ComparisonReport, Quality, comparison_of};
-use grana_volume::Fingerprint;
 
 use super::discover::{DatasetEntry, WellKey};
 use super::resume;

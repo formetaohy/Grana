@@ -1,7 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
-use grana_raster::Bitmap;
-use grana_text::{Contour, Curve};
+use grana_graphics::Bitmap;
+use grana_graphics::font::{Contour, Curve};
 
 use crate::color::Color;
 use crate::geometry::{Corners, Rect};

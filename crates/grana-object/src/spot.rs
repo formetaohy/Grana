@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use grana_core::Stretch;
 use grana_geometry::{Bounds, Ellipsoid, Mesh, MeshVertex, PackedMesh};
-use grana_volume::Stretch;
 
 use crate::{IntensityTable, ObjectId, ObjectIds, Polygon};
 

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 use grana_protocol::Protocol;
 
 use super::DatasetEntry;

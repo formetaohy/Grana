@@ -1,5 +1,5 @@
+use grana_core::{CHANNEL_LIMIT, Clip, GAMMA_MAXIMUM, GAMMA_MINIMUM};
 use grana_display::{AZIMUTH_LIMIT, ELEVATION_LIMIT, Shading};
-use grana_volume::{CHANNEL_LIMIT, Clip, GAMMA_MAXIMUM, GAMMA_MINIMUM};
 
 use crate::state::ChannelState;
 use crate::validate::{SceneFault, fault};

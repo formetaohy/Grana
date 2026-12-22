@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use crate::core::FileInfo;
-use grana_volume::Extent;
+use grana_core::Extent;
 
 use crate::readout::error::Error;
 use crate::readout::open;

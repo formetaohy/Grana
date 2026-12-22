@@ -1,5 +1,5 @@
+use grana_core::{Level, Pyramid, Region};
 use grana_measure::{COLOC_BLOCK_MAX, ColocPrecision};
-use grana_volume::{Level, Pyramid, Region};
 
 use super::grid::Grid;
 use crate::work;

@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_base::sync::{Cancel, Mutex};
+use grana_core::{Calibration, Level};
 use grana_object::{LabelRaster, Shape};
 use grana_scene::{ObjectSetId, ObjectSource, Scene};
-use grana_sync::{Cancel, Mutex};
-use grana_volume::{Calibration, Level};
 
 const CACHED_FRAMES: usize = 4;
 
@@ -273,7 +273,7 @@ impl Labeling {
         };
         let visible = (0..frame.object_count())
             .map(|index| self.source.visible_object(time, index))
-            .collect::<Result<Vec<_>, grana_fault::Fault>>()?;
+            .collect::<Result<Vec<_>, grana_base::fault::Fault>>()?;
         let held = Arc::new(FrameShape {
             shape: frame
                 .shape()

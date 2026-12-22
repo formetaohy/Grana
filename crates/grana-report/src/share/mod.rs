@@ -117,7 +117,7 @@ pub(super) fn chart_html(page: &Page, namespace: &str) -> Result<String, String>
         grana_page::canvas(page.size(), &page.marks()).map_err(|fault| fault.to_string())?;
     Ok(format!(
         "<div class=\"chart\">{}</div>\n",
-        grana_vector::write_svg_inline(&canvas, namespace)
+        grana_graphics::vector::write_svg_inline(&canvas, namespace)
     ))
 }
 
@@ -129,7 +129,7 @@ fn hero(page: &mut String, report: &Report<'_>) {
                 page,
                 "<figure class=\"preview\"><img alt=\"{}\" src=\"data:image/png;base64,{}\"></figure>",
                 escape(report::recorded_view_alt()),
-                grana_vector::encode_base64(png)
+                grana_graphics::vector::encode_base64(png)
             );
         }
         None => {

@@ -1,10 +1,10 @@
-use grana_codec::Encoder;
+use grana_base::codec::Encoder;
+use grana_core::Region;
 use grana_localization::{
     ClusterSpec, Frc, GroupStat, Groups, LocalizationDepth, LocalizationFilter,
     LocalizationGeometry, LocalizationImage, LocalizationReport, LocalizationReportParts,
     LocalizationSpec, LocalizationStack, NeNa,
 };
-use grana_volume::Region;
 
 use crate::codec::{Decode, Encode, Reader};
 use crate::project::LocalizationRecord;
@@ -291,13 +291,13 @@ fn finite(value: f32) -> Result<f32, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use grana_codec::Encoder;
+    use grana_base::codec::Encoder;
+    use grana_base::sync::Cancel;
     use grana_localization::{
         ClusterSpec, Frc, Groups, LocalizationDepth, LocalizationGeometry, LocalizationImage,
         LocalizationReport, LocalizationReportParts, LocalizationSpec, LocalizationStack,
     };
     use grana_store::SpillStore;
-    use grana_sync::Cancel;
 
     use super::*;
 

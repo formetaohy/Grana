@@ -19,8 +19,8 @@ struct Inner {
 impl Pipelines {
     pub fn new(device: &Device) -> Self {
         let info = device.adapter_info();
-        let path =
-            grana_dir::cache().map(|dir| cache_path(&dir, info.backend, info.vendor, info.device));
+        let path = grana_base::dir::cache()
+            .map(|dir| cache_path(&dir, info.backend, info.vendor, info.device));
         let cache = device
             .features()
             .contains(wgpu::Features::PIPELINE_CACHE)
@@ -66,17 +66,17 @@ impl Inner {
             return;
         };
         if let Err(error) = fs::create_dir_all(parent) {
-            grana_log::error!(target: "grana::gpu", %error, "failed to create the pipeline cache directory");
+            grana_base::error!(target: "grana::gpu", %error, "failed to create the pipeline cache directory");
             return;
         }
         let temporary = path.with_extension("tmp");
         if let Err(error) = fs::write(&temporary, &data) {
-            grana_log::error!(target: "grana::gpu", %error, "failed to write the pipeline cache");
+            grana_base::error!(target: "grana::gpu", %error, "failed to write the pipeline cache");
             return;
         }
         if let Err(error) = fs::rename(&temporary, path) {
             let _ = fs::remove_file(&temporary);
-            grana_log::error!(target: "grana::gpu", %error, "failed to persist the pipeline cache");
+            grana_base::error!(target: "grana::gpu", %error, "failed to persist the pipeline cache");
         }
     }
 }

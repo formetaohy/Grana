@@ -14,7 +14,7 @@ use crate::shader::Part;
 
 const SHADER_PARTS: &[Part] = &[
     Part::Fragment(crate::shader::COLOR),
-    Part::Fragment(grana_noise::WGSL),
+    Part::Fragment(crate::noise::WGSL),
     Part::Fragment(crate::shader::PRESENT),
 ];
 

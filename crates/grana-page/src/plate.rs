@@ -1,5 +1,5 @@
 use grana_canvas::{Align, Color, Corners, Level, Painter, Recorder, Rect, TextStyle, Theme, Vec2};
-use grana_vector::{Image, Picture};
+use grana_graphics::vector::{Image, Picture};
 
 use crate::record::Recorded;
 
@@ -79,11 +79,12 @@ impl Plate {
     pub(crate) fn page(
         &self,
         recorded: &[&Recorded],
-    ) -> Result<grana_vector::Page, grana_fault::Fault> {
-        let mut page = grana_vector::Page::new(self.size[0], self.size[1]);
+    ) -> Result<grana_graphics::vector::Page, grana_base::fault::Fault> {
+        let mut page = grana_graphics::vector::Page::new(self.size[0], self.size[1]);
         for (entry, panel) in recorded.iter().zip(&self.panels) {
             let raster = entry.raster()?;
-            let rect = grana_vector::Rect::new(panel.min.to_array(), panel.max.to_array());
+            let rect =
+                grana_graphics::vector::Rect::new(panel.min.to_array(), panel.max.to_array());
             page.push_picture(Picture::new(
                 Image::new(raster.size(), raster.pixels().to_vec()),
                 rect,

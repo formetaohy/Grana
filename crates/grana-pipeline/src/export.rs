@@ -1,16 +1,16 @@
 use std::path::{Path, PathBuf};
 
 use glam::Vec3;
-use grana_archive::{Block, Channel as WriteChannel, Fill, Format, ImageSpec};
-use grana_scene::ObjectSet;
-use grana_sync::Cancel;
-use grana_volume::{
+use grana_base::sync::Cancel;
+use grana_core::{
     Calibration, Extent, Illumination, Intensity, Level, NoData, Region, VoxelData, VoxelFormat,
     VoxelSemantics,
 };
+use grana_format::archive::{Block, Channel as WriteChannel, Fill, Format, ImageSpec};
+use grana_scene::ObjectSet;
 use grana_warp::Warps;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 use crate::channels::Channels;
 
@@ -54,9 +54,9 @@ pub struct ChannelLayer {
     pub data: Intensity,
     pub window: Intensity,
     pub background: f32,
-    pub color_table: Option<grana_volume::ColorTable>,
+    pub color_table: Option<grana_core::ColorTable>,
     pub illumination: Option<Illumination>,
-    pub appearance: Option<grana_volume::Appearance>,
+    pub appearance: Option<grana_core::Appearance>,
     pub no_data: NoData,
     pub semantics: VoxelSemantics,
 }
@@ -200,7 +200,7 @@ pub struct DatasetSpec {
     pub frames: u32,
     pub interval: f32,
     pub calibration: Calibration,
-    pub orientations: [Option<grana_volume::Orientation>; 3],
+    pub orientations: [Option<grana_core::Orientation>; 3],
     pub drift: Vec<Warps>,
     pub labels: Vec<LabelLayer>,
 }

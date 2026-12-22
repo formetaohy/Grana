@@ -238,7 +238,7 @@ fn digests_equal(left: &Page<impl Payload>, right: &Page<impl Payload>) -> bool 
     match (left.digest(), right.digest()) {
         (Ok(wanted), Ok(held)) => wanted == held,
         (Err(error), _) | (_, Err(error)) => {
-            grana_log::alert!("the stored pages cannot be compared: {error}");
+            grana_base::alert!("the stored pages cannot be compared: {error}");
             false
         }
     }

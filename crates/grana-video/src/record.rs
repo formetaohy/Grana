@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::thread::{self, JoinHandle};
 
-use grana_exec::{Cancel, Pipe, Sender};
+use grana_base::exec::{Cancel, Pipe, Sender};
 
 use crate::encoder::Encoder;
 use crate::error::Error;
@@ -174,7 +174,7 @@ fn png_frame(size: [u32; 2], rgba: &[u8]) -> Result<Vec<u8>, Error> {
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-    grana_raster::configure_png(&mut encoder);
+    grana_graphics::configure_png(&mut encoder);
     let mut writer = encoder
         .write_header()
         .map_err(|error| Error::Encode(error.to_string()))?;

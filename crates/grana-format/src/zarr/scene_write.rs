@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use grana_archive::ImageSpec;
+use crate::archive::ImageSpec;
 use serde_json::{Value, json};
 
 use crate::zarr::Error;
@@ -310,9 +310,9 @@ fn fault(path: &Path, detail: String) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grana_archive::{Block, Channel, Fill};
-    use grana_sync::Cancel;
-    use grana_volume::{
+    use crate::archive::{Block, Channel, Fill};
+    use grana_base::sync::Cancel;
+    use grana_core::{
         Calibration, Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat,
         VoxelSemantics,
     };
@@ -478,7 +478,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("grana-scene-rotation-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let basis = grana_volume::Basis::new([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+        let basis = grana_core::Basis::new([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
         let level = Level::of(Extent::new(4, 3, 2), basis);
         let levels = [level];
         let channel = Channel {

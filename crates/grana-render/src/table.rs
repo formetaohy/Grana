@@ -1,7 +1,7 @@
-use grana_gpu::Table;
-use grana_volume::{
+use grana_core::{
     CHANNEL_LIMIT, ChannelInfo, DisplayCurve, Intensity, PACK_LIMIT, PackLayout, Pyramid,
 };
+use grana_gpu::Table;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, Buffer, BufferUsages,
     CommandEncoder, Device, util::DeviceExt,
@@ -10,7 +10,7 @@ use wgpu::{
 use crate::frame::FrameData;
 use crate::layout::Layouts;
 use crate::schema::ChannelRow;
-use grana_volume::TransferFunction;
+use grana_core::TransferFunction;
 
 const RAMP_ENTRIES: usize = 1024;
 
@@ -513,7 +513,7 @@ fn channel_data(
                 if info.indexed() {
                     categorical_mask |= 1 << index;
                 }
-                if row.projection == grana_volume::Projection::Shading {
+                if row.projection == grana_core::Projection::Shading {
                     shading_mask |= 1 << index;
                 }
             }

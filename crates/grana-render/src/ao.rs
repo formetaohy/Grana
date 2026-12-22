@@ -21,7 +21,7 @@ const SHADER_PARTS: &[Part] = &[
     Part::Fragment(crate::shader::OCTAHEDRAL),
     Part::Fragment(crate::shader::GEOMETRY),
     Part::Fragment(crate::shader::SURFACE),
-    Part::Fragment(grana_noise::WGSL),
+    Part::Fragment(crate::noise::WGSL),
     Part::Fragment(crate::shader::GTAO),
 ];
 

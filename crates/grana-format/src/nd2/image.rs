@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grana_volume::{
+use grana_core::{
     Calibration, Census, ChannelInfo, Extent, Illumination, Level, Measured, Pyramid, Spacing,
     VoxelData, VoxelFormat, name_of, tint_of,
 };
@@ -596,7 +596,7 @@ impl Document {
             ranges[1].end - ranges[1].start,
             ranges[2].end - ranges[2].start,
         ];
-        let voxels = grana_volume::voxel_count(dimensions, sample).ok_or_else(|| {
+        let voxels = grana_core::voxel_count(dimensions, sample).ok_or_else(|| {
             crate::error::Error::region(
                 crate::error::Format::Nd2,
                 path,
@@ -772,7 +772,7 @@ impl Document {
             ranges[1].end - ranges[1].start,
             ranges[2].end - ranges[2].start,
         ];
-        let voxels = grana_volume::voxel_count(dimensions, sample).ok_or_else(|| {
+        let voxels = grana_core::voxel_count(dimensions, sample).ok_or_else(|| {
             crate::error::Error::region(
                 crate::error::Format::Nd2,
                 path,

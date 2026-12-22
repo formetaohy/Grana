@@ -1,4 +1,4 @@
-use grana_animation::{Animations, Keyframe, Look, Timeline};
+use grana_core::{Clip, Fingerprint, Intensity, Region, Stop, TransferFunction};
 use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::Bounds;
 use grana_measure::{ChildField, ChildMetric, ClassifierState, Grouping, Measurement, Unit};
@@ -13,6 +13,7 @@ use grana_object::{
     SpineSet, SpineStatistics, SpotEditKind, SurfaceSet, SurfaceStatistics, Track, TrackIds,
     TrackLink, TrackNode, TrackSet,
 };
+use grana_scene::animation::{Animations, Keyframe, Look, Timeline};
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
     ColorState, ColumnKey, Criteria, Curation, DerivedSpec, DistanceProfileEntry, Drift, Drifts,
@@ -20,10 +21,9 @@ use grana_scene::{
     MorphProfile, ObjectFrame, ObjectParams, Presentation, Provenance, Recipe, Registration,
     RelationState, SceneState, Seeds, SetState, TrackAnchor, TrackEdit, TrackStyle, Visibility,
 };
-use grana_volume::{Clip, Fingerprint, Intensity, Region, Stop, TransferFunction};
 use grana_warp::Warp;
 
-use grana_codec::Encoder;
+use grana_base::codec::Encoder;
 use grana_store::Payload;
 
 use crate::codec::Encode;
@@ -51,7 +51,7 @@ impl Encode for Project {
     }
 }
 
-impl Encode for grana_board::Figure {
+impl Encode for grana_figure::Figure {
     fn encode(&self, writer: &mut Encoder<'_>) {
         writer.string(&self.title);
         writer.u8(self.columns);
@@ -59,12 +59,12 @@ impl Encode for grana_board::Figure {
         for panel in &self.panels {
             writer.string(&panel.title);
             match &panel.kind {
-                grana_board::PanelKind::View { view } => {
+                grana_figure::PanelKind::View { view } => {
                     writer.u8(0);
                     writer.string(view);
                 }
-                grana_board::PanelKind::Plot => writer.u8(1),
-                grana_board::PanelKind::Comparison {
+                grana_figure::PanelKind::Plot => writer.u8(1),
+                grana_figure::PanelKind::Comparison {
                     metric,
                     axis,
                     group,
@@ -82,7 +82,7 @@ impl Encode for grana_board::Figure {
                     }
                     writer.u8(axis.index() as u8);
                 }
-                grana_board::PanelKind::Note { text } => {
+                grana_figure::PanelKind::Note { text } => {
                     writer.u8(3);
                     writer.string(text);
                 }
@@ -868,9 +868,9 @@ impl Encode for SetState {
         writer.count(self.meshes().len());
         for format in self.meshes() {
             writer.u8(match format {
-                grana_mesh::Format::Obj => 0,
-                grana_mesh::Format::Stl => 1,
-                grana_mesh::Format::Glb => 2,
+                grana_geometry::export::Format::Obj => 0,
+                grana_geometry::export::Format::Stl => 1,
+                grana_geometry::export::Format::Glb => 2,
             });
         }
         writer.count(self.track_exports().len());

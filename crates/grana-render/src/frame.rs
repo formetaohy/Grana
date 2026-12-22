@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use grana_volume::{Clip, PACK_LIMIT, Region};
+use grana_core::{Clip, PACK_LIMIT, Region};
 
 use crate::brick::BrickTable;
 use crate::shadow::ShadowSpace;

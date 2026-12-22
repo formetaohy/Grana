@@ -1,5 +1,5 @@
+use grana_core::Fingerprint;
 use grana_object::Algorithm;
-use grana_volume::Fingerprint;
 
 use crate::object_set::ObjectSet;
 

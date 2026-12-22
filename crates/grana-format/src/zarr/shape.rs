@@ -1,4 +1,4 @@
-use grana_volume::{Extent, Level};
+use grana_core::{Extent, Level};
 
 const INNER: [u32; 3] = [64, 64, 16];
 const SUBCHUNKS: [u32; 3] = [4, 4, 2];

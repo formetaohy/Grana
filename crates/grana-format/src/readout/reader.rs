@@ -3,7 +3,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use crate::core::Dataset;
-use grana_sync::{Condvar, Mutex, MutexGuard};
+use grana_base::sync::{Condvar, Mutex, MutexGuard};
 
 use crate::readout::error::Error;
 use crate::readout::open;
@@ -143,7 +143,7 @@ impl Readers {
                 self.ready.notify_one();
             }
             Err(error) => {
-                grana_log::alert!("{error}");
+                grana_base::alert!("{error}");
                 drop(handle);
             }
         }
@@ -182,7 +182,7 @@ impl Drop for Opening<'_> {
                     drop(pool);
                     self.readers.ready.notify_one();
                 }
-                Err(error) => grana_log::alert!("{error}"),
+                Err(error) => grana_base::alert!("{error}"),
             }
         }
     }
@@ -204,7 +204,7 @@ impl Drop for Slot {
     fn drop(&mut self) {
         match self.budget.release() {
             Ok(()) => {}
-            Err(error) => grana_log::alert!("{error}"),
+            Err(error) => grana_base::alert!("{error}"),
         }
     }
 }

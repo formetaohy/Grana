@@ -1,4 +1,5 @@
 mod alignment;
+pub mod animation;
 mod annotation;
 mod catalog;
 mod channel;
@@ -78,11 +79,13 @@ pub use formula::{FormulaColumn, valid_key};
 pub use frame::Frame;
 pub use grana_display::{ColorState, Coloring, Extent};
 pub use grana_measure::RelationField;
+pub use grana_measure::profile::{
+    DistanceBin, DistanceProfile, DistanceSide, DistanceStat, SampleContext,
+};
 pub use grana_object::{
     FilamentEdit, FilamentEditKind, MorphAxis, MorphSample, ObjectAnchor, SpineEdit, SpineEditKind,
     SpineKind, SpotEdit, SpotEditKind, SurfaceEdit, SurfaceEditKind,
 };
-pub use grana_profile::{DistanceBin, DistanceProfile, DistanceSide, DistanceStat, SampleContext};
 pub use job::{Job, Progress};
 pub use key::ObjectSetKey;
 pub use label_export::LabelExport;

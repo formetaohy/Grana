@@ -1,4 +1,4 @@
-use grana_volume::{NoData, VoxelData, VoxelFormat};
+use grana_core::{NoData, VoxelData, VoxelFormat};
 use zarrs::array::data_type::{
     bfloat16, bool, complex_float32, complex_float64, complex64, complex128, float16, float32,
     float64, int8, int16, int32, int64, uint8, uint16, uint32, uint64,

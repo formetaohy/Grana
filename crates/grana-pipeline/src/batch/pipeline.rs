@@ -1,21 +1,21 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use grana_animation::{Animations, Timeline};
+use grana_base::exec::Cancel;
+use grana_core::Pyramid;
 use grana_display::Camera;
-use grana_exec::Cancel;
+use grana_geometry::export::Format as MeshFormat;
 use grana_image::{Format, Image, Source};
-use grana_mesh::Format as MeshFormat;
 use grana_project::{
     Export, LocalizationRecord, NamedView, Project, Source as ProjectSource, ViewState,
 };
+use grana_scene::animation::{Animations, Timeline};
 use grana_scene::{Dataset, Measure, ObjectKind, ObjectSetId, Scene, slug};
 use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
-use grana_volume::Pyramid;
 
 use crate::stage::Stage;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 use crate::capture::{Capture, CaptureRequest, Kind as CaptureKind};
 use crate::channels::Channels;
@@ -40,7 +40,7 @@ pub(super) struct Report {
     pub(super) detail: String,
     pub(super) quality: Vec<grana_report::Quality>,
     pub(super) voxel: [f32; 3],
-    pub(super) calibration: grana_volume::Calibration,
+    pub(super) calibration: grana_core::Calibration,
     pub(super) decode: DecodeStats,
     pub(super) resumed: usize,
     pub(super) steps: usize,
@@ -82,12 +82,13 @@ pub(super) fn analyse(
         let record = super::resume::read(&work).ok_or_else(|| {
             Fault::external("the export checkpoint holds no result record".to_string())
         })?;
-        let calibration = grana_archive::calibration_of(record.calibration()).ok_or_else(|| {
-            Fault::external(format!(
-                "the export checkpoint names the unknown calibration {}",
-                record.calibration()
-            ))
-        })?;
+        let calibration =
+            grana_format::archive::calibration_of(record.calibration()).ok_or_else(|| {
+                Fault::external(format!(
+                    "the export checkpoint names the unknown calibration {}",
+                    record.calibration()
+                ))
+            })?;
         let report = Report {
             objects: record.objects(),
             detail: record.detail().to_string(),
@@ -585,7 +586,7 @@ fn measure_stage(
         figure
             .panels
             .iter()
-            .any(|panel| matches!(panel.kind, grana_board::PanelKind::Plot))
+            .any(|panel| matches!(panel.kind, grana_figure::PanelKind::Plot))
     });
     let keys = grana_report::keys(
         &scene
@@ -855,7 +856,7 @@ fn measure_stage(
         detail: detail.join("; "),
         quality,
         voxel: scene.dataset.voxel_size().to_array(),
-        calibration: grana_archive::calibration_name(scene.dataset.pyramid().calibration())
+        calibration: grana_format::archive::calibration_name(scene.dataset.pyramid().calibration())
             .to_string(),
         figure_plot,
     };
@@ -1025,7 +1026,7 @@ fn export_stage(
         .figure()
         .filter(|figure| !figure.panels.is_empty())
         .cloned();
-    let panel_size = figure.as_ref().map(grana_board::panel_size);
+    let panel_size = figure.as_ref().map(grana_figure::panel_size);
     let mut figure_views = Vec::new();
     let mut figure_legends = Vec::new();
     let figure_plotted = summary.figure_plot;
@@ -1098,9 +1099,9 @@ fn export_stage(
                         name: view_name.clone(),
                         file,
                         world_per_point,
-                        physical: scene.space() == grana_volume::Space::Physical,
+                        physical: scene.space() == grana_core::Space::Physical,
                     });
-                    grana_board::merge_legends(&mut figure_legends, grana_board::legends(scene)?);
+                    grana_figure::merge_legends(&mut figure_legends, grana_figure::legends(scene)?);
                 }
             }
             scene
@@ -1253,12 +1254,13 @@ fn export_stage(
         detail: error.to_string(),
     })?;
     write(&work.join(RESULT), &record)?;
-    let calibration = grana_archive::calibration_of(&summary.calibration).ok_or_else(|| {
-        Fault::external(format!(
-            "the measure checkpoint names the unknown calibration {}",
-            summary.calibration
-        ))
-    })?;
+    let calibration =
+        grana_format::archive::calibration_of(&summary.calibration).ok_or_else(|| {
+            Fault::external(format!(
+                "the measure checkpoint names the unknown calibration {}",
+                summary.calibration
+            ))
+        })?;
     Ok(Report {
         objects: summary.objects,
         detail: summary.detail.clone(),
@@ -1476,7 +1478,7 @@ fn superres_artifact(
 
 fn dataset_artifacts(
     folder: &Path,
-    cancel: &grana_exec::Cancel,
+    cancel: &grana_base::exec::Cancel,
 ) -> Result<Vec<super::resume::Artifact>, Fault> {
     let read = std::fs::read_dir(folder).map_err(|error| Fault::Read {
         path: folder.display().to_string(),
@@ -1591,7 +1593,7 @@ fn write_track_exports(
     protocol: &Protocol,
     folder: &Path,
     image: &Path,
-    cancel: &grana_sync::Cancel,
+    cancel: &grana_base::sync::Cancel,
 ) -> Result<(), Fault> {
     for (index, spec) in protocol.sets().iter().enumerate() {
         if spec.track_exports().is_empty() {

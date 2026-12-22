@@ -1,10 +1,10 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 
 use grana_scene::Registration;
 use grana_warp::Warp;
 
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub struct FiducialChannel {
     channel: usize,

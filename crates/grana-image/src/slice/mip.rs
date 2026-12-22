@@ -1,4 +1,4 @@
-use grana_volume::{NoData, Reduction, VoxelData, VoxelSemantics, VoxelValue};
+use grana_core::{NoData, Reduction, VoxelData, VoxelSemantics, VoxelValue};
 
 use crate::slice::Plane;
 use crate::slice::store::mix;

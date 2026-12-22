@@ -86,71 +86,42 @@ datasketches = { version = "0.7", default-features = false, features = ["kll"] }
 earcutr = "0.5"
 wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
 wasmtime-wasi = { version = "51" }
-grana-animation = { version = "0.3.0", path = "crates/grana-animation" }
-grana-artifact = { version = "0.3.0", path = "crates/grana-artifact" }
-grana-checkpoint = { version = "0.3.0", path = "crates/grana-checkpoint" }
-grana-archive = { version = "0.3.0", path = "crates/grana-archive" }
-grana-bench = { version = "0.3.0", path = "crates/grana-bench" }
-grana-assign = { version = "0.3.0", path = "crates/grana-assign" }
-grana-calibration = { version = "0.3.0", path = "crates/grana-calibration" }
-grana-chart = { version = "0.3.0", path = "crates/grana-chart" }
-grana-volume = { version = "0.3.0", path = "crates/grana-volume" }
-grana-object = { version = "0.3.0", path = "crates/grana-object" }
-grana-profile = { version = "0.3.0", path = "crates/grana-profile" }
-grana-gpu = { version = "0.3.0", path = "crates/grana-gpu" }
-grana-board = { version = "0.3.0", path = "crates/grana-board" }
-grana-figure = { version = "0.3.0", path = "crates/grana-figure" }
-grana-fault = { version = "0.3.0", path = "crates/grana-fault" }
-grana-offline = { version = "0.3.0", path = "crates/grana-offline" }
-grana-ome = { version = "0.3.0", path = "crates/grana-ome" }
-grana-page = { version = "0.3.0", path = "crates/grana-page" }
-grana-report = { version = "0.3.0", path = "crates/grana-report" }
-grana-cli = { version = "0.3.0", path = "crates/grana-cli" }
-grana-codec = { version = "0.3.0", path = "crates/grana-codec" }
-grana-geometry = { version = "0.3.0", path = "crates/grana-geometry" }
-grana-display = { version = "0.3.0", path = "crates/grana-display" }
-grana-dir = { version = "0.3.0", path = "crates/grana-dir" }
-grana-file = { version = "0.3.0", path = "crates/grana-file" }
-grana-log = { version = "0.3.0", path = "crates/grana-log" }
-grana-lod = { version = "0.3.0", path = "crates/grana-lod" }
-grana-scene = { version = "0.3.0", path = "crates/grana-scene" }
-grana-project = { version = "0.3.0", path = "crates/grana-project" }
-grana-protocol = { version = "0.3.0", path = "crates/grana-protocol" }
-grana-quality = { version = "0.3.0", path = "crates/grana-quality" }
-grana-query = { version = "0.3.0", path = "crates/grana-query" }
-grana-recipe = { version = "0.3.0", path = "crates/grana-recipe" }
-grana-pipeline = { version = "0.3.0", path = "crates/grana-pipeline" }
-grana-plan = { version = "0.3.0", path = "crates/grana-plan" }
-grana-raster = { version = "0.3.0", path = "crates/grana-raster" }
-grana-text = { version = "0.3.0", path = "crates/grana-text" }
-grana-vector = { version = "0.3.0", path = "crates/grana-vector" }
-grana-canvas = { version = "0.3.0", path = "crates/grana-canvas" }
-grana-exec = { version = "0.3.0", path = "crates/grana-exec" }
 grana-analysis = { version = "0.3.0", path = "crates/grana-analysis" }
-grana-localization = { version = "0.3.0", path = "crates/grana-localization" }
-grana-render = { version = "0.3.0", path = "crates/grana-render" }
+grana-artifact = { version = "0.3.0", path = "crates/grana-artifact" }
+grana-base = { version = "0.3.0", path = "crates/grana-base" }
+grana-canvas = { version = "0.3.0", path = "crates/grana-canvas" }
+grana-chart = { version = "0.3.0", path = "crates/grana-chart" }
+grana-core = { version = "0.3.0", path = "crates/grana-core" }
+grana-display = { version = "0.3.0", path = "crates/grana-display" }
+grana-figure = { version = "0.3.0", path = "crates/grana-figure" }
+grana-file = { version = "0.3.0", path = "crates/grana-file" }
 grana-format = { version = "0.3.0", path = "crates/grana-format" }
+grana-geometry = { version = "0.3.0", path = "crates/grana-geometry" }
+grana-gpu = { version = "0.3.0", path = "crates/grana-gpu" }
+grana-graphics = { version = "0.3.0", path = "crates/grana-graphics" }
 grana-image = { version = "0.3.0", path = "crates/grana-image" }
 grana-interop = { version = "0.3.0", path = "crates/grana-interop" }
-grana-net = { version = "0.3.0", path = "crates/grana-net" }
+grana-localization = { version = "0.3.0", path = "crates/grana-localization" }
 grana-measure = { version = "0.3.0", path = "crates/grana-measure" }
-grana-metric = { version = "0.3.0", path = "crates/grana-metric" }
-grana-mesh = { version = "0.3.0", path = "crates/grana-mesh" }
-grana-noise = { version = "0.3.0", path = "crates/grana-noise" }
+grana-net = { version = "0.3.0", path = "crates/grana-net" }
+grana-object = { version = "0.3.0", path = "crates/grana-object" }
+grana-offscreen = { version = "0.3.0", path = "crates/grana-offscreen" }
 grana-optics = { version = "0.3.0", path = "crates/grana-optics" }
-grana-restore = { version = "0.3.0", path = "crates/grana-restore" }
-grana-segment = { version = "0.3.0", path = "crates/grana-segment" }
-grana-workspace = { version = "0.3.0", path = "crates/grana-workspace" }
-grana-stitch = { version = "0.3.0", path = "crates/grana-stitch" }
-grana-store = { version = "0.3.0", path = "crates/grana-store" }
-grana-sync = { version = "0.3.0", path = "crates/grana-sync" }
-grana-synth = { version = "0.3.0", path = "crates/grana-synth" }
-grana-update = { version = "0.3.0", path = "crates/grana-update" }
-grana-video = { version = "0.3.0", path = "crates/grana-video" }
-grana-weight = { version = "0.3.0", path = "crates/grana-weight" }
-grana-warp = { version = "0.3.0", path = "crates/grana-warp" }
+grana-page = { version = "0.3.0", path = "crates/grana-page" }
+grana-pipeline = { version = "0.3.0", path = "crates/grana-pipeline" }
 grana-plugin-api = { version = "0.3.0", path = "crates/grana-plugin-api" }
 grana-plugin-host = { version = "0.3.0", path = "crates/grana-plugin-host" }
+grana-project = { version = "0.3.0", path = "crates/grana-project" }
+grana-protocol = { version = "0.3.0", path = "crates/grana-protocol" }
+grana-render = { version = "0.3.0", path = "crates/grana-render" }
+grana-report = { version = "0.3.0", path = "crates/grana-report" }
+grana-restore = { version = "0.3.0", path = "crates/grana-restore" }
+grana-scene = { version = "0.3.0", path = "crates/grana-scene" }
+grana-segment = { version = "0.3.0", path = "crates/grana-segment" }
+grana-stitch = { version = "0.3.0", path = "crates/grana-stitch" }
+grana-store = { version = "0.3.0", path = "crates/grana-store" }
+grana-video = { version = "0.3.0", path = "crates/grana-video" }
+grana-warp = { version = "0.3.0", path = "crates/grana-warp" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -174,8 +145,48 @@ name = "grana"
 path = "src/main.rs"
 
 [dependencies]
-grana-cli = { workspace = true }
-grana-log = { workspace = true }
+base64 = { workspace = true }
+clap = { workspace = true }
+flate2 = { workspace = true }
+glam = { workspace = true }
+grana-artifact = { workspace = true }
+grana-base = { workspace = true }
+grana-core = { workspace = true }
+grana-display = { workspace = true }
+grana-figure = { workspace = true }
+grana-file = { workspace = true }
+grana-format = { workspace = true }
+grana-gpu = { workspace = true }
+grana-graphics = { workspace = true }
+grana-image = { workspace = true }
+grana-interop = { workspace = true }
+grana-measure = { workspace = true }
+grana-net = { workspace = true }
+grana-object = { workspace = true }
+grana-offscreen = { workspace = true }
+grana-optics = { workspace = true }
+grana-pipeline = { workspace = true }
+grana-plugin-api = { workspace = true }
+grana-plugin-host = { workspace = true }
+grana-project = { workspace = true }
+grana-protocol = { workspace = true }
+grana-render = { workspace = true }
+grana-restore = { workspace = true }
+grana-scene = { workspace = true }
+grana-stitch = { workspace = true }
+grana-store = { workspace = true }
+grana-video = { workspace = true }
+grana-warp = { workspace = true }
+hmac = { workspace = true }
+percent-encoding = { workspace = true }
+semver = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+toml = { workspace = true }
+ureq = { workspace = true }
 
 [dev-dependencies]
 hdf5-pure = { workspace = true }

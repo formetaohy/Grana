@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use grana_volume::{Extent, Filter, Level, VoxelData};
+use grana_core::{Extent, Filter, Level, VoxelData};
 
 use crate::zarr::Error;
 use crate::zarr::image::GroupImage;
@@ -164,7 +164,7 @@ impl Member {
             .pyramid()
             .channels()
             .get(channel)
-            .and_then(grana_volume::ChannelInfo::no_data);
+            .and_then(grana_core::ChannelInfo::no_data);
         let filter = if self
             .image
             .pyramid()
@@ -212,7 +212,7 @@ impl Member {
                 let row = z * stride[2] + y * stride[1];
                 for x in 0..width {
                     if filter == Filter::Nearest {
-                        if let Some(at) = grana_volume::nearest_index(dims, position) {
+                        if let Some(at) = grana_core::nearest_index(dims, position) {
                             output.copy_voxel(row + x, &data, at);
                         }
                     } else if let Some(value) = data.sample(dims, position, filter, no_data) {

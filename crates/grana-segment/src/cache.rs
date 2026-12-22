@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use grana_sync::Mutex;
+use grana_base::sync::Mutex;
 
 use crate::Result;
 use crate::error::Error;
@@ -23,10 +23,10 @@ pub(crate) fn acquire(path: &Path) -> Result<Arc<Resident>> {
         && held.path == path
         && held.stamp == stamp
     {
-        grana_log::info!(target: "grana::segment", cache = "hit", "the segmentation model is already resident");
+        grana_base::info!(target: "grana::segment", cache = "hit", "the segmentation model is already resident");
         return Ok(Arc::clone(held));
     }
-    grana_log::info!(target: "grana::segment", cache = "miss", "the segmentation model is not resident");
+    grana_base::info!(target: "grana::segment", cache = "miss", "the segmentation model is not resident");
     let model = Arc::new(Model::open(path)?);
     let held = Arc::new(Resident {
         path: path.to_path_buf(),

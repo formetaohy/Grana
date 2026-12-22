@@ -1,4 +1,4 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 mod assemble;
 mod band;
 mod bits;
@@ -17,10 +17,10 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::{Intensity, Level, Pyramid, Region, VoxelData};
 use grana_object::{SurfaceSet, TopologyGeometry};
 use grana_store::SpillStore;
-use grana_volume::{Intensity, Level, Pyramid, Region, VoxelData};
 
 use crate::morphology::Element;
 use grana_object::Mask;
@@ -236,7 +236,7 @@ impl SurfaceBuilder {
             ) as u32
         });
         let kernels = grain.voxels().map(|sigma| match sigma > 0.0 {
-            true => grana_volume::gaussian(sigma, (GRAIN_SUPPORT * sigma).ceil() as usize),
+            true => grana_core::gaussian(sigma, (GRAIN_SUPPORT * sigma).ceil() as usize),
             false => vec![1.0],
         });
         let opening = crate::applied::radius(level.spacing(), params.opening())
@@ -518,8 +518,8 @@ impl SurfaceBuilder {
         if !self.restrict(roi) {
             return Ok(SurfaceScan::Empty);
         }
-        let mark = grana_log::memory::meter();
-        grana_log::memory::reset_peak();
+        let mark = grana_base::log::memory::meter();
+        grana_base::log::memory::reset_peak();
         let voxels = self
             .dims()
             .iter()
@@ -582,7 +582,7 @@ impl SurfaceBuilder {
         let pass = Pass::new(&self, limit, seeds, &distance, frame);
         let window = frame.window(frame.worker_bytes() + work::SURFACE_FRAGMENT_BYTES);
         let workers = desired.min(pass.total().max(1));
-        grana_log::info!(
+        grana_base::info!(
             target: "grana::analysis",
             level = self.level_index,
             voxels,
@@ -608,8 +608,8 @@ impl SurfaceBuilder {
                 PassOutcome::Done(topology) => *topology,
             }
         };
-        let measured = grana_log::memory::meter().since(mark);
-        grana_log::info!(
+        let measured = grana_base::log::memory::meter().since(mark);
+        grana_base::info!(
             target: "grana::analysis",
             level = self.level_index,
             tiles = total,

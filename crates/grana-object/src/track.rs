@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
-use grana_volume::Stretch;
+use grana_core::Stretch;
 
 use crate::TrackLayout;
 use crate::dynamics::Dynamics;

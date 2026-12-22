@@ -1,5 +1,5 @@
-use grana_archive::ImageSpec;
-use grana_volume::{ColorTable, Illumination, VoxelFormat};
+use crate::archive::ImageSpec;
+use grana_core::{ColorTable, Illumination, VoxelFormat};
 
 use super::tile::SIDE;
 
@@ -403,22 +403,22 @@ fn annotations(spec: &ImageSpec<'_>) -> String {
     let mut xml = String::from(
         " <StructuredAnnotations>\n  <MapAnnotation ID=\"Annotation:grana\" Namespace=\"urn:grana:archive\">\n",
     );
-    let mut entries = grana_archive::annotations(spec.levels, spec.placement, spec.calibration);
+    let mut entries = crate::archive::annotations(spec.levels, spec.placement, spec.calibration);
     let tables = spec
         .channels
         .iter()
         .map(|channel| channel.color_table)
         .collect::<Vec<_>>();
-    if let Some(text) = grana_archive::color_table_text(&tables) {
-        entries.push((grana_archive::COLOR_TABLES.to_string(), text));
+    if let Some(text) = crate::archive::color_table_text(&tables) {
+        entries.push((crate::archive::COLOR_TABLES.to_string(), text));
     }
     let appearances = spec
         .channels
         .iter()
         .map(|channel| channel.appearance)
         .collect::<Vec<_>>();
-    if let Some(text) = grana_archive::appearance_text(&appearances) {
-        entries.push((grana_archive::APPEARANCE.to_string(), text));
+    if let Some(text) = crate::archive::appearance_text(&appearances) {
+        entries.push((crate::archive::APPEARANCE.to_string(), text));
     }
     for (axis, orientation) in spec.orientations.iter().enumerate() {
         if let Some(orientation) = orientation {

@@ -21,6 +21,7 @@ mod nearest;
 mod pair;
 mod plot;
 mod points;
+pub mod profile;
 mod random;
 mod relation;
 mod sample;

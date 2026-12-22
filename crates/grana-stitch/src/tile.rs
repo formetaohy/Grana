@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grana_sync::Mutex;
+use grana_base::sync::Mutex;
 
 use grana_file::Stamp;
 use grana_image::{Image, Source};

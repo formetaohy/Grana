@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::Spacing;
 use grana_object::{
     Basin, ObjectAnchor, SampleAccumulator, SurfaceEdit, SurfaceEditKind, SurfaceSet,
     SurfaceTopology,
 };
 use grana_store::SpillStore;
-use grana_volume::Spacing;
 
 use super::cut::{self, Piece};
 

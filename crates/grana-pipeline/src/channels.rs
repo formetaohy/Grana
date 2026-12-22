@@ -6,18 +6,18 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use grana_sync::{Cancel, Mutex};
+use grana_base::sync::{Cancel, Mutex};
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::{
+    BrickCoord, BrickData, BrickGrid, ChannelInfo, ChannelSet, Extent, Intensity, Level, NoData,
+    Pyramid, VoxelData, blank_brick, pad_brick,
+};
 use grana_image::{Format, Image, Labels, Metric};
 use grana_object::Mask;
 use grana_optics::{KernelBank, Psf};
 use grana_restore::{Job as RestoreJob, Restorer};
 use grana_scene::{DerivedSpec, MaskChannel, Operation, Registration, Scene, Term};
-use grana_volume::{
-    BrickCoord, BrickData, BrickGrid, ChannelInfo, ChannelSet, Extent, Intensity, Level, NoData,
-    Pyramid, VoxelData, blank_brick, pad_brick,
-};
 use grana_warp::{Warp, Warps};
 use rayon::prelude::*;
 
@@ -362,11 +362,11 @@ impl Channels {
         &self.pyramid
     }
 
-    pub fn no_data(&self) -> Vec<Option<grana_volume::NoData>> {
+    pub fn no_data(&self) -> Vec<Option<grana_core::NoData>> {
         self.pyramid
             .channels()
             .iter()
-            .map(grana_volume::ChannelInfo::no_data)
+            .map(grana_core::ChannelInfo::no_data)
             .collect()
     }
 
@@ -913,8 +913,8 @@ impl Channels {
             .map(|channel| {
                 if !channels.contains(channel) {
                     let no_data = formats.get(channel).map_or_else(
-                        || grana_volume::NoData::zero(grana_volume::VoxelFormat::F32),
-                        grana_volume::ChannelInfo::fill,
+                        || grana_core::NoData::zero(grana_core::VoxelFormat::F32),
+                        grana_core::ChannelInfo::fill,
                     );
                     return Ok(blank_brick(no_data));
                 }

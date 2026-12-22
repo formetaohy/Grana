@@ -1,8 +1,8 @@
 use std::sync::{Arc, OnceLock};
 
+use grana_core::{Reach, Space};
 use grana_measure::{Child, Frame, FrameSource, Kind, Objects, Points, RelationRow};
 use grana_object::{IntensityTable, ObjectId, ObjectIds};
-use grana_volume::{Reach, Space};
 use grana_warp::Warps;
 
 use crate::annotation::AnnotationTag;
@@ -15,7 +15,7 @@ pub trait PointSampler: Send + Sync {
         points: &[[f32; 3]],
         reach: Reach,
         warps: &Warps,
-    ) -> Result<IntensityTable, grana_fault::Fault>;
+    ) -> Result<IntensityTable, grana_base::fault::Fault>;
 }
 
 pub struct PointsSource {
@@ -27,7 +27,7 @@ pub struct PointsSource {
     reach: Reach,
     warps: Vec<Warps>,
     entries: Vec<(Option<u32>, [f32; 3])>,
-    fault: OnceLock<grana_fault::Fault>,
+    fault: OnceLock<grana_base::fault::Fault>,
 }
 
 impl PointsSource {
@@ -59,7 +59,7 @@ impl PointsSource {
         }
     }
 
-    pub fn fault(&self) -> Option<&grana_fault::Fault> {
+    pub fn fault(&self) -> Option<&grana_base::fault::Fault> {
         self.fault.get()
     }
 
@@ -84,10 +84,12 @@ impl PointsSource {
         {
             Ok(intensities) => {
                 if intensities.channels() != self.channels.len() {
-                    let _ = self.fault.set(grana_fault::Fault::PointSamplerChannels {
-                        measured: intensities.channels(),
-                        channels: self.channels.len(),
-                    });
+                    let _ = self
+                        .fault
+                        .set(grana_base::fault::Fault::PointSamplerChannels {
+                            measured: intensities.channels(),
+                            channels: self.channels.len(),
+                        });
                     return self.unsampled();
                 }
                 Points::new(Arc::from(positions), ids, intensities)

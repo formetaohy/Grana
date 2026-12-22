@@ -1,6 +1,6 @@
+use grana_core::Fingerprint;
 use grana_object::Algorithm;
 use grana_scene::{Scene, Trace};
-use grana_volume::Fingerprint;
 use serde::{Deserialize, Serialize};
 
 use crate::ProtocolError;

@@ -1,6 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
-use grana_sync::{Mutex, MutexGuard, Poisoned};
+use grana_base::sync::{Mutex, MutexGuard, Poisoned};
 
 use wgpu::{
     Adapter, Backends, Device, DeviceDescriptor, ExperimentalFeatures, Instance,
@@ -130,7 +130,7 @@ fn poisoned(state: &mut LostState) {
             detail: detail.clone(),
         }),
     };
-    grana_log::alert!(
+    grana_base::alert!(
         "the graphics device health lock was poisoned; the device is treated as lost"
     );
 }
@@ -178,7 +178,7 @@ impl Lost {
         if state.report.is_some() {
             return;
         }
-        grana_log::error!(target: "grana::gpu", kind = ?kind, %detail, "the graphics device was lost");
+        grana_base::error!(target: "grana::gpu", kind = ?kind, %detail, "the graphics device was lost");
         state.report = Some(LostReport { kind, detail });
     }
 
@@ -234,7 +234,7 @@ pub fn persist() {
     let graphics = match held() {
         Ok(held) => held.as_ref().map(Arc::clone),
         Err(error) => {
-            grana_log::alert!("the shared graphics device lock failed: {error}");
+            grana_base::alert!("the shared graphics device lock failed: {error}");
             None
         }
     };
@@ -329,7 +329,7 @@ fn request(instance: &Instance) -> Result<Graphics, String> {
     }))
     .map_err(|error| format!("failed to create a graphics device: {error}"))?;
     let info = adapter.get_info();
-    grana_log::info!(
+    grana_base::info!(
         target: "grana::gpu",
         adapter = %info.name,
         backend = ?info.backend,

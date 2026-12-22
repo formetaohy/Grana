@@ -1,4 +1,4 @@
-use grana_volume::{ColorTable, VoxelData, VoxelFormat};
+use grana_core::{ColorTable, VoxelData, VoxelFormat};
 
 use crate::tiff::sample::{SampleFormat, SampleType};
 

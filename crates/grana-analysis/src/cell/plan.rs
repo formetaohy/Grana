@@ -1,7 +1,7 @@
 use std::ops::Range;
 
+use grana_core::{Level, Pyramid, Reach, Region};
 use grana_object::CellParams;
-use grana_volume::{Level, Pyramid, Reach, Region};
 
 use super::ridge;
 use crate::work;

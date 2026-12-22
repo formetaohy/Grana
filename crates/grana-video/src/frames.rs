@@ -221,7 +221,7 @@ pub fn encode_rgba_png_with_text(
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-        grana_raster::configure_png(&mut encoder);
+        grana_graphics::configure_png(&mut encoder);
         if let Some((key, value)) = text {
             encoder
                 .add_itxt_chunk(key.to_string(), value.to_string())

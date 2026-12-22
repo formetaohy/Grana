@@ -1,6 +1,6 @@
 use grana_object::{ClusterSpec, LocalizationSpec};
 
-use grana_volume::Stretch;
+use grana_core::Stretch;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocalizationSource {

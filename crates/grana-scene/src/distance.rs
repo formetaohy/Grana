@@ -1,4 +1,4 @@
-use grana_profile::{DistanceProfile, DistanceSide};
+use grana_measure::profile::{DistanceProfile, DistanceSide};
 
 use crate::object_set::ObjectSetId;
 use crate::scene::Scene;

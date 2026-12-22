@@ -1,5 +1,5 @@
-use grana_raster::Overlay;
-use grana_volume::Stretch;
+use grana_core::Stretch;
+use grana_graphics::Overlay;
 
 use crate::object_set::ObjectSetId;
 

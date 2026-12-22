@@ -1,4 +1,4 @@
-use grana_volume::PADDED_SIDE;
+use grana_core::PADDED_SIDE;
 
 const RUN_MINIMUM: usize = 8;
 

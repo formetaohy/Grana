@@ -1,9 +1,9 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::ops::Range;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::{Level, Pyramid, Region};
 use grana_object::{CellParams, Mask};
-use grana_volume::{Level, Pyramid, Region};
 
 use crate::schedule;
 use crate::trace::trace_halo;

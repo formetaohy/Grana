@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use glam::Vec3;
+use grana_core::Region;
 use grana_measure::{Filter, Lasso, Mask, Table};
-use grana_volume::Region;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RowSpec {

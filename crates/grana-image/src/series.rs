@@ -1,4 +1,4 @@
-use grana_volume::{Extent, Pyramid};
+use grana_core::{Extent, Pyramid};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Series {

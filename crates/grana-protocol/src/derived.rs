@@ -1,9 +1,9 @@
+use grana_core::{ChannelInfo, Intensity, Spacing};
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_scene::{
     DerivedSpec as SceneDerivedSpec, Scene, Term as SceneTerm, mask_info, mask_intensity,
     pixel_classifier_info, presence_info,
 };
-use grana_volume::{ChannelInfo, Intensity, Spacing};
 
 use crate::stage::Staged;
 use crate::{
@@ -31,7 +31,7 @@ impl Protocol {
                     )));
                 };
                 if matches!(spec, DerivedSpec::Boolean(_))
-                    && channels[at].semantics() != grana_volume::VoxelSemantics::Presence
+                    && channels[at].semantics() != grana_core::VoxelSemantics::Presence
                 {
                     return Err(ProtocolError::Invalid(format!(
                         "the boolean channel {} combines the channel {operand}, which carries no presence",
@@ -49,7 +49,7 @@ impl Protocol {
                     }
                 } else if !matches!(
                     channels[source].semantics(),
-                    grana_volume::VoxelSemantics::Presence | grana_volume::VoxelSemantics::Label
+                    grana_core::VoxelSemantics::Presence | grana_core::VoxelSemantics::Label
                 ) {
                     return Err(ProtocolError::Invalid(format!(
                         "the distance channel {} derives from the channel {}, which carries no label or mask",
@@ -68,7 +68,7 @@ impl Protocol {
                     operator_info(&median.name, median.tint, median.intensity)
                 }
                 DerivedSpec::Morphology(morphology) => {
-                    if channels[source].semantics() == grana_volume::VoxelSemantics::Presence
+                    if channels[source].semantics() == grana_core::VoxelSemantics::Presence
                         && !morphology.operator.kind().subtracts()
                     {
                         presence_info(&morphology.name, morphology.tint)
@@ -407,7 +407,7 @@ fn operator_info(name: &str, tint: [f32; 3], intensity: [f32; 2]) -> ChannelInfo
         name,
         tint,
         Intensity::new(intensity[0], intensity[1]),
-        grana_volume::VoxelFormat::F32,
+        grana_core::VoxelFormat::F32,
     )
 }
 
@@ -416,7 +416,7 @@ fn restore_info(spec: &ProtocolRestoreSpec) -> ChannelInfo {
         spec.name.clone(),
         spec.tint,
         Intensity::new(spec.intensity[0], spec.intensity[1]),
-        grana_volume::VoxelFormat::F32,
+        grana_core::VoxelFormat::F32,
     )
 }
 

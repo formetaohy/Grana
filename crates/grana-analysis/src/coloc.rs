@@ -5,8 +5,8 @@ mod test;
 
 use std::ops::Range;
 
-use grana_fault::Fault;
-use grana_volume::{Intensity, VoxelData};
+use grana_base::fault::Fault;
+use grana_core::{Intensity, VoxelData};
 
 pub use sampling::{ColocSampling, coloc_sampling};
 pub use scan::{ColocScan, ColocScanConfig};

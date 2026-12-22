@@ -1,4 +1,4 @@
-use grana_volume::VoxelFormat;
+use grana_core::VoxelFormat;
 
 use crate::mrc::Error;
 use crate::mrc::header::{Header, Mode};

@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
-use grana_volume::Level;
+use grana_core::Level;
 use serde_json::{Map, Value};
 use zarrs::array::data_type::{int8, int16, int32, int64, uint8, uint16, uint32, uint64};
 use zarrs::array::{Array, ArraySubset, DataType};

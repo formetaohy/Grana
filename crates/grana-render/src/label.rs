@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use grana_core::{ChannelInfo, Pyramid};
 use grana_geometry::Digest;
-use grana_volume::{ChannelInfo, Pyramid};
 
 pub const LABEL_LIMIT: usize = u32::MAX as usize;
 

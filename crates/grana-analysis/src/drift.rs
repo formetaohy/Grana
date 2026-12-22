@@ -2,7 +2,7 @@ use std::f32::consts::TAU;
 use std::ops::Range;
 use std::sync::Arc;
 
-use grana_volume::{Extent, NoData, Pyramid, VoxelData};
+use grana_core::{Extent, NoData, Pyramid, VoxelData};
 use grana_warp::{Grid, Warp};
 use rustfft::num_complex::Complex32 as Complex;
 use rustfft::{Fft, FftPlanner};

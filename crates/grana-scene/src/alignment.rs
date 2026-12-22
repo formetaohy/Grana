@@ -1,4 +1,4 @@
-use grana_volume::Stretch;
+use grana_core::Stretch;
 use grana_warp::{Warp, Warps};
 
 use crate::drift::Drift;

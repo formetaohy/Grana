@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_volume::Stretch;
+use grana_core::Stretch;
 
 use crate::grid::{DIGEST_BASIS, Grid, mix};
 

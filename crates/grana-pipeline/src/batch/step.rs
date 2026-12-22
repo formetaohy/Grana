@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_base::sync::Cancel;
 use grana_project::{
     ColocPatch, LabelExportPatch, LocalizationRecord, ObjectColocPatch, RelationFramePatch,
     RelationPatch, StepPatch, StepPosition, TrackPatch,
@@ -10,7 +11,6 @@ use grana_project::{
 use grana_protocol::Step;
 use grana_scene::{ObjectSetId, Scene};
 use grana_store::SpillStore;
-use grana_sync::Cancel;
 
 use super::stage::Stages;
 use crate::replay::{Position, Replay};

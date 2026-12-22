@@ -1,3 +1,7 @@
+pub mod checkpoint;
+pub mod metric;
+pub mod plan;
+
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
@@ -64,7 +68,7 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    metrics: Option<grana_metric::Metrics>,
+    metrics: Option<crate::metric::Metrics>,
     #[serde(default, rename = "file")]
     files: Vec<Entry>,
 }
@@ -78,7 +82,7 @@ impl Manifest {
         self.fingerprint.as_deref()
     }
 
-    pub fn metrics(&self) -> Option<&grana_metric::Metrics> {
+    pub fn metrics(&self) -> Option<&crate::metric::Metrics> {
         self.metrics.as_ref()
     }
 
@@ -328,7 +332,7 @@ fn record_file_with(kind: &str, file: &Path, fingerprint: Option<&str>) -> Resul
         format: FORMAT,
         kind: kind.to_string(),
         fingerprint: fingerprint.map(str::to_string),
-        metrics: Some(grana_metric::Metrics::capture()),
+        metrics: Some(crate::metric::Metrics::capture()),
         files: vec![entry],
     };
     let path = sidecar(file);
@@ -358,7 +362,7 @@ fn record_directory_with(
         format: FORMAT,
         kind: kind.to_string(),
         fingerprint: fingerprint.map(str::to_string),
-        metrics: Some(grana_metric::Metrics::capture()),
+        metrics: Some(crate::metric::Metrics::capture()),
         files,
     };
     manifest.checked(&manifest_path)?;

@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use grana_exec::Cancel;
+use grana_base::exec::Cancel;
 use grana_gpu::Readback;
 use grana_gpu::layout::{storage, uniform};
 use grana_store::Scratch;

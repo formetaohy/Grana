@@ -1,13 +1,13 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::{Intensity, Level, NoData, Region, VoxelData};
 use grana_measure::{
     COLOC_BINS_MAX, COLOC_BINS_MIN, ColocCell, ColocCost, ColocFrame, ColocJoint, ColocPair,
     ColocSample, ColocSeries, ColocSeriesInfo, ColocSignificance,
 };
-use grana_volume::{Intensity, Level, NoData, Region, VoxelData};
 
 use crate::schedule;
 use grana_object::Mask;

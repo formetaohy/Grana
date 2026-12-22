@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use glam::Vec3;
-use grana_volume::{Filter, Level, NoData, VoxelData, VoxelSemantics, VoxelValue};
+use grana_core::{Filter, Level, NoData, VoxelData, VoxelSemantics, VoxelValue};
 use grana_warp::Warp;
 
 pub(crate) enum Plan {
@@ -341,7 +341,7 @@ fn interpolate_field<T: VoxelValue>(
                 let at = index + Vec3::new(x as f32, 0.0, 0.0);
                 let offset = inverse * Vec3::from(plan.warp.sample(point.to_array()));
                 let position = (at + offset - first).to_array().map(f64::from);
-                let sampled = grana_volume::resample(data, dims, position, filter, no_data);
+                let sampled = grana_core::resample(data, dims, position, filter, no_data);
                 values.push(match sampled.filter(|value| value.is_finite()) {
                     Some(value) => T::from_f64(value),
                     None => fill,

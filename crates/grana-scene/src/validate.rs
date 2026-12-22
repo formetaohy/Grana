@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
+use grana_core::CHANNEL_LIMIT;
 use grana_measure::Grouping;
-use grana_volume::CHANNEL_LIMIT;
 
 use crate::object_set::ObjectSetId;
 use crate::state::{SceneState, SetState};
@@ -15,7 +15,7 @@ pub struct SceneShape {
 }
 
 impl SceneShape {
-    pub fn new(channels: &[grana_volume::ChannelInfo], frame_count: u32) -> Self {
+    pub fn new(channels: &[grana_core::ChannelInfo], frame_count: u32) -> Self {
         assert!(
             !channels.is_empty() && frame_count > 0,
             "a dataset holds a channel and a frame"
@@ -263,7 +263,7 @@ impl SceneState {
         }
         if self.channels().iter().any(|channel| {
             !(channel.gamma().is_finite()
-                && (grana_volume::GAMMA_MINIMUM..=grana_volume::GAMMA_MAXIMUM)
+                && (grana_core::GAMMA_MINIMUM..=grana_core::GAMMA_MAXIMUM)
                     .contains(&channel.gamma()))
         }) {
             return Err(fault("a channel gamma sits in the display gamma domain"));

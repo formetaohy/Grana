@@ -1,5 +1,5 @@
 use glam::Vec3;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 use super::Skeleton;
 use super::tree::Tree;

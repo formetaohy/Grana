@@ -1,7 +1,7 @@
 use glam::Vec3;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::{Level, Region};
 use grana_geometry::{Ellipsoid, PackedMesh};
-use grana_volume::{Level, Region};
 
 use crate::Shape;
 use crate::sweep::Triangle;

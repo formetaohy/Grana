@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use grana_checkpoint::{Checkpoint, Ledger};
+use grana_artifact::checkpoint::{Checkpoint, Ledger};
 use grana_restore::Spill;
 
 use crate::Error;
@@ -18,7 +18,7 @@ fn registration_key(time: u32) -> String {
     format!("frame-{time:04}")
 }
 
-fn checkpoint_error(error: grana_checkpoint::Error) -> Error {
+fn checkpoint_error(error: grana_artifact::checkpoint::Error) -> Error {
     Error::new(error.to_string())
 }
 
@@ -28,13 +28,13 @@ fn io_error(path: &Path, error: std::io::Error) -> Error {
 
 pub fn saved_registration(output: &Path, fingerprint: &str) -> usize {
     let directory = directory(output, "registration");
-    grana_checkpoint::peek_ledger(&directory, &directory, fingerprint)
+    grana_artifact::checkpoint::peek_ledger(&directory, &directory, fingerprint)
         .map_or(0, |report| report.saved())
 }
 
 pub fn saved_iterations(output: &Path, fingerprint: &str, channel: u32) -> Option<u32> {
     let directory = directory(output, &format!("iterations-{channel}"));
-    let report = grana_checkpoint::peek(&directory, &directory, fingerprint)?;
+    let report = grana_artifact::checkpoint::peek(&directory, &directory, fingerprint)?;
     if report.stale() {
         return None;
     }

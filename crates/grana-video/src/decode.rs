@@ -281,7 +281,7 @@ pub fn decode_frames(path: &Path) -> Result<Vec<DecodedFrame>, Error> {
                 let sample = bytes
                     .get(*offset..*offset + *size)
                     .ok_or_else(|| damaged("a movie PNG sample runs past the file"))?;
-                let raster = grana_raster::decode(sample)
+                let raster = grana_graphics::decode(sample)
                     .map_err(|error| damaged(format!("a movie PNG frame is invalid: {error}")))?;
                 if [raster.width(), raster.height()] != table.size {
                     return Err(damaged(

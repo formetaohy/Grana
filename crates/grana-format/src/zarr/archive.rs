@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use grana_archive::ImageSpec;
+use crate::archive::ImageSpec;
 
 use crate::zarr::error::Error;
 use crate::zarr::journal::Journal;

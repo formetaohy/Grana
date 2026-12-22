@@ -1,8 +1,8 @@
-use grana_board::{Axis as BoardAxis, Content, LegendItem, PanelKind};
+use grana_base::fault::Fault;
 use grana_chart::DistributionStyle;
-use grana_fault::Fault;
+use grana_core::{ORIENTATION_KEY, Space};
+use grana_figure::{Axis as BoardAxis, Content, LegendItem, PanelKind};
 use grana_page::Recorded;
-use grana_volume::{ORIENTATION_KEY, Space};
 use serde::{Deserialize, Serialize};
 
 use super::{Plan, Row, artifact};
@@ -30,7 +30,7 @@ pub(super) struct FigureView {
 }
 
 enum Built {
-    View(grana_raster::Raster, f32, Space),
+    View(grana_graphics::Raster, f32, Space),
     Chart(grana_chart::Page),
     Recorded(Recorded),
     Note,
@@ -42,7 +42,7 @@ pub(super) fn write(
     rows: &[Option<Row>],
     report: &grana_report::ComparisonReport,
     produced: &mut Vec<String>,
-) -> Result<Vec<grana_vector::Page>, Fault> {
+) -> Result<Vec<grana_graphics::vector::Page>, Fault> {
     let Some(figure) = plan.protocol.figure() else {
         return Ok(Vec::new());
     };
@@ -97,7 +97,7 @@ pub(super) fn write(
             toml::from_str::<Capture>(&text).ok()
         });
         if let Some(capture) = &capture {
-            grana_board::merge_legends(&mut legends, capture.legends.to_vec());
+            grana_figure::merge_legends(&mut legends, capture.legends.to_vec());
         }
         captures.push(capture);
     }
@@ -108,7 +108,7 @@ pub(super) fn write(
         if let (Some(folder), Some(capture)) = (&folder, capture) {
             for view in &capture.views {
                 if let Ok(Some(orientation)) =
-                    grana_raster::text(&folder.join(&view.file), ORIENTATION_KEY)
+                    grana_graphics::text(&folder.join(&view.file), ORIENTATION_KEY)
                     && !orientation.is_empty()
                     && !orientations.contains(&orientation)
                 {
@@ -131,7 +131,7 @@ pub(super) fn write(
                         .and_then(|capture| capture.views.iter().find(|held| &held.name == view))
                         .and_then(|held| {
                             let folder = folder.as_ref()?;
-                            let raster = grana_raster::read(&folder.join(&held.file)).ok()?;
+                            let raster = grana_graphics::read(&folder.join(&held.file)).ok()?;
                             let space = if held.physical {
                                 Space::Physical
                             } else {
@@ -178,7 +178,7 @@ pub(super) fn write(
                 Built::Missing(message) => Content::Unavailable(message.as_str()),
             })
             .collect::<Vec<_>>();
-        pages.push(grana_board::page(figure, &contents, &legends)?);
+        pages.push(grana_figure::page(figure, &contents, &legends)?);
     }
     if pages.is_empty() {
         return Ok(pages);
@@ -188,23 +188,23 @@ pub(super) fn write(
     } else {
         vec![(ORIENTATION_KEY.to_string(), orientations.join(" | "))]
     };
-    grana_board::write_with_metadata(
+    grana_figure::write_with_metadata(
         &plan.output.join(artifact::FIGURE_PDF),
-        grana_board::Format::Pdf,
+        grana_figure::Format::Pdf,
         &pages,
         &metadata,
     )?;
     produced.push(artifact::FIGURE_PDF.to_string());
-    grana_board::write_with_metadata(
+    grana_figure::write_with_metadata(
         &plan.output.join(artifact::FIGURE_PNG),
-        grana_board::Format::Png,
+        grana_figure::Format::Png,
         &pages[..1],
         &metadata,
     )?;
     produced.push(artifact::FIGURE_PNG.to_string());
-    grana_board::write_with_metadata(
+    grana_figure::write_with_metadata(
         &plan.output.join(artifact::FIGURE_SVG),
-        grana_board::Format::Svg,
+        grana_figure::Format::Svg,
         &pages[..1],
         &metadata,
     )?;

@@ -1,4 +1,4 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use crate::zarr::error::Error;
 use crate::zarr::metadata::{Axis, AxisKind, Dataset};
 use crate::zarr::parallel;
 use crate::zarr::shape;
-use grana_volume::{Calibration, Level};
+use grana_core::{Calibration, Level};
 
 const LABEL_LIMIT: usize = u32::MAX as usize;
 const CANCELLED: &str = "the write was cancelled";
@@ -930,7 +930,7 @@ fn label_index(directory: &Path, version: &str) -> Result<Index, String> {
 }
 
 fn spatial_chunks(
-    extent: grana_volume::Extent,
+    extent: grana_core::Extent,
     chunk: &[u64],
     x: usize,
     y: usize,
@@ -971,7 +971,7 @@ fn subchunk_shape(
     chunk
 }
 
-fn array_shape(extent: grana_volume::Extent, frames: u32, kinds: &[Kind]) -> Vec<u64> {
+fn array_shape(extent: grana_core::Extent, frames: u32, kinds: &[Kind]) -> Vec<u64> {
     let spatial = [extent.x(), extent.y(), extent.z()];
     let x = kinds.len() - 1;
     let y = kinds.len() - 2;

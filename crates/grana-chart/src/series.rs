@@ -1,7 +1,7 @@
 use glam::Vec2;
 use grana_canvas::{Align, Border, Color, Corners, Fill, Painter, Rect, TextStyle, Theme};
+use grana_measure::profile::{DistanceProfile, DistanceSide, Profile};
 use grana_measure::{NearestNeighbour, Ripley, Trend};
-use grana_profile::{DistanceProfile, DistanceSide, Profile};
 
 use crate::axis::Axis;
 use crate::chart::{HEIGHT, Heading, WIDTH};

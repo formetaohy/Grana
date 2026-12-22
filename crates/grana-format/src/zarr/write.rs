@@ -1,9 +1,9 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::path::Path;
 use std::sync::Arc;
 
-use grana_archive::{Block, Fill, Filler, ImageSpec, Written};
-use grana_volume::{Level, NoData, Placement, VoxelData, VoxelFormat, VoxelSemantics};
+use crate::archive::{Block, Fill, Filler, ImageSpec, Written};
+use grana_core::{Level, NoData, Placement, VoxelData, VoxelFormat, VoxelSemantics};
 use serde_json::{Value, json};
 use zarrs::array::codec::ZstdCodec;
 use zarrs::array::{Array, ArrayBuilder, ArrayBytes, ArraySubset, FillValue, data_type};
@@ -288,7 +288,7 @@ fn fill_level(
     let voxels = block.voxels();
     let report = progress.base;
     let total = progress.total;
-    let failure = grana_sync::Mutex::new(None::<String>);
+    let failure = grana_base::sync::Mutex::new(None::<String>);
     parallel::write_each_threads(
         plan.count(),
         progress.threads,
@@ -369,7 +369,7 @@ fn derive_level(
             1u32
         }
     });
-    let failure = grana_sync::Mutex::new(None::<String>);
+    let failure = grana_base::sync::Mutex::new(None::<String>);
     parallel::write_each_threads(
         plan.count(),
         progress.threads,
@@ -874,13 +874,13 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
     let mut attributes = serde_json::Map::new();
     attributes.insert("ome".to_string(), ome);
     attributes.insert(
-        grana_archive::ANNOTATION.to_string(),
+        crate::archive::ANNOTATION.to_string(),
         Value::Object(annotations(spec.channels, spec.calibration)),
     );
     attributes
 }
 
-pub(crate) fn omero(channels: &[grana_archive::Channel<'_>]) -> Value {
+pub(crate) fn omero(channels: &[crate::archive::Channel<'_>]) -> Value {
     let channels = channels
         .iter()
         .map(|channel| {
@@ -905,31 +905,31 @@ pub(crate) fn omero(channels: &[grana_archive::Channel<'_>]) -> Value {
 }
 
 pub(crate) fn annotations(
-    channels: &[grana_archive::Channel<'_>],
-    calibration: grana_volume::Calibration,
+    channels: &[crate::archive::Channel<'_>],
+    calibration: grana_core::Calibration,
 ) -> serde_json::Map<String, Value> {
-    let mut grana = grana_archive::annotation_values(calibration);
+    let mut grana = crate::archive::annotation_values(calibration);
     let tables = channels
         .iter()
         .map(|channel| channel.color_table)
         .collect::<Vec<_>>();
     if tables.iter().any(Option::is_some) {
         grana.insert(
-            grana_archive::COLOR_TABLES.to_string(),
-            grana_archive::color_table_values(&tables),
+            crate::archive::COLOR_TABLES.to_string(),
+            crate::archive::color_table_values(&tables),
         );
     }
     let priors = channels
         .iter()
-        .map(|channel| grana_archive::ChannelPrior {
+        .map(|channel| crate::archive::ChannelPrior {
             illumination: channel.illumination,
             background: Some(channel.background),
         })
         .collect::<Vec<_>>();
     if priors.iter().any(|prior| !prior.empty()) {
         grana.insert(
-            grana_archive::PRIOR.to_string(),
-            grana_archive::prior_values(&priors),
+            crate::archive::PRIOR.to_string(),
+            crate::archive::prior_values(&priors),
         );
     }
     let appearances = channels
@@ -938,8 +938,8 @@ pub(crate) fn annotations(
         .collect::<Vec<_>>();
     if appearances.iter().any(Option::is_some) {
         grana.insert(
-            grana_archive::APPEARANCE.to_string(),
-            grana_archive::appearance_values(&appearances),
+            crate::archive::APPEARANCE.to_string(),
+            crate::archive::appearance_values(&appearances),
         );
     }
     grana
@@ -952,8 +952,8 @@ fn tint(value: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grana_archive::Channel;
-    use grana_volume::{
+    use crate::archive::Channel;
+    use grana_core::{
         Calibration, Extent, Intensity, NoData, Orientation, Spacing, VoxelData, VoxelFormat,
     };
 
@@ -1019,7 +1019,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&path);
-        let basis = grana_volume::Basis::new([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+        let basis = grana_core::Basis::new([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
         let level = Level::of(Extent::new(4, 3, 2), basis);
         let levels = [level];
         let channel = Channel {

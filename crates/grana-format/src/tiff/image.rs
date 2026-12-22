@@ -3,12 +3,12 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use grana_volume::{
+use grana_core::{
     Calibration, Census, ChannelInfo, Extent, Illumination, Intensity, Level, Measured, NoData,
     Pyramid, Spacing, Statistics, VoxelData, VoxelFormat, VoxelSemantics, name_of, tint_of,
 };
 
-use grana_ome::{Image as OmeImage, StagePosition, TiffData};
+use crate::ome::{Image as OmeImage, StagePosition, TiffData};
 
 use crate::tiff::directory::{self, Directory};
 use crate::tiff::error::Error;
@@ -230,7 +230,7 @@ impl Image {
         )?;
         let extents = levels.iter().map(|level| level.extent).collect::<Vec<_>>();
         let lookup = |key: &str| ome.and_then(|ome| ome.annotation(key));
-        let calibration = grana_archive::calibration_from(lookup)
+        let calibration = crate::archive::calibration_from(lookup)
             .map_err(|detail| {
                 crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
             })?
@@ -250,7 +250,7 @@ impl Image {
         }
         let (pyramid_levels, placement, calibration) = match ome {
             Some(ome) => {
-                let placed = grana_archive::levels_from(lookup, &extents).map_err(|detail| {
+                let placed = crate::archive::levels_from(lookup, &extents).map_err(|detail| {
                     crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
                 })?;
                 match placed {
@@ -261,7 +261,7 @@ impl Image {
                     ),
                     None => {
                         let levels = if calibration.measured() {
-                            match grana_archive::spacings_from(lookup, &extents).map_err(
+                            match crate::archive::spacings_from(lookup, &extents).map_err(
                                 |detail| {
                                     crate::error::Error::metadata(
                                         crate::error::Format::Tiff,
@@ -278,7 +278,7 @@ impl Image {
                                 None => fallback,
                             }
                         } else {
-                            match grana_archive::relatives_from(lookup, &extents).map_err(
+                            match crate::archive::relatives_from(lookup, &extents).map_err(
                                 |detail| {
                                     crate::error::Error::metadata(
                                         crate::error::Format::Tiff,
@@ -311,14 +311,14 @@ impl Image {
             }
             None => (fallback, [0.0; 3], derived),
         };
-        let declared_tables = match lookup(grana_archive::COLOR_TABLES) {
-            Some(text) => grana_archive::color_tables_from_text(text).map_err(|detail| {
+        let declared_tables = match lookup(crate::archive::COLOR_TABLES) {
+            Some(text) => crate::archive::color_tables_from_text(text).map_err(|detail| {
                 crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
             })?,
             None => Vec::new(),
         };
-        let declared_appearances = match lookup(grana_archive::APPEARANCE) {
-            Some(text) => grana_archive::appearance_from_text(text).map_err(|detail| {
+        let declared_appearances = match lookup(crate::archive::APPEARANCE) {
+            Some(text) => crate::archive::appearance_from_text(text).map_err(|detail| {
                 crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
             })?,
             None => Vec::new(),
@@ -442,7 +442,7 @@ impl Image {
         let stored = pyramid_levels.len();
         let stamp = files.stamp();
         let orientations = [0, 1, 2].map(|axis| {
-            lookup(&format!("orientation.{axis}")).and_then(grana_volume::Orientation::from_name)
+            lookup(&format!("orientation.{axis}")).and_then(grana_core::Orientation::from_name)
         });
         Ok(Self {
             path: path.to_path_buf(),
@@ -492,7 +492,7 @@ impl Image {
         &self,
         time: u32,
         level: usize,
-        coord: grana_volume::BrickCoord,
+        coord: grana_core::BrickCoord,
     ) -> Result<Option<NoData>, Error> {
         let Some(held) = self.levels.get(level) else {
             return Ok(None);
@@ -500,7 +500,7 @@ impl Image {
         if time >= held.planes.frames() {
             return Ok(None);
         }
-        let grid = grana_volume::BrickGrid::new(held.extent);
+        let grid = grana_core::BrickGrid::new(held.extent);
         let counts = grid.counts();
         if coord.x() >= counts[0] || coord.y() >= counts[1] || coord.z() >= counts[2] {
             return Ok(None);
@@ -1168,7 +1168,7 @@ fn resolution(
 }
 
 struct Description {
-    ome: grana_ome::Metadata,
+    ome: crate::ome::Metadata,
     imagej: Option<ImageJ>,
 }
 
@@ -1186,22 +1186,22 @@ fn describe(volume: &File, path: &Path) -> Result<Description, Error> {
     Ok(Description { ome, imagej })
 }
 
-fn parse_metadata(description: Option<&str>, path: &Path) -> Result<grana_ome::Metadata, Error> {
+fn parse_metadata(description: Option<&str>, path: &Path) -> Result<crate::ome::Metadata, Error> {
     let Some(text) = description else {
-        return Ok(grana_ome::Metadata {
+        return Ok(crate::ome::Metadata {
             images: Vec::new(),
             binary_only: false,
             uuid: None,
         });
     };
     if !text.trim_start().starts_with('<') {
-        return Ok(grana_ome::Metadata {
+        return Ok(crate::ome::Metadata {
             images: Vec::new(),
             binary_only: false,
             uuid: None,
         });
     }
-    grana_ome::parse(text)
+    crate::ome::parse(text)
         .map_err(|detail| crate::error::Error::metadata(crate::error::Format::Tiff, path, detail))
 }
 
@@ -1320,13 +1320,12 @@ fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<V
         request.z.end - request.z.start,
     ];
     let height = dimensions[1];
-    let count = grana_volume::voxel_count(dimensions, level.format.bytes()).ok_or_else(|| {
-        Error::Region {
+    let count =
+        grana_core::voxel_count(dimensions, level.format.bytes()).ok_or_else(|| Error::Region {
             format: crate::error::Format::Tiff,
             path: PathBuf::new(),
             detail: "the region exceeds the voxel budget".to_string(),
-        }
-    })?;
+        })?;
     let mut data = VoxelData::filled(NoData::zero(level.format), count);
     let mut scratch = Scratch::default();
     for z in request.z.clone() {

@@ -1,6 +1,9 @@
+#[cfg(feature = "lzw")]
 use weezl::BitOrder;
+#[cfg(feature = "lzw")]
 use weezl::decode::Decoder;
 
+#[cfg(feature = "lzw")]
 pub(crate) fn decode(input: &[u8], expected: usize, kind: &str) -> Result<Vec<u8>, String> {
     use weezl::LzwStatus;
     let mut decoder = Decoder::with_tiff_size_switch(BitOrder::Msb, 8);
@@ -44,4 +47,9 @@ pub(crate) fn decode(input: &[u8], expected: usize, kind: &str) -> Result<Vec<u8
     }
     decoded.truncate(filled);
     Ok(decoded)
+}
+
+#[cfg(not(feature = "lzw"))]
+pub(crate) fn decode(_input: &[u8], _expected: usize, _kind: &str) -> Result<Vec<u8>, String> {
+    Err("the lzw feature is not compiled".to_string())
 }

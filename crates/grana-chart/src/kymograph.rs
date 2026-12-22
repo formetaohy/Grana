@@ -1,6 +1,6 @@
 use glam::Vec2;
 use grana_canvas::{Align, Color, Corners, Mark, Painter, Rect, Theme};
-use grana_profile::Kymograph;
+use grana_measure::profile::Kymograph;
 
 use crate::axis::Axis;
 use crate::chart::{HEIGHT, Heading, WIDTH, heading};

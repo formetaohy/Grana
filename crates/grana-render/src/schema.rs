@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use crate::label::Labels;
 use crate::splat::Splats;
+use grana_core::{Projection, TransferFunction};
 use grana_display::{Material, Shading};
 use grana_geometry::PackedMesh;
-use grana_volume::{Projection, TransferFunction};
 
 pub use grana_geometry::Digest;
 
@@ -146,10 +146,10 @@ pub struct ChannelRow {
     pub(crate) visible: bool,
     pub(crate) opacity: f32,
     pub(crate) projection: Projection,
-    pub(crate) intensity: grana_volume::Intensity,
+    pub(crate) intensity: grana_core::Intensity,
     pub(crate) gamma: f32,
     pub(crate) equalized: bool,
-    pub(crate) histogram: Option<std::sync::Arc<grana_volume::Histogram>>,
+    pub(crate) histogram: Option<std::sync::Arc<grana_core::Histogram>>,
     pub(crate) transfer: TransferFunction,
     pub(crate) transfer_digest: u64,
     pub(crate) labels: Option<Labels>,
@@ -159,10 +159,10 @@ pub struct ChannelRowParts {
     pub visible: bool,
     pub opacity: f32,
     pub projection: Projection,
-    pub intensity: grana_volume::Intensity,
+    pub intensity: grana_core::Intensity,
     pub gamma: f32,
     pub equalized: bool,
-    pub histogram: Option<std::sync::Arc<grana_volume::Histogram>>,
+    pub histogram: Option<std::sync::Arc<grana_core::Histogram>>,
     pub transfer: TransferFunction,
     pub transfer_digest: u64,
     pub labels: Option<Labels>,

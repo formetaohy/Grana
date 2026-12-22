@@ -60,8 +60,8 @@ pub(crate) fn constants_shader() -> String {
     format!(
         "const LEVEL_LIMIT: u32 = {}u;\nconst PACK: u32 = {}u;\nconst CHANNEL_LIMIT: u32 = {}u;\nconst PACK_LIMIT: u32 = CHANNEL_LIMIT;",
         crate::window::LEVEL_LIMIT,
-        grana_volume::PACK as u32,
-        grana_volume::CHANNEL_LIMIT as u32,
+        grana_core::PACK as u32,
+        grana_core::CHANNEL_LIMIT as u32,
     )
 }
 
@@ -96,8 +96,8 @@ impl Joiner {
 }
 
 pub(crate) fn assemble(parts: &[Part]) -> String {
-    let lod = grana_volume::lod_shader();
-    let occupancy = grana_volume::occupancy_shader();
+    let lod = grana_core::lod_shader();
+    let occupancy = grana_core::occupancy_shader();
     let mut joiner = Joiner {
         source: String::new(),
         joined: false,

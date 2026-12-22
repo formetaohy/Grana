@@ -1,7 +1,7 @@
 use grana_chart::DistributionStyle;
+use grana_core::Space;
 use grana_measure::Unit;
 use grana_scene::MorphProfile;
-use grana_volume::Space;
 
 const PRECISION: usize = 6;
 

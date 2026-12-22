@@ -2,9 +2,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use grana_base::sync::Cancel;
+use grana_core::Fingerprint;
 use grana_image::Source;
-use grana_sync::Cancel;
-use grana_volume::Fingerprint;
 
 use crate::Error;
 

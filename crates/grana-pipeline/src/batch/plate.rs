@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use grana_board::{PlateCell, PlateField, PlateLayout, PlateSheet, plan_plate};
-use grana_fault::Fault;
-use grana_raster::Raster;
+use grana_base::fault::Fault;
+use grana_core::Space;
+use grana_figure::{PlateCell, PlateField, PlateLayout, PlateSheet, plan_plate};
+use grana_graphics::Raster;
 use grana_report::{PlatePage, PlatePanel, PlateSample};
-use grana_volume::Space;
 use serde::{Deserialize, Serialize};
 
 use super::pipeline::capture_files;
@@ -62,7 +62,7 @@ impl PlateReportOptions {
 
 pub(super) struct Built {
     pub panels: Vec<PlatePanel>,
-    pub pages: Vec<grana_vector::Page>,
+    pub pages: Vec<grana_graphics::vector::Page>,
 }
 
 struct Thumbnails<'a> {
@@ -99,7 +99,7 @@ impl<'a> Thumbnails<'a> {
                 if !path.is_file() {
                     continue;
                 }
-                let raster = grana_raster::read(&path).map_err(|error| Fault::Read {
+                let raster = grana_graphics::read(&path).map_err(|error| Fault::Read {
                     path: path.display().to_string(),
                     detail: error.to_string(),
                 })?;
@@ -113,7 +113,7 @@ impl<'a> Thumbnails<'a> {
 }
 
 fn write_png(path: &Path, raster: &Raster) -> Result<(), Fault> {
-    let bytes = grana_raster::encode(raster).map_err(|error| Fault::Write {
+    let bytes = grana_graphics::encode(raster).map_err(|error| Fault::Write {
         path: path.display().to_string(),
         detail: error.to_string(),
     })?;
@@ -339,11 +339,11 @@ pub(super) fn build(
             cells,
             legends: Vec::new(),
             footer,
-            scale: grana_board::Scale::default(),
+            scale: grana_figure::Scale::default(),
         };
-        let overview = grana_board::plate_page(&sheet)?;
+        let overview = grana_figure::plate_page(&sheet)?;
         let overview_raster = grana_page::rasterize(&overview)?;
-        let overview_png = grana_raster::encode(&overview_raster)
+        let overview_png = grana_graphics::encode(&overview_raster)
             .map_err(|error| Fault::external(error.to_string()))?;
         let artifact = match ordinal {
             0 => super::artifact::PLATE_OVERVIEW.to_string(),
@@ -444,9 +444,9 @@ pub(super) fn build(
                 cells: detail_cells,
                 legends: Vec::new(),
                 footer: Vec::new(),
-                scale: grana_board::Scale::default(),
+                scale: grana_figure::Scale::default(),
             };
-            pages.push(grana_board::plate_page(&sheet)?);
+            pages.push(grana_figure::plate_page(&sheet)?);
         }
         panels.push(PlatePanel {
             name,

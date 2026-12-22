@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use grana_volume::Extent;
+use grana_core::Extent;
 use serde_json::{Map, Value};
 use zarrs::storage::{Bytes, StoreKey};
 
@@ -193,7 +193,7 @@ fn listed(root: &Root) -> Result<Vec<String>, Error> {
     Ok(paths)
 }
 
-fn images(root: &Root) -> Result<Option<Vec<grana_ome::Image>>, Error> {
+fn images(root: &Root) -> Result<Option<Vec<crate::ome::Image>>, Error> {
     let Some(bytes) = read(root, OME_METADATA)? else {
         return Ok(None);
     };
@@ -201,7 +201,7 @@ fn images(root: &Root) -> Result<Option<Vec<grana_ome::Image>>, Error> {
         path: root.tag(OME_METADATA),
         detail: format!("the OME metadata is not valid UTF-8: {error}"),
     })?;
-    let described = grana_ome::parse(text).map_err(|detail| Error::Metadata {
+    let described = crate::ome::parse(text).map_err(|detail| Error::Metadata {
         path: root.tag(OME_METADATA),
         detail,
     })?;
@@ -221,7 +221,7 @@ fn images(root: &Root) -> Result<Option<Vec<grana_ome::Image>>, Error> {
     Ok(Some(images))
 }
 
-fn outline_of(image: &grana_ome::Image) -> Option<Outline> {
+fn outline_of(image: &crate::ome::Image) -> Option<Outline> {
     let extent = Extent::checked(
         positive(image.size_x?)?,
         positive(image.size_y?)?,

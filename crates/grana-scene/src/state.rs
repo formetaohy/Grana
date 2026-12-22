@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
+use grana_core::{
+    CalibrationOrigin, ChannelInfo, Clip, Intensity, Projection, Region, TransferFunction,
+};
 use grana_display::Shading;
 use grana_measure::{Grouping, ObjectColoc};
 use grana_object::{ObjectIds, RelationFrame, TrackSet};
-use grana_volume::{
-    CalibrationOrigin, ChannelInfo, Clip, Intensity, Projection, Region, TransferFunction,
-};
 
 use crate::alignment::Alignment;
 use crate::annotation::AnnotationState;
@@ -380,7 +380,7 @@ pub struct SetState {
     localization: Option<LocalizationSource>,
     alignment: Alignment,
     detection_mask: Option<u64>,
-    meshes: Vec<grana_mesh::Format>,
+    meshes: Vec<grana_geometry::export::Format>,
     track_exports: Vec<crate::TrackExport>,
     spatialdata: bool,
     seeds: Seeds,
@@ -421,7 +421,7 @@ pub struct SetStateParts {
     pub localization: Option<LocalizationSource>,
     pub alignment: Alignment,
     pub detection_mask: Option<u64>,
-    pub meshes: Vec<grana_mesh::Format>,
+    pub meshes: Vec<grana_geometry::export::Format>,
     pub track_exports: Vec<crate::TrackExport>,
     pub spatialdata: bool,
     pub seeds: Seeds,
@@ -620,7 +620,7 @@ impl SetState {
         self.detection_mask
     }
 
-    pub fn meshes(&self) -> &[grana_mesh::Format] {
+    pub fn meshes(&self) -> &[grana_geometry::export::Format] {
         &self.meshes
     }
 

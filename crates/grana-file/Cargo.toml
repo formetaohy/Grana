@@ -8,8 +8,8 @@ repository.workspace = true
 
 [dependencies]
 fs4 = { workspace = true }
-grana-sync = { workspace = true }
-grana-volume = { workspace = true }
+grana-base = { workspace = true }
+grana-core = { workspace = true }
 sha2 = { workspace = true }
 rayon = { workspace = true }
 

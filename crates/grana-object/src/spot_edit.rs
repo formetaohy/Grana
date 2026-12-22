@@ -1,4 +1,4 @@
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 use crate::ObjectAnchor;
 

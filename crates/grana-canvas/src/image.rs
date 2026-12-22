@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use grana_raster::Bitmap;
+use grana_graphics::Bitmap;
 use wgpu::{
     Device, Extent3d, FilterMode, Queue, Sampler, SamplerDescriptor, Texture, TextureDescriptor,
     TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,

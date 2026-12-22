@@ -131,13 +131,13 @@ impl Validation {
     }
 }
 
-pub fn calibration_name(calibration: grana_volume::Calibration) -> &'static str {
+pub fn calibration_name(calibration: grana_core::Calibration) -> &'static str {
     match calibration {
-        grana_volume::Calibration::Recorded => "recorded",
-        grana_volume::Calibration::Inferred => "inferred",
-        grana_volume::Calibration::Assumed => "assumed",
-        grana_volume::Calibration::Declared => "declared",
-        grana_volume::Calibration::Uncalibrated => "uncalibrated",
+        grana_core::Calibration::Recorded => "recorded",
+        grana_core::Calibration::Inferred => "inferred",
+        grana_core::Calibration::Assumed => "assumed",
+        grana_core::Calibration::Declared => "declared",
+        grana_core::Calibration::Uncalibrated => "uncalibrated",
     }
 }
 
@@ -163,7 +163,7 @@ impl ImageSummary {
             extent: [0; 3],
             spacing: [0.0; 3],
             orientation: [None; 3],
-            calibration: calibration_name(grana_volume::Calibration::Uncalibrated),
+            calibration: calibration_name(grana_core::Calibration::Uncalibrated),
             frame_interval: 0.0,
             channels: 0,
             frames: 0,
@@ -236,7 +236,7 @@ fn summarize(image: &Image, tag: &str) -> Result<ImageSummary, Error> {
     }
     let orientation = pyramid
         .orientations()
-        .map(|value| value.map(grana_volume::Orientation::name));
+        .map(|value| value.map(grana_core::Orientation::name));
     if image.name().trim().is_empty() {
         return Err(Error::Metadata {
             path: tag.to_string(),
@@ -476,10 +476,10 @@ fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::archive::{Block, Channel, Fill, ImageSpec};
     use crate::zarr::write_image;
-    use grana_archive::{Block, Channel, Fill, ImageSpec};
-    use grana_sync::Cancel;
-    use grana_volume::{
+    use grana_base::sync::Cancel;
+    use grana_core::{
         Calibration, Extent, Intensity, Level, NoData, Orientation, Spacing, VoxelData,
         VoxelFormat, VoxelSemantics,
     };

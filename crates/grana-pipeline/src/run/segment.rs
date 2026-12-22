@@ -1,16 +1,16 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::ops::Range;
 
+use grana_core::{Level, Region};
 use grana_object::{Mask, ObjectIdSource, Roi};
 use grana_scene::{Drifts, ObjectFrame, SegmentParams};
 use grana_segment::{Segmenter, Settings, Volume};
-use grana_volume::{Level, Region};
 
 use crate::channels::Channels;
 use crate::event::Event;
 use crate::run::domain::Domain;
 use crate::run::labelled;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 mod prompt;
 
@@ -60,9 +60,9 @@ pub(super) fn segmenter(
         params.minimum_volume(),
     )
     .map_err(|error| Fault::external(error.to_string()))?;
-    let path = match grana_weight::weights(cancel) {
+    let path = match grana_segment::weight::weights(cancel) {
         Ok(path) => path,
-        Err(grana_weight::Error::Cancelled) => return Ok(None),
+        Err(grana_segment::weight::Error::Cancelled) => return Ok(None),
         Err(error) => return Err(Fault::external(error.to_string())),
     };
     let segmenter =

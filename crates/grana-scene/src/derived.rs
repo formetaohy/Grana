@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use grana_sync::{Mutex, MutexGuard};
+use grana_base::sync::{Mutex, MutexGuard};
 
-use grana_object::{Mask, rasterize};
-use grana_optics::Psf;
-use grana_volume::{
+use grana_core::{
     ChannelInfo, Extent, Intensity, Level, NoData, Spacing, Statistics, Stretch, VoxelFormat,
     VoxelSemantics,
 };
+use grana_object::{Mask, rasterize};
+use grana_optics::Psf;
 
 use crate::mask::MaskGate;
 use crate::object_set::ObjectSetId;
@@ -657,7 +657,7 @@ impl PixelStroke {
         class: PixelStrokeClass,
         radius: f32,
         points: Vec<[f32; 3]>,
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         Self::build(frame, class, false, radius, points)
     }
 
@@ -666,7 +666,7 @@ impl PixelStroke {
         class: PixelStrokeClass,
         radius: f32,
         points: Vec<[f32; 3]>,
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         Self::build(frame, class, true, radius, points)
     }
 
@@ -676,26 +676,26 @@ impl PixelStroke {
         correction: bool,
         radius: f32,
         points: Vec<[f32; 3]>,
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         if !(radius.is_finite() && radius > 0.0) {
-            return Err(grana_fault::Fault::BrushRadius);
+            return Err(grana_base::fault::Fault::BrushRadius);
         }
         if points.is_empty() {
-            return Err(grana_fault::Fault::BrushPoints);
+            return Err(grana_base::fault::Fault::BrushPoints);
         }
         if points.len() > PIXEL_STROKE_LIMIT {
-            return Err(grana_fault::Fault::PixelStrokeLimit {
+            return Err(grana_base::fault::Fault::PixelStrokeLimit {
                 limit: PIXEL_STROKE_LIMIT,
                 points: points.len(),
             });
         }
         if points.iter().flatten().any(|value| !value.is_finite()) {
-            return Err(grana_fault::Fault::PixelStrokeFinite);
+            return Err(grana_base::fault::Fault::PixelStrokeFinite);
         }
         if let PixelStrokeClass::Class(code) = class
             && code as usize >= PIXEL_CLASS_LIMIT
         {
-            return Err(grana_fault::Fault::PixelClasses);
+            return Err(grana_base::fault::Fault::PixelClasses);
         }
         Ok(Self {
             frame,
@@ -774,7 +774,7 @@ impl PixelModel {
         features: usize,
         classes: usize,
         state: PixelModelState,
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         let PixelModelState {
             mean,
             scale,
@@ -792,7 +792,7 @@ impl PixelModel {
             || bias.len() != classes
             || counts.len() != classes
         {
-            return Err(grana_fault::Fault::PixelWeights);
+            return Err(grana_base::fault::Fault::PixelWeights);
         }
         if !mean
             .iter()
@@ -801,13 +801,13 @@ impl PixelModel {
             .chain(&bias)
             .all(|value| value.is_finite())
         {
-            return Err(grana_fault::Fault::PixelFinite);
+            return Err(grana_base::fault::Fault::PixelFinite);
         }
         if scale.iter().any(|value| *value <= 0.0) {
-            return Err(grana_fault::Fault::PixelPositiveScale);
+            return Err(grana_base::fault::Fault::PixelPositiveScale);
         }
         if !accuracy.is_finite() {
-            return Err(grana_fault::Fault::PixelAccuracy);
+            return Err(grana_base::fault::Fault::PixelAccuracy);
         }
         Ok(Self {
             mean,
@@ -824,7 +824,7 @@ impl PixelModel {
         classes: usize,
         samples: &[Vec<f64>],
         labels: &[usize],
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         let weights = vec![1.0; labels.len()];
         Self::fit_incremental(features, classes, samples, labels, &weights, None)
     }
@@ -836,7 +836,7 @@ impl PixelModel {
         labels: &[usize],
         weights: &[f64],
         prior: Option<&Self>,
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         let mut counts = vec![0usize; classes];
         for label in labels {
             if *label < classes {
@@ -857,7 +857,7 @@ impl PixelModel {
             weights,
             prior.as_ref(),
         )
-        .ok_or(grana_fault::Fault::PixelSamples {
+        .ok_or(grana_base::fault::Fault::PixelSamples {
             minimum: if prior.is_some() { 1 } else { 2 },
             classes,
             rows: labels.len(),
@@ -955,19 +955,19 @@ impl PixelClassifierSpec {
         target: usize,
         strokes: Vec<PixelStroke>,
         model: Option<PixelModel>,
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         if channels.is_empty() {
-            return Err(grana_fault::Fault::PixelFeatures);
+            return Err(grana_base::fault::Fault::PixelFeatures);
         }
         for (index, channel) in channels.iter().enumerate() {
             if channels[..index].contains(channel) {
-                return Err(grana_fault::Fault::PixelFeatureRepeat);
+                return Err(grana_base::fault::Fault::PixelFeatureRepeat);
             }
         }
         if let Some(sigma) = sigma
             && !(sigma.is_finite() && sigma > 0.0)
         {
-            return Err(grana_fault::Fault::PixelSmoothSigma);
+            return Err(grana_base::fault::Fault::PixelSmoothSigma);
         }
         if classes.len() < 2
             || classes.len() > PIXEL_CLASS_LIMIT
@@ -977,10 +977,10 @@ impl PixelClassifierSpec {
                 .enumerate()
                 .any(|(index, name)| classes[..index].contains(name))
         {
-            return Err(grana_fault::Fault::PixelClasses);
+            return Err(grana_base::fault::Fault::PixelClasses);
         }
         if target >= classes.len() {
-            return Err(grana_fault::Fault::PixelClasses);
+            return Err(grana_base::fault::Fault::PixelClasses);
         }
         if strokes.iter().any(|stroke| {
             stroke
@@ -988,7 +988,7 @@ impl PixelClassifierSpec {
                 .class()
                 .is_some_and(|code| code as usize >= classes.len())
         }) {
-            return Err(grana_fault::Fault::PixelClasses);
+            return Err(grana_base::fault::Fault::PixelClasses);
         }
         let spec = Self {
             channels,
@@ -1006,7 +1006,7 @@ impl PixelClassifierSpec {
                     .iter()
                     .any(|row| row.len() != spec.feature_count()))
         {
-            return Err(grana_fault::Fault::PixelWeights);
+            return Err(grana_base::fault::Fault::PixelWeights);
         }
         Ok(spec)
     }
@@ -1054,7 +1054,7 @@ impl PixelClassifierSpec {
         })
     }
 
-    pub fn with_output(&self, output: PixelOutput) -> Result<Self, grana_fault::Fault> {
+    pub fn with_output(&self, output: PixelOutput) -> Result<Self, grana_base::fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
@@ -1067,7 +1067,10 @@ impl PixelClassifierSpec {
         Ok(next)
     }
 
-    pub fn with_strokes(&self, strokes: Vec<PixelStroke>) -> Result<Self, grana_fault::Fault> {
+    pub fn with_strokes(
+        &self,
+        strokes: Vec<PixelStroke>,
+    ) -> Result<Self, grana_base::fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
@@ -1080,7 +1083,7 @@ impl PixelClassifierSpec {
         Ok(next)
     }
 
-    pub fn with_channels(&self, channels: Vec<usize>) -> Result<Self, grana_fault::Fault> {
+    pub fn with_channels(&self, channels: Vec<usize>) -> Result<Self, grana_base::fault::Fault> {
         let mut next = Self::new(
             channels,
             self.sigma,
@@ -1093,7 +1096,7 @@ impl PixelClassifierSpec {
         Ok(next)
     }
 
-    pub fn with_sigma(&self, sigma: Option<f32>) -> Result<Self, grana_fault::Fault> {
+    pub fn with_sigma(&self, sigma: Option<f32>) -> Result<Self, grana_base::fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             sigma,
@@ -1110,7 +1113,7 @@ impl PixelClassifierSpec {
         &self,
         classes: Vec<String>,
         target: usize,
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
@@ -1130,7 +1133,7 @@ impl PixelClassifierSpec {
             .collect()
     }
 
-    pub fn with_target(&self, target: usize) -> Result<Self, grana_fault::Fault> {
+    pub fn with_target(&self, target: usize) -> Result<Self, grana_base::fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
@@ -1143,7 +1146,7 @@ impl PixelClassifierSpec {
         Ok(next)
     }
 
-    pub fn with_model(&self, model: Option<PixelModel>) -> Result<Self, grana_fault::Fault> {
+    pub fn with_model(&self, model: Option<PixelModel>) -> Result<Self, grana_base::fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
@@ -2002,23 +2005,22 @@ impl Derived {
 pub fn derived_infos(
     specs: &[DerivedSpec],
     base: &[ChannelInfo],
-) -> Result<Vec<ChannelInfo>, grana_fault::Fault> {
+) -> Result<Vec<ChannelInfo>, grana_base::fault::Fault> {
     let mut channels = base.to_vec();
     let mut infos = Vec::with_capacity(specs.len());
     for spec in specs {
-        let source =
-            channels
-                .get(spec.source())
-                .ok_or_else(|| grana_fault::Fault::DerivedReadsMissing {
-                    name: spec.name().to_string(),
-                })?;
+        let source = channels.get(spec.source()).ok_or_else(|| {
+            grana_base::fault::Fault::DerivedReadsMissing {
+                name: spec.name().to_string(),
+            }
+        })?;
         if let Some(operand) = spec
             .operation()
             .operands()
             .into_iter()
             .find(|operand| *operand >= channels.len())
         {
-            return Err(grana_fault::Fault::DerivedOperandMissing {
+            return Err(grana_base::fault::Fault::DerivedOperandMissing {
                 name: spec.name().to_string(),
                 operand,
             });
@@ -2106,7 +2108,7 @@ impl MaskChannel {
     fn bound(&self) -> MutexGuard<'_, Bound> {
         self.bound.lock_or_reset(|bound| {
             bound.stamp = bound.stamp.wrapping_add(1);
-            grana_log::alert!("the mask binding lock was poisoned; the binding is refreshed");
+            grana_base::alert!("the mask binding lock was poisoned; the binding is refreshed");
         })
     }
 
@@ -2135,12 +2137,12 @@ impl MaskChannel {
         true
     }
 
-    pub fn mask(&self, time: u32, level: Level) -> Result<Arc<Mask>, grana_fault::Fault> {
+    pub fn mask(&self, time: u32, level: Level) -> Result<Arc<Mask>, grana_base::fault::Fault> {
         let (gate, radius, stamp) = {
             let held = self
                 .bound
                 .lock()
-                .map_err(|_| grana_fault::Fault::InternalFault {
+                .map_err(|_| grana_base::fault::Fault::InternalFault {
                     subject: "the mask channel".to_string(),
                     detail: "the mask binding lock was poisoned".to_string(),
                 })?;

@@ -222,7 +222,7 @@ pub fn nearest_caption(nearest: &NearestNeighbour, target: Option<&str>) -> Stri
     }
 }
 
-pub fn enrichment_caption(enrichment: &Enrichment, space: grana_volume::Space) -> String {
+pub fn enrichment_caption(enrichment: &Enrichment, space: grana_core::Space) -> String {
     let summary = measure::enrichment_summary(
         enrichment.classes().len(),
         &format!(

@@ -1,4 +1,4 @@
-use grana_volume::{Calibration, Orientation, Spacing, VoxelFormat, name_of, tint_of};
+use grana_core::{Calibration, Orientation, Spacing, VoxelFormat, name_of, tint_of};
 
 use crate::dicom::parse::{Element, Fragment, Value, collect, find, float, floats, number, text};
 

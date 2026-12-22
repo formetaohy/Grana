@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::copy as wording;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 use grana_report::copy as report;
 use grana_report::{BatchRecord, BatchReport, ComparisonReport};
 

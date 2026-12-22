@@ -1,8 +1,8 @@
 use std::path::Path;
 
+use grana_base::sync::Cancel;
+use grana_core::Calibration;
 use grana_store::{SPILL_BUDGET, SpillStore};
-use grana_sync::Cancel;
-use grana_volume::Calibration;
 
 use crate::error::Error;
 use crate::project::{Project, Source, is_project};
@@ -211,13 +211,13 @@ fn summarize(project: &Project) -> Result<Validation, String> {
 mod tests {
     use super::*;
     use crate::project::{Export, ViewState};
-    use grana_animation::Timeline;
-    use grana_display::Camera;
-    use grana_scene::{Dataset, Measure, Scene};
-    use grana_volume::{
+    use grana_core::{
         ChannelInfo, Extent, Fingerprint, Intensity, Level, Pyramid, Spacing, Statistics,
         VoxelFormat,
     };
+    use grana_display::Camera;
+    use grana_scene::animation::Timeline;
+    use grana_scene::{Dataset, Measure, Scene};
 
     #[test]
     fn project_validation_round_trips_shape_calibration_and_fingerprint() {

@@ -1,8 +1,8 @@
+use grana_core::{ChannelInfo, Spacing};
 use grana_measure::ColocSettings;
 use grana_object::TrackParams;
 use grana_object::{FilamentParams, Threshold};
 use grana_scene::{ObjectKind, ObjectParams};
-use grana_volume::{ChannelInfo, Spacing};
 
 use crate::{
     ChannelSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, Protocol, ProtocolError, SetSpec,

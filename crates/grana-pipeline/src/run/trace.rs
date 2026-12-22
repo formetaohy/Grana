@@ -1,10 +1,11 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::ops::Range;
 use std::sync::Arc;
 
 use grana_analysis::{
     CLOSE_HALO, CUBE, CubeSet, PAD, TraceBand, TraceVoxel, Tracer, close_slab, offset, trace_halo,
 };
+use grana_core::{Level, NoData, VoxelData, VoxelValue};
 use grana_geometry::{Bounds, SurfaceShape};
 use grana_object::{
     IntensityTable, ObjectId, ObjectIds, Occupancy, SampleAccumulator, SampleStatistics,
@@ -12,12 +13,11 @@ use grana_object::{
 };
 use grana_scene::Drifts;
 use grana_store::SpillStore;
-use grana_volume::{Level, NoData, VoxelData, VoxelValue};
 use rayon::prelude::*;
 
 use crate::channels::Channels;
 use crate::surface::occupancy;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub enum SurfaceEvent {
     Progress { done: usize, total: usize },

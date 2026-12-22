@@ -1,7 +1,7 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 
 use grana_analysis::{Delivery, Run, ordered};
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub(crate) enum Notice<T> {
     Progress {

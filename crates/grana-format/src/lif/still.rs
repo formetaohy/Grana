@@ -40,11 +40,18 @@ pub(crate) fn probe(
                 info.bit_depth as usize / 8,
             )
         }),
+        #[cfg(feature = "jpeg")]
         StillFormat::Jpeg => {
             let bytes = read_file(path, document)?;
             let info = jpeg_info(&bytes, path, document)?;
             Ok((info.width, info.height, info.components, 1))
         }
+        #[cfg(not(feature = "jpeg"))]
+        StillFormat::Jpeg => Err(fault(
+            document,
+            path,
+            "the jpeg feature is not compiled".to_string(),
+        )),
         StillFormat::Bmp => {
             let header = bmp_header(path, document)?;
             Ok((header.width, header.height, header.components, 1))
@@ -59,6 +66,7 @@ pub(crate) fn decode(
 ) -> Result<StillImage, Error> {
     match format {
         StillFormat::Png => png_decode(path, document),
+        #[cfg(feature = "jpeg")]
         StillFormat::Jpeg => {
             let bytes = read_file(path, document)?;
             let info = jpeg_info(&bytes, path, document)?;
@@ -79,6 +87,12 @@ pub(crate) fn decode(
                 data: pixels,
             })
         }
+        #[cfg(not(feature = "jpeg"))]
+        StillFormat::Jpeg => Err(fault(
+            document,
+            path,
+            "the jpeg feature is not compiled".to_string(),
+        )),
         StillFormat::Bmp => bmp_decode(path, document),
     }
 }
@@ -87,12 +101,14 @@ fn read_file(path: &Path, document: &Path) -> Result<Vec<u8>, Error> {
     std::fs::read(path).map_err(|error| fault(document, path, error.to_string()))
 }
 
+#[cfg(feature = "jpeg")]
 struct JpegInfo {
     width: u32,
     height: u32,
     components: usize,
 }
 
+#[cfg(feature = "jpeg")]
 fn jpeg_info(bytes: &[u8], path: &Path, document: &Path) -> Result<JpegInfo, Error> {
     let mut decoder = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(bytes));
     decoder.decode_headers().map_err(|error| {

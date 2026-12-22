@@ -6,8 +6,8 @@ pub use spill::Spill;
 
 use std::sync::OnceLock;
 
+use grana_base::sync::Mutex;
 use grana_optics::KernelBank;
-use grana_sync::Mutex;
 
 pub trait JointSource {
     fn read(&self, origin: [u32; 3], dims: [u32; 3]) -> Result<Vec<f32>, String>;
@@ -351,7 +351,7 @@ impl Restorer {
         bank: &KernelBank,
         first_plane: u32,
         iterations: u32,
-        cancel: &grana_exec::Cancel,
+        cancel: &grana_base::exec::Cancel,
     ) -> Result<Vec<f32>, String> {
         let jobs = [Job {
             dims,
@@ -369,7 +369,7 @@ impl Restorer {
         &self,
         bank: &KernelBank,
         jobs: &[Job<'_>],
-        cancel: &grana_exec::Cancel,
+        cancel: &grana_base::exec::Cancel,
     ) -> Result<Vec<Vec<f32>>, String> {
         for job in jobs {
             assert!(
@@ -422,7 +422,7 @@ impl Restorer {
         views: &[JointView<'_>],
         params: JointParams,
         sink: JointSink<'_>,
-        cancel: &grana_exec::Cancel,
+        cancel: &grana_base::exec::Cancel,
     ) -> Result<JointOutcome, String> {
         assert!(
             (1..=1000).contains(&params.iterations),

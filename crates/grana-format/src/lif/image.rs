@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use grana_volume::{Census, ChannelInfo, Extent, Level, Pyramid, VoxelData};
+use grana_core::{Census, ChannelInfo, Extent, Level, Pyramid, VoxelData};
 
 use crate::lif::Error;
 use crate::lif::container::{Container, Kind};
@@ -541,7 +541,7 @@ impl Document {
             ranges[2].end - ranges[2].start,
         ];
         let out_bps = geometry.fmt.format.bytes();
-        let voxels = grana_volume::voxel_count(dimensions, out_bps).ok_or_else(|| {
+        let voxels = grana_core::voxel_count(dimensions, out_bps).ok_or_else(|| {
             crate::error::Error::region(
                 crate::error::Format::Lif,
                 &self.path,
@@ -1325,7 +1325,7 @@ fn frames_source(
                 pyramid.channel_count() == 1
                     && (pyramid.channels()[0].format() == geometry.fmt.format
                         || (geometry.fmt.half
-                            && pyramid.channels()[0].format() == grana_volume::VoxelFormat::U16))
+                            && pyramid.channels()[0].format() == grana_core::VoxelFormat::U16))
             };
             if extent.x() != geometry.sx || extent.y() != geometry.sy || !channels_ok {
                 return Err(crate::error::Error::metadata(

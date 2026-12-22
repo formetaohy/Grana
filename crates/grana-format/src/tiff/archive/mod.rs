@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use grana_archive::{Fill, Filler, ImageSpec, Written};
+use crate::archive::{Fill, Filler, ImageSpec, Written};
 use rayon::prelude::*;
 
 use crate::tiff::Error;
@@ -25,7 +25,7 @@ pub fn write_archive(path: &Path, spec: &mut ImageSpec<'_>) -> Result<Written, c
     spec.check();
     if matches!(
         spec.sample,
-        grana_volume::VoxelFormat::U64 | grana_volume::VoxelFormat::I64
+        grana_core::VoxelFormat::U64 | grana_core::VoxelFormat::I64
     ) {
         return Err(crate::error::Error::write(
             crate::error::Format::Tiff,
@@ -222,7 +222,7 @@ fn align(at: u64) -> u64 {
     at.div_ceil(ALIGN) * ALIGN
 }
 
-fn planned(planes: u64, per_plane: u64, levels: usize, sample: grana_volume::VoxelFormat) -> u64 {
+fn planned(planes: u64, per_plane: u64, levels: usize, sample: grana_core::VoxelFormat) -> u64 {
     let tile =
         u64::from(SIDE) * u64::from(SIDE) * sample.bytes() as u64 + TILE_OVERHEAD + POINTER_BYTES;
     planes * (per_plane * tile + (levels as u64 + 1) * PAGE_OVERHEAD) + METADATA_OVERHEAD
@@ -236,7 +236,7 @@ fn pack(values: &[u64]) -> Vec<u8> {
     bytes
 }
 
-fn batch_tiles(sample: grana_volume::VoxelFormat) -> usize {
+fn batch_tiles(sample: grana_core::VoxelFormat) -> usize {
     let raw = (SIDE as usize).pow(2) * sample.bytes();
     (BATCH_BYTES / raw).clamp(1, BATCH_LIMIT)
 }
@@ -286,7 +286,7 @@ impl Sink {
         &mut self,
         request: &Request,
         info: LevelInfo,
-        sample: grana_volume::VoxelFormat,
+        sample: grana_core::VoxelFormat,
         fill: &Filler<'_>,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<(Vec<u8>, Vec<u8>), Error> {
@@ -352,9 +352,9 @@ impl Sink {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grana_archive::{Block, Channel};
-    use grana_sync::Cancel;
-    use grana_volume::{
+    use crate::archive::{Block, Channel};
+    use grana_base::sync::Cancel;
+    use grana_core::{
         Calibration, Extent, Intensity, Level, NoData, Orientation, Spacing, VoxelData,
         VoxelFormat, VoxelSemantics,
     };
@@ -391,7 +391,7 @@ mod tests {
             Some(Orientation::InferiorToSuperior),
         ];
         let display = "convention=neurological; view=slice; axes=0:R/L,1:A/P,2:I/S; left=R; right=L; up=S; down=I";
-        let metadata = [(grana_archive::DISPLAY_ORIENTATION, display)];
+        let metadata = [(crate::archive::DISPLAY_ORIENTATION, display)];
         let cancel = Cancel::new();
         let fill = |block: Block| -> Result<VoxelData, String> {
             Ok(VoxelData::U16(vec![1; block.voxels()]))
@@ -420,7 +420,7 @@ mod tests {
         let image = crate::tiff::Image::open(&path, 0).unwrap();
         assert_eq!(image.pyramid().orientations(), orientations);
         assert_eq!(
-            image.annotation(grana_archive::DISPLAY_ORIENTATION),
+            image.annotation(crate::archive::DISPLAY_ORIENTATION),
             Some(display)
         );
         std::fs::remove_file(&path).unwrap();

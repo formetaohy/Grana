@@ -9,19 +9,16 @@ repository.workspace = true
 [dependencies]
 bytemuck = { workspace = true }
 glam = { workspace = true }
+grana-base = { workspace = true }
+grana-core = { workspace = true }
 grana-display = { workspace = true }
 grana-geometry = { workspace = true }
 grana-gpu = { workspace = true }
-grana-log = { workspace = true }
-grana-noise = { workspace = true }
-grana-sync = { workspace = true }
-grana-volume = { workspace = true }
 half = { workspace = true }
 rayon = { workspace = true }
 wgpu = { workspace = true }
 
 [dev-dependencies]
-grana-archive = { workspace = true }
 grana-format = { workspace = true }
 grana-image = { workspace = true }
 grana-object = { workspace = true }

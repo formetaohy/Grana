@@ -1,5 +1,5 @@
-use grana_sync::Mutex;
-use grana_volume::Fingerprint;
+use grana_base::sync::Mutex;
+use grana_core::Fingerprint;
 
 use crate::slice::mix;
 
@@ -36,10 +36,10 @@ impl IdentityCell {
         *self.held()
     }
 
-    fn held(&self) -> grana_sync::MutexGuard<'_, Option<Fingerprint>> {
+    fn held(&self) -> grana_base::sync::MutexGuard<'_, Option<Fingerprint>> {
         self.published.lock_or_reset(|held| {
             *held = None;
-            grana_log::alert!(
+            grana_base::alert!(
                 "the dataset identity was reset after its lock was poisoned, so the full fingerprint is unpublished"
             );
         })

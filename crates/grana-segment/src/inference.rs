@@ -60,7 +60,7 @@ impl Segmenter {
     pub fn segment(
         &self,
         input: VolumeInput<'_>,
-        cancel: &grana_sync::Cancel,
+        cancel: &grana_base::sync::Cancel,
         progress: &mut dyn FnMut(usize),
     ) -> Result<Volume> {
         if let Some(report) = grana_gpu::health() {
@@ -81,7 +81,7 @@ impl Segmenter {
                 ));
             } else {
                 if let Err(predicted) = &caught {
-                    grana_log::error!(
+                    grana_base::error!(
                         target: "grana::segment",
                         "the segmentation also panicked during inference: {}",
                         crate::device::describe(predicted.as_ref())
@@ -110,7 +110,7 @@ impl Segmenter {
     fn run(
         &self,
         input: VolumeInput<'_>,
-        cancel: &grana_sync::Cancel,
+        cancel: &grana_base::sync::Cancel,
         progress: &mut dyn FnMut(usize),
     ) -> Result<Volume> {
         let VolumeInput {
@@ -189,7 +189,7 @@ impl Segmenter {
             labels[index * area..(index + 1) * area].copy_from_slice(&plane_labels);
             progress(index + 1);
             if index == 0 {
-                grana_log::info!(
+                grana_base::info!(
                     target: "grana::segment",
                     normalize_ms,
                     first_plane_ms = millis(started),
@@ -223,7 +223,7 @@ impl Segmenter {
         plane: &[f32],
         width: u32,
         height: u32,
-        cancel: &grana_sync::Cancel,
+        cancel: &grana_base::sync::Cancel,
     ) -> Result<Prediction> {
         let width = width as usize;
         let height = height as usize;

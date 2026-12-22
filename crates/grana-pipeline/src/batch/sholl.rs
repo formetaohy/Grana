@@ -1,9 +1,9 @@
 use std::path::Path;
 
+use grana_base::fault::Fault;
 use grana_chart::{
     Axis, Curve, CurvePoint, DistributionStyle, Heading, Page, SeriesChart, SeriesPage,
 };
-use grana_fault::Fault;
 use grana_measure::Unit;
 use grana_scene::{ObjectKind, ObjectSet, Scene};
 

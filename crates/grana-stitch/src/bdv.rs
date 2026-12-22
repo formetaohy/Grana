@@ -1,9 +1,9 @@
 use std::path::Path;
 
+use grana_core::{Extent, Spacing};
 use grana_format::bdv::SpimData;
 use grana_image::Source;
 use grana_optics::Psf;
-use grana_volume::{Extent, Spacing};
 
 use crate::{Channel, Dataset, Error, View};
 

@@ -1,10 +1,10 @@
 use std::ops::Range;
 
 use grana_analysis::{LabelBuilder, LabelSlab, trace_halo};
+use grana_base::sync::Cancel;
+use grana_core::{Level, NoData, VoxelData};
 use grana_object::SurfaceSet;
 use grana_scene::Drifts;
-use grana_sync::Cancel;
-use grana_volume::{Level, NoData, VoxelData};
 
 use crate::channels::Channels;
 
@@ -67,7 +67,9 @@ pub(super) struct Labelled<'a> {
     pub(super) cancel: &'a Cancel,
 }
 
-pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, grana_fault::Fault> {
+pub(super) fn surfaces(
+    labelled: Labelled<'_>,
+) -> Result<Option<SurfaceSet>, grana_base::fault::Fault> {
     let Labelled {
         reader,
         time,
@@ -110,7 +112,7 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, gra
             data.push(
                 reader
                     .read_region(time, level, channel, &extent, &warps, cancel)
-                    .map_err(grana_fault::Fault::from)?,
+                    .map_err(grana_base::fault::Fault::from)?,
             );
         }
         builder.push(

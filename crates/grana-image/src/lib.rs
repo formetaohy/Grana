@@ -11,6 +11,7 @@ mod region;
 mod series;
 mod slice;
 mod source;
+pub mod synth;
 
 pub use error::Error;
 pub use fingerprint::FINGERPRINT_COVERAGE;

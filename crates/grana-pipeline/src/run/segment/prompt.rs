@@ -1,9 +1,9 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 
-use grana_volume::Level;
+use grana_core::Level;
 
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 use super::Slicer;
 

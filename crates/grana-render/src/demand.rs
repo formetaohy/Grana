@@ -1,6 +1,6 @@
 use glam::Vec3;
+use grana_core::{BrickGrid, LodMeter, Pyramid, Region};
 use grana_display::Camera;
-use grana_volume::{BrickGrid, LodMeter, Pyramid, Region};
 
 use crate::planner;
 use crate::window::Window;

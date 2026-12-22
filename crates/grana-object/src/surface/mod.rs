@@ -3,11 +3,11 @@ mod topology;
 
 use std::sync::{Arc, Weak};
 
-use grana_codec::Encoder;
+use grana_base::codec::Encoder;
+use grana_core::Stretch;
+use grana_geometry::lod::{ClusterLod, LodMesh, LodView, SharedLod, worth};
 use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe, SurfaceShape};
-use grana_lod::{ClusterLod, LodMesh, LodView, SharedLod, worth};
 use grana_store::SpillStore;
-use grana_volume::Stretch;
 
 use crate::{IntensityTable, ObjectId, ObjectIds};
 
@@ -566,9 +566,8 @@ impl SurfaceSet {
         if worth(&base) && self.lod.begin() {
             let source = Arc::clone(&base);
             let lod = Arc::downgrade(&self.lod);
-            let submitted = grana_exec::Executor::lane(grana_exec::Role::Compute).submit_with(
-                grana_exec::Priority::Background,
-                move |cancel| {
+            let submitted = grana_base::exec::Executor::lane(grana_base::exec::Role::Compute)
+                .submit_with(grana_base::exec::Priority::Background, move |cancel| {
                     let mut guard = BuildGuard {
                         lod: Weak::clone(&lod),
                         committed: false,
@@ -593,8 +592,7 @@ impl SurfaceSet {
                             }
                         }
                     }
-                },
-            );
+                });
             match submitted {
                 Ok(job) => self.lod.watch(job),
                 Err(fault) => self.lod.fail(fault.to_string()),

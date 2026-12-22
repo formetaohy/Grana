@@ -9,7 +9,7 @@ mod tile;
 
 #[cfg(test)]
 #[global_allocator]
-static ALLOCATOR: grana_log::memory::Track = grana_log::memory::Track;
+static ALLOCATOR: grana_base::log::memory::Track = grana_base::log::memory::Track;
 
 pub use bdv::{load, load_bdv};
 pub use compute::{saved_iterations, saved_registration};

@@ -1,11 +1,11 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 
 use grana_analysis::localization::{ClusterSpec, LocalizationFilter};
 use grana_scene::{ObjectSetId, Revision};
 
 use super::localization_window::LocalizationWindow;
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub struct LocalizationClusterRequest {
     set: ObjectSetId,

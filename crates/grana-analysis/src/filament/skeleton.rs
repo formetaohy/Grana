@@ -144,7 +144,7 @@ fn thin_volume(mask: &mut [u8], grid: &Grid) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grana_volume::{Extent, Level, Spacing};
+    use grana_core::{Extent, Level, Spacing};
 
     fn grid(width: u32, height: u32) -> Grid {
         let padded = [width + 2, height + 2, 3];

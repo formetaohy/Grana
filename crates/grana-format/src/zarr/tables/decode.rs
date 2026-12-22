@@ -1671,8 +1671,8 @@ fn cells(origin: &str, array: &Array<dyn ReadableStorageTraits>) -> Result<Vec<C
     Ok(numbers(&data).into_iter().map(Cell::Number).collect())
 }
 
-fn numbers(data: &grana_volume::VoxelData) -> Vec<f64> {
-    use grana_volume::VoxelData;
+fn numbers(data: &grana_core::VoxelData) -> Vec<f64> {
+    use grana_core::VoxelData;
     match data {
         VoxelData::U8(values) => values.iter().map(|value| f64::from(*value)).collect(),
         VoxelData::U16(values) => values.iter().map(|value| f64::from(*value)).collect(),

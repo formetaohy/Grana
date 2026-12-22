@@ -16,7 +16,7 @@ pub(crate) fn build(manifest_path: &Path) -> Result<PathBuf, PluginError> {
         return Ok(manifest_path.to_path_buf());
     }
     let manifest = Manifest::read(manifest_path)?;
-    let target = grana_dir::cache()
+    let target = grana_base::dir::cache()
         .unwrap_or_else(|| directory.join("target"))
         .join("plugin-build")
         .join(&manifest.name);

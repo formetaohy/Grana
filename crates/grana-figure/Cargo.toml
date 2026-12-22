@@ -8,14 +8,19 @@ repository.workspace = true
 
 [dependencies]
 glam = { workspace = true }
+grana-base = { workspace = true }
+grana-canvas = { workspace = true }
+grana-chart = { workspace = true }
+grana-core = { workspace = true }
 grana-display = { workspace = true }
+grana-file = { workspace = true }
 grana-geometry = { workspace = true }
-grana-fault = { workspace = true }
+grana-graphics = { workspace = true }
 grana-measure = { workspace = true }
 grana-object = { workspace = true }
+grana-page = { workspace = true }
 grana-scene = { workspace = true }
-grana-canvas = { workspace = true }
-grana-volume = { workspace = true }
+serde = { workspace = true }
 
 [lints]
 workspace = true

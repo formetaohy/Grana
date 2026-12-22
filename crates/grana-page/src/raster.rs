@@ -1,16 +1,16 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use grana_fault::Fault;
-use grana_text::{Contour, Curve};
-use grana_vector::{Cap, Item, Page, Paint, Picture, Rgba, Shape};
+use grana_base::fault::Fault;
+use grana_graphics::font::{Contour, Curve};
+use grana_graphics::vector::{Cap, Item, Page, Paint, Picture, Rgba, Shape};
 use tiny_skia::{
     Color as SkiaColor, FillRule, FilterQuality, GradientStop, LineCap as SkiaCap, LineJoin,
     LinearGradient, Mask, Path as SkiaPath, PathBuilder, Pixmap, PixmapPaint, Point, Shader,
     SpreadMode, Stroke, Transform,
 };
 
-pub fn rasterize(page: &Page) -> Result<grana_raster::Raster, Fault> {
+pub fn rasterize(page: &Page) -> Result<grana_graphics::Raster, Fault> {
     let [width, height] = page.size();
     let width = width.round().max(1.0) as u32;
     let height = height.round().max(1.0) as u32;
@@ -54,19 +54,19 @@ pub fn rasterize(page: &Page) -> Result<grana_raster::Raster, Fault> {
             ]);
         }
     }
-    Ok(grana_raster::Raster::new(width, height, pixels))
+    Ok(grana_graphics::Raster::new(width, height, pixels))
 }
 
 pub fn write(path: &Path, page: &Page) -> Result<PathBuf, Fault> {
     let raster = rasterize(page)?;
-    grana_raster::write(path, &raster).map_err(|error| Fault::Write {
+    grana_graphics::write(path, &raster).map_err(|error| Fault::Write {
         path: path.display().to_string(),
         detail: error.to_string(),
     })?;
     Ok(path.to_path_buf())
 }
 
-fn clip_mask(width: u32, height: u32, rect: grana_vector::Rect) -> Mask {
+fn clip_mask(width: u32, height: u32, rect: grana_graphics::vector::Rect) -> Mask {
     let mut mask = Mask::new(width, height).expect("a page-sized clip mask exists");
     if let Some(rect) = skia_rect(rect) {
         let path = PathBuilder::from_rect(rect);
@@ -201,7 +201,7 @@ fn skia_color(color: Rgba) -> SkiaColor {
     .unwrap_or(SkiaColor::TRANSPARENT)
 }
 
-fn skia_rect(rect: grana_vector::Rect) -> Option<tiny_skia::Rect> {
+fn skia_rect(rect: grana_graphics::vector::Rect) -> Option<tiny_skia::Rect> {
     tiny_skia::Rect::from_ltrb(rect.min[0], rect.min[1], rect.max[0], rect.max[1])
 }
 

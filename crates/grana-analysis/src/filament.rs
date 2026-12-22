@@ -11,11 +11,11 @@ pub use spine::{apply_spine_edit, detect_spines};
 
 use std::sync::Arc;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::{Intensity, Level, Pyramid, Region, VoxelData};
 use grana_geometry::Mesh;
 use grana_object::{FilamentSet, IntensityTable, ObjectIds, SampleAccumulator};
 use grana_store::SpillStore;
-use grana_volume::{Intensity, Level, Pyramid, Region, VoxelData};
 
 use crate::budget::Budget;
 use crate::channel::ChannelSet;

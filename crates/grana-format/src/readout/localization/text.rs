@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-use grana_volume::Level;
+use grana_core::Level;
 
 use super::{BLOCK, Header, Row, frame, group, narrow, normalize};
 use crate::readout::error::Error;

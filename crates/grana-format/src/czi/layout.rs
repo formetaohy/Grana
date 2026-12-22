@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::Path;
 
-use grana_volume::{Calibration, Extent, Spacing};
+use grana_core::{Calibration, Extent, Spacing};
 
 use crate::czi::Error;
 use crate::czi::directory::{Dimension, Entry, PixelType};

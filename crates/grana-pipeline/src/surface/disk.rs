@@ -52,10 +52,10 @@ impl Store {
         root: &Path,
         namespace: u64,
         geometry: u64,
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         Ok(Self {
             disk: DiskCache::open(root, DISK_BUDGET, DISK_RETAIN)
-                .map_err(|error| grana_fault::Fault::external(error.to_string()))?,
+                .map_err(|error| grana_base::fault::Fault::external(error.to_string()))?,
             namespace,
             geometry,
         })
@@ -121,7 +121,7 @@ impl Store {
         bytes.extend_from_slice(planes);
         bytes.extend_from_slice(&stored.to_le_bytes());
         if let Err(error) = self.disk.save(&self.occupancy_entry(key), &bytes) {
-            grana_log::error!(target: "grana::surface", %error, "failed to write the occupancy cache");
+            grana_base::error!(target: "grana::surface", %error, "failed to write the occupancy cache");
         }
     }
 
@@ -299,7 +299,7 @@ impl Store {
         bytes.extend_from_slice(payload);
         bytes.extend_from_slice(&stored.to_le_bytes());
         if let Err(error) = self.disk.save(&self.entry(key), &bytes) {
-            grana_log::error!(target: "grana::surface", %error, "failed to write the surface disk cache");
+            grana_base::error!(target: "grana::surface", %error, "failed to write the surface disk cache");
         }
     }
 
@@ -488,7 +488,7 @@ pub(crate) fn default_root() -> Option<PathBuf> {
         let root = PathBuf::from(value);
         return (!root.as_os_str().is_empty()).then_some(root);
     }
-    grana_dir::cache().map(|root| root.join("surface"))
+    grana_base::dir::cache().map(|root| root.join("surface"))
 }
 
 pub(crate) fn clear(root: &Path) -> std::io::Result<u64> {

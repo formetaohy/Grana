@@ -5,17 +5,17 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grana_sync::{Cancel, Mutex, RwLock, RwLockReadGuard};
+use grana_base::sync::{Cancel, Mutex, RwLock, RwLockReadGuard};
 
+use grana_core::ChannelInfo;
 use grana_geometry::{Digest, MeshGeometry, PackedMesh};
 use grana_object::{IntensityTable, ObjectId, ObjectIds, SurfaceSet, SurfaceStatistics};
 use grana_scene::{Drifts, Scene};
 use grana_store::{SPILL_BUDGET, SpillStore};
-use grana_volume::ChannelInfo;
 
 use crate::channels::Channels;
 use crate::run::{SurfaceEvent, TraceRequest, trace};
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 const RETAINED: usize = 4;
 const RETAINED_BYTES: u64 = 512 << 20;
@@ -163,7 +163,7 @@ impl Cache {
     ) -> Result<Outcome, Fault> {
         let _sole = self.tracing.lock_or_reset(|held| {
             *held = ();
-            grana_log::alert!("{}", poisoned());
+            grana_base::alert!("{}", poisoned());
         });
         if let Some(held) = self.peek(channel, time)? {
             return Ok(Outcome::Traced(Box::new(held)));
@@ -292,7 +292,7 @@ impl Cache {
         self.held.read().map_err(|_| poisoned())
     }
 
-    fn write_held(&self) -> Result<grana_sync::RwLockWriteGuard<'_, Held>, Fault> {
+    fn write_held(&self) -> Result<grana_base::sync::RwLockWriteGuard<'_, Held>, Fault> {
         self.held.write().map_err(|_| poisoned())
     }
 }
@@ -384,7 +384,7 @@ impl Held {
             let size = match surface.bytes() {
                 Ok(size) => size,
                 Err(error) => {
-                    grana_log::alert!("the surface cache cannot size an entry: {error}");
+                    grana_base::alert!("the surface cache cannot size an entry: {error}");
                     u64::MAX
                 }
             };

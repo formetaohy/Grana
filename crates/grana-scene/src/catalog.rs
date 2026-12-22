@@ -1,9 +1,9 @@
+use grana_core::Space;
 use grana_measure::{
     Aggregate, CLASS_KEY, CLASS_LABEL, ChildField, ChildMetric, ColocMetric, Column, Grouping,
     Kind, Measurement, NEIGHBOUR_LABEL, OBJECT_KEY, PROBABILITY_KEY, PROBABILITY_LABEL,
     RelationField, TrackMeasurement, Unit, channel_keys, neighbour_key,
 };
-use grana_volume::Space;
 
 use crate::external::ExternalColumn;
 use crate::formula::FormulaColumn;

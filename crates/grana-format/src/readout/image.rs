@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::core::region::{self, ResolutionLevel};
 use crate::core::{ImageInfo, PixelType, Plane, PlaneIndex};
-use grana_volume::{
+use grana_core::{
     Calibration, ChannelInfo, Extent, Illumination, Level, Measured, NoData, Pyramid, Spacing,
     VoxelData, VoxelFormat, name_of, tint_of,
 };
@@ -143,14 +143,13 @@ impl Image {
         let ranges = [x, y, z];
         self.clamp(&ranges, extent)?;
         let dimensions = std::array::from_fn(|axis| ranges[axis].end - ranges[axis].start);
-        let count =
-            grana_volume::voxel_count(dimensions, view.format.bytes()).ok_or_else(|| {
-                crate::error::Error::region(
-                    crate::error::Format::Readout,
-                    &self.path,
-                    "the requested region exceeds the voxel budget",
-                )
-            })?;
+        let count = grana_core::voxel_count(dimensions, view.format.bytes()).ok_or_else(|| {
+            crate::error::Error::region(
+                crate::error::Format::Readout,
+                &self.path,
+                "the requested region exceeds the voxel budget",
+            )
+        })?;
         let mut data = VoxelData::filled(NoData::zero(view.format), count);
         match &mut data {
             VoxelData::U8(values) => self.read_planes(time, level, view, &ranges, values)?,

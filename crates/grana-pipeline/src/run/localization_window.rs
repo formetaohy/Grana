@@ -40,7 +40,7 @@ impl LocalizationWindow {
         }
     }
 
-    pub fn of(set: &ObjectSet, frames: [u32; 2]) -> Result<Self, grana_fault::Fault> {
+    pub fn of(set: &ObjectSet, frames: [u32; 2]) -> Result<Self, grana_base::fault::Fault> {
         assert!(
             frames[0] <= frames[1] && frames[1] < set.frame_count(),
             "a localization window ranges over the frames of its object set"
@@ -64,7 +64,7 @@ impl LocalizationWindow {
                                     && !set.hidden_object(time, index),
                             )
                         })
-                        .collect::<Result<Vec<_>, grana_fault::Fault>>()?,
+                        .collect::<Result<Vec<_>, grana_base::fault::Fault>>()?,
                 ))
             } else {
                 None

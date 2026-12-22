@@ -21,21 +21,22 @@ impl FormulaColumn {
         label: impl Into<String>,
         key: impl Into<String>,
         expression: &str,
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         let label = label.into();
         if label.trim().is_empty() {
-            return Err(grana_fault::Fault::FormulaExpression {
+            return Err(grana_base::fault::Fault::FormulaExpression {
                 detail: "a formula column carries a name".to_string(),
             });
         }
         let key = key.into();
         if !valid_key(&key) {
-            return Err(grana_fault::Fault::FormulaKey { key });
+            return Err(grana_base::fault::Fault::FormulaKey { key });
         }
-        let formula =
-            Formula::parse(expression).map_err(|error| grana_fault::Fault::FormulaExpression {
+        let formula = Formula::parse(expression).map_err(|error| {
+            grana_base::fault::Fault::FormulaExpression {
                 detail: error.to_string(),
-            })?;
+            }
+        })?;
         Ok(Self {
             label,
             key,

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use grana_volume::NoData;
+use grana_core::NoData;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Read<'a> {

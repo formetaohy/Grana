@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use grana_archive::{Block, Channel as WriteChannel, Fill, ImageSpec};
-use grana_exec::Cancel;
-use grana_image::{Image, Source};
-use grana_volume::{
+use grana_base::exec::Cancel;
+use grana_core::{
     Calibration, Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat, VoxelSemantics,
 };
+use grana_format::archive::{Block, Channel as WriteChannel, Fill, ImageSpec};
+use grana_image::{Image, Source};
 
 use crate::Error;
 use crate::compute::RegistrationCheckpoint;
@@ -236,11 +236,11 @@ fn check_memory_budget(budget: Option<u64>) -> Result<Option<u64>, Error> {
     let Some(budget) = budget else {
         return Ok(None);
     };
-    let peak = grana_log::memory::meter().peak;
+    let peak = grana_base::log::memory::meter().peak;
     if peak > budget {
         return Err(Error::new(memory_detail(peak, budget)));
     }
-    let live = grana_log::memory::meter().bytes;
+    let live = grana_base::log::memory::meter().bytes;
     if live > budget {
         return Err(Error::new(memory_detail(live, budget)));
     }
@@ -295,7 +295,7 @@ fn stitch_run(
                     return Err(CANCELLED.to_string());
                 }
                 if let Some(budget) = memory_budget {
-                    let peak = grana_log::memory::meter().peak;
+                    let peak = grana_base::log::memory::meter().peak;
                     if peak > budget {
                         return Err(memory_detail(peak, budget));
                     }
@@ -318,7 +318,7 @@ fn stitch_run(
                 placement: mosaic.placement,
                 frames: mosaic.frames,
                 interval: Some(mosaic.interval),
-                sample: grana_volume::VoxelFormat::F32,
+                sample: grana_core::VoxelFormat::F32,
                 calibration: mosaic.calibration,
                 orientations: [None; 3],
                 fill: Fill::FinestLevel(&fill),
@@ -345,7 +345,7 @@ fn stitch_run(
         }
     };
     if let Some(budget) = memory_budget {
-        let peak = grana_log::memory::meter().peak;
+        let peak = grana_base::log::memory::meter().peak;
         if peak > budget {
             return Err(Error::new(memory_detail(peak, budget)));
         }
@@ -415,7 +415,8 @@ fn write_scene(
         }
         progress(Stage::Write, index, total);
         writer.set_memory(
-            memory_budget.map(|budget| budget.saturating_sub(grana_log::memory::meter().bytes)),
+            memory_budget
+                .map(|budget| budget.saturating_sub(grana_base::log::memory::meter().bytes)),
         );
         let extent = image.pyramid().level(0).extent();
         let offset = positions[index];
@@ -456,7 +457,7 @@ fn write_scene(
                 return Err(CANCELLED.to_string());
             }
             if let Some(budget) = memory_budget {
-                let peak = grana_log::memory::meter().peak;
+                let peak = grana_base::log::memory::meter().peak;
                 if peak > budget {
                     return Err(memory_detail(peak, budget));
                 }
@@ -489,7 +490,7 @@ fn write_scene(
             placement,
             frames: mosaic.frames,
             interval: Some(mosaic.interval),
-            sample: grana_volume::VoxelFormat::F32,
+            sample: grana_core::VoxelFormat::F32,
             calibration: mosaic.calibration,
             orientations: [None; 3],
             fill: Fill::FinestLevel(&fill),
@@ -510,8 +511,8 @@ fn write_scene(
     Ok((bytes, resumed))
 }
 
-fn levels_of(extent: Extent, spacing: Spacing) -> Vec<grana_volume::Level> {
-    let mut levels = vec![grana_volume::Level::new(extent, spacing)];
+fn levels_of(extent: Extent, spacing: Spacing) -> Vec<grana_core::Level> {
+    let mut levels = vec![grana_core::Level::new(extent, spacing)];
     while levels.len() < LEVEL_LIMIT {
         let coarser = levels[levels.len() - 1].coarser();
         let coarse = coarser.extent();
@@ -782,7 +783,7 @@ impl Mosaic {
         let base = self.images[0].pyramid().channels();
         (0..base.len())
             .map(|channel| {
-                let merged = |pick: fn(&grana_volume::ChannelInfo) -> Intensity| {
+                let merged = |pick: fn(&grana_core::ChannelInfo) -> Intensity| {
                     self.images
                         .iter()
                         .map(|image| pick(&image.pyramid().channels()[channel]))
@@ -794,8 +795,8 @@ impl Mosaic {
                 WriteChannel {
                     name: base[channel].name(),
                     tint: base[channel].tint(),
-                    data: merged(grana_volume::ChannelInfo::intensity),
-                    window: merged(grana_volume::ChannelInfo::display),
+                    data: merged(grana_core::ChannelInfo::intensity),
+                    window: merged(grana_core::ChannelInfo::display),
                     background: self
                         .images
                         .iter()
@@ -1067,8 +1068,8 @@ mod tests {
         .unwrap();
         let first = root.join("a.ome.zarr");
         let second = root.join("b.ome.zarr");
-        grana_synth::synthesize_file(&spec, &first).unwrap();
-        grana_synth::synthesize_file(&spec, &second).unwrap();
+        grana_image::synth::synthesize_file(&spec, &first).unwrap();
+        grana_image::synth::synthesize_file(&spec, &second).unwrap();
         let tiles = vec![
             Source::file_series(first, 0),
             Source::file_series(second, 0),

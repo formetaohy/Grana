@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use grana_core::Region;
 use grana_display::Coloring;
 use grana_measure::{ColocMetric, ColocPair, Group, channel_keys, relation_keys};
 use grana_scene::{
     Annotation, AnnotationState, ColumnKey, Criteria, FilterRange, LassoPath, MaskFilter,
     ObjectKind, ObjectSetId, ObjectSetKey, Scene,
 };
-use grana_volume::Region;
 use grana_warp::Warp;
 
 use crate::step::Step;
@@ -462,12 +462,12 @@ impl Protocol {
                 .with_visible(spec.visible());
             if let (Some(profile), Some(end)) = (spec.profile(), kind.end()) {
                 annotation.set_profile(Some(
-                    profile.profile(grana_profile::Line::new(kind.anchor(), end)),
+                    profile.profile(grana_measure::profile::Line::new(kind.anchor(), end)),
                 ));
             }
             if let (Some(kymograph), Some(end)) = (spec.kymograph(), kind.end()) {
                 annotation.set_kymograph(Some(
-                    kymograph.kymograph(grana_profile::Line::new(kind.anchor(), end)),
+                    kymograph.kymograph(grana_measure::profile::Line::new(kind.anchor(), end)),
                 ));
             }
             entries.push(annotation);
@@ -978,7 +978,7 @@ impl Builder<'_> {
                 let plan = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, grana_fault::Fault>>()
+                    .collect::<Result<Vec<_>, grana_base::fault::Fault>>()
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene
@@ -1002,7 +1002,7 @@ impl Builder<'_> {
                 let plan = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, grana_fault::Fault>>()
+                    .collect::<Result<Vec<_>, grana_base::fault::Fault>>()
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene
@@ -1026,7 +1026,7 @@ impl Builder<'_> {
                 let plan = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, grana_fault::Fault>>()
+                    .collect::<Result<Vec<_>, grana_base::fault::Fault>>()
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene
@@ -1050,7 +1050,7 @@ impl Builder<'_> {
                 let plan = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, grana_fault::Fault>>()
+                    .collect::<Result<Vec<_>, grana_base::fault::Fault>>()
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene
@@ -1074,7 +1074,7 @@ impl Builder<'_> {
                 let strokes = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, grana_fault::Fault>>()
+                    .collect::<Result<Vec<_>, grana_base::fault::Fault>>()
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene

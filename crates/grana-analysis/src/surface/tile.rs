@@ -1,7 +1,7 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::ops::{Deref, DerefMut, Range};
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 use grana_geometry::MeshVertex;
 use grana_object::SampleAccumulator;
 

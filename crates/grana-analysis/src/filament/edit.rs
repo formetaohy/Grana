@@ -1,11 +1,11 @@
 use glam::Vec3;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::Spacing;
 use grana_geometry::{Ball, Bounds, Union};
 use grana_object::{
     FilamentEdit, FilamentEditKind, FilamentSet, FilamentStatistics, FilamentTopology,
     ObjectAnchor, Skeleton,
 };
-use grana_volume::Spacing;
 
 pub fn apply(set: &FilamentSet, edit: &FilamentEdit, voxel: Spacing) -> Result<FilamentSet, Fault> {
     if edit.kind() == FilamentEditKind::Draw && edit.object().is_none() {

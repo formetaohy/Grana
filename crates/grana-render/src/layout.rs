@@ -9,7 +9,7 @@ use wgpu::{
     ShaderStages, TextureSampleType, TextureViewDimension,
 };
 
-use grana_volume::PACK_LIMIT;
+use grana_core::PACK_LIMIT;
 
 pub(crate) struct Layouts {
     pub scene: BindGroupLayout,

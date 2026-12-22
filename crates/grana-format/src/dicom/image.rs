@@ -2,8 +2,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use grana_core::{Calibration, Census, ChannelInfo, Extent, Level, Pyramid, Spacing, VoxelData};
 use grana_store::Pages;
-use grana_volume::{Calibration, Census, ChannelInfo, Extent, Level, Pyramid, Spacing, VoxelData};
 
 use crate::dicom::FORMAT_ID;
 use crate::dicom::frame;
@@ -935,7 +935,7 @@ impl VoxelReader<'_> {
             ranges[2].end - ranges[2].start,
         ];
         let bytes_per_sample = self.header.bytes_per_sample;
-        let voxels = grana_volume::voxel_count(dimensions, bytes_per_sample).ok_or_else(|| {
+        let voxels = grana_core::voxel_count(dimensions, bytes_per_sample).ok_or_else(|| {
             Error::region(
                 Format::Dicom,
                 self.location,
@@ -992,7 +992,7 @@ impl VoxelReader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grana_volume::Orientation;
+    use grana_core::Orientation;
 
     fn element(group: u16, tag: u16, vr: [u8; 2], value: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();

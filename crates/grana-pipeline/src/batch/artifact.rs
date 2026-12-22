@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub(super) const SUMMARY_CSV: &str = "summary.csv";
 

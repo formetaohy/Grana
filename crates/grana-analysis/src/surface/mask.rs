@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_fault::Fault;
-use grana_sync::Cancel;
+use grana_base::fault::Fault;
+use grana_base::sync::Cancel;
 
 use crate::local::{BLOCK, Field, admits};
 use crate::morphology;

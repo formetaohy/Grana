@@ -22,8 +22,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::stage::Stage;
-use grana_exec::{Cancel, Pipe, Poll, Sender};
-use grana_fault::Fault;
+use grana_base::exec::{Cancel, Pipe, Poll, Sender};
+use grana_base::fault::Fault;
 use grana_protocol::{Protocol, ProtocolDigest};
 
 use crate::capture::Capture;
@@ -148,7 +148,7 @@ pub struct Plan {
 
 impl Plan {
     pub fn fingerprint(&self, cancel: &Cancel) -> Result<String, Fault> {
-        let mut fingerprint = grana_plan::Fingerprint::new("analyze")
+        let mut fingerprint = grana_artifact::plan::Fingerprint::new("analyze")
             .field("protocol", self.protocol.digest().to_string())
             .field("project", self.project.to_string())
             .field("channels", self.channels.to_string())
@@ -245,7 +245,7 @@ pub struct Batch {
 
 impl Batch {
     pub fn start(plan: Plan) -> Self {
-        grana_log::info!(
+        grana_base::info!(
             target: "grana::batch",
             output = %plan.output.display(),
             datasets = plan.datasets.len(),
@@ -260,10 +260,10 @@ impl Batch {
         std::thread::Builder::new()
             .name("grana-batch".to_string())
             .spawn(move || {
-                let outcome = grana_exec::contain(|| execute(plan, events.clone(), token));
+                let outcome = grana_base::exec::contain(|| execute(plan, events.clone(), token));
                 if let Err(fault) = outcome {
                     let detail = fault.describe("the batch coordinator").to_string();
-                    grana_log::alert!("{detail}");
+                    grana_base::alert!("{detail}");
                     let _ = events.send(Event::Failed(Fault::external(detail)));
                     let _ = events.send(Event::Done { cancelled: false });
                 }
@@ -304,7 +304,7 @@ impl Drop for Batch {
 fn record(event: &Event) {
     match event {
         Event::Started { index, name } => {
-            grana_log::info!(target: "grana::batch", index = *index, name = %name, "a dataset started");
+            grana_base::info!(target: "grana::batch", index = *index, name = %name, "a dataset started");
         }
         Event::Step { .. } | Event::Progress { .. } => {}
         Event::Resumed {
@@ -312,7 +312,7 @@ fn record(event: &Event) {
             stages,
             steps,
         } => {
-            grana_log::info!(
+            grana_base::info!(
                 target: "grana::batch",
                 index = *index,
                 stages = *stages,
@@ -327,7 +327,7 @@ fn record(event: &Event) {
                 resumed,
                 ..
             } => {
-                grana_log::info!(
+                grana_base::info!(
                     target: "grana::batch",
                     index = *index,
                     objects = *objects,
@@ -337,11 +337,11 @@ fn record(event: &Event) {
                 );
             }
             Outcome::Failed { detail } => {
-                grana_log::error!(target: "grana::batch", index = *index, detail = %detail, "a dataset failed");
+                grana_base::error!(target: "grana::batch", index = *index, detail = %detail, "a dataset failed");
             }
         },
         Event::Comparison(report) => {
-            grana_log::info!(
+            grana_base::info!(
                 target: "grana::batch",
                 groups = report.groups.len(),
                 tests = report.tests.len(),
@@ -349,13 +349,13 @@ fn record(event: &Event) {
             );
         }
         Event::Failed(detail) => {
-            grana_log::error!(target: "grana::batch", detail = %detail, "the batch failed");
+            grana_base::error!(target: "grana::batch", detail = %detail, "the batch failed");
         }
         Event::Done { cancelled } => {
             if *cancelled {
-                grana_log::warn!(target: "grana::batch", "the batch was cancelled");
+                grana_base::warn!(target: "grana::batch", "the batch was cancelled");
             } else {
-                grana_log::info!(target: "grana::batch", "the batch finished");
+                grana_base::info!(target: "grana::batch", "the batch finished");
             }
         }
     }
@@ -565,7 +565,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel) {
                         events: &events,
                         cancel: &cancel,
                     };
-                    let row = match grana_exec::contain(|| work(plan, &task)) {
+                    let row = match grana_base::exec::contain(|| work(plan, &task)) {
                         Ok(row) => row,
                         Err(contained) => {
                             let fault = contained.describe(&plan.datasets[index].title());
@@ -741,7 +741,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel) {
             .map(|unit| unit.suffix().to_string())
             .collect::<Vec<_>>()
             .join(" / ");
-        grana_log::alert!(
+        grana_base::alert!(
             "{}",
             crate::copy::units_apart(&conflict.first, &conflict.second, &units)
         );
@@ -850,7 +850,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel) {
         }
         let figure_html = figure_pages
             .first()
-            .map(|page| grana_vector::write_svg_inline(page, "grana-figure-"));
+            .map(|page| grana_graphics::vector::write_svg_inline(page, "grana-figure-"));
         if let Err(detail) = html::write(
             &plan,
             &rows,
@@ -961,7 +961,7 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
     let record = completed(&folder, task.digest, &build(), &task.evidence, task.cancel);
     if let Some(record) = record {
         if let Err(error) = stage::Stages::discard(&plan.output, dataset) {
-            grana_log::warn!(target: "grana::batch", detail = %error, "a stale analysis checkpoint could not be removed");
+            grana_base::warn!(target: "grana::batch", detail = %error, "a stale analysis checkpoint could not be removed");
         }
         let detail = record.detail.clone();
         let _ = task.events.send(Event::Dataset {
@@ -1012,7 +1012,9 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
                 detail,
                 quality: report.quality,
                 voxel: Some(report.voxel),
-                calibration: Some(grana_archive::calibration_name(report.calibration).to_string()),
+                calibration: Some(
+                    grana_format::archive::calibration_name(report.calibration).to_string(),
+                ),
             }
         }
         Err(fault) => {

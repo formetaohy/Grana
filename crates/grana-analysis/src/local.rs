@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::mem::size_of;
 use std::ops::Range;
 
-use grana_volume::{Intensity, Level, Region};
+use grana_core::{Intensity, Level, Region};
 
 use crate::budget::Budget;
 use crate::work;

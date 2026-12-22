@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use grana_text::{Fonts, GlyphRaster, GlyphStyle};
+use grana_graphics::font::{Fonts, GlyphRaster, GlyphStyle};
 use wgpu::{
     Device, FilterMode, Queue, Sampler, SamplerDescriptor, Texture, TextureDescriptor,
     TextureDimension, TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,

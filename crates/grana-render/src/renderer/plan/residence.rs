@@ -7,7 +7,7 @@ use super::super::*;
 use crate::atlas::Standing;
 use crate::schema::Versions;
 use crate::window::Window;
-use grana_volume::{BrickGrid, Reel, RequestSet};
+use grana_core::{BrickGrid, Reel, RequestSet};
 
 const STARVE_FRAMES: u32 = 240;
 
@@ -118,7 +118,7 @@ fn fitted_from(
     last: usize,
     capacity: usize,
 ) -> Fitted {
-    let margin = grana_volume::LEVEL_MARGIN;
+    let margin = grana_core::LEVEL_MARGIN;
     let span = last + 1;
     let mut wide = vec![0usize; span];
     let mut only = vec![0usize; span];
@@ -944,7 +944,7 @@ impl Residence {
             atlas,
         } = adapt;
         let height = view.height as f32;
-        let meter = grana_volume::LodMeter::new(pyramid);
+        let meter = grana_core::LodMeter::new(pyramid);
         let floor = if awaits { 0 } else { first };
         let spanned = crate::planner::span(pyramid, &meter, camera, height, floor);
         let wanted = match (pin, pinned) {

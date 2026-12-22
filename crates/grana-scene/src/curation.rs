@@ -1,7 +1,7 @@
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::{Spacing, Stretch};
 use grana_geometry::Reframe;
 use grana_object::{ObjectAnchor, ObjectId, assign};
-use grana_volume::{Spacing, Stretch};
 
 use crate::revision::Revision;
 

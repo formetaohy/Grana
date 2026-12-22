@@ -160,6 +160,17 @@ fn fletcher32(data: &[u8]) -> u32 {
     ((sum2 as u32) << 16) | sum1 as u32
 }
 
+#[cfg(feature = "lz4")]
+fn lz4_block(block: &[u8], want: usize) -> Result<Vec<u8>, String> {
+    lz4_flex::block::decompress(block, want)
+        .map_err(|error| format!("the LZ4 block cannot be decoded: {error}"))
+}
+
+#[cfg(not(feature = "lz4"))]
+fn lz4_block(_block: &[u8], _want: usize) -> Result<Vec<u8>, String> {
+    Err("the lz4 feature is not compiled".to_string())
+}
+
 fn hdf5_lz4_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     if data.len() < 12 {
         return Err("the LZ4 chunk is too short for its header".to_string());
@@ -196,8 +207,7 @@ fn hdf5_lz4_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
             out.extend_from_slice(&block[..take]);
         } else {
             let want = remaining.min(block_size);
-            let decoded_block = lz4_flex::block::decompress(block, want)
-                .map_err(|error| format!("the LZ4 block cannot be decoded: {error}"))?;
+            let decoded_block = lz4_block(block, want)?;
             if decoded_block.len() != want {
                 return Err("the LZ4 block decodes to an unexpected size".to_string());
             }
@@ -210,6 +220,7 @@ fn hdf5_lz4_decode(data: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+#[cfg(feature = "zstd")]
 fn zstd_frame_decode(
     data: &[u8],
     expected: usize,
@@ -231,6 +242,15 @@ fn zstd_frame_decode(
         ));
     }
     Ok(decoded)
+}
+
+#[cfg(not(feature = "zstd"))]
+fn zstd_frame_decode(
+    _data: &[u8],
+    _expected: usize,
+    _decoder: &mut crate::zstd::Decoder,
+) -> Result<Vec<u8>, String> {
+    Err("the zstd feature is not compiled".to_string())
 }
 
 fn decode_zstd_bounded(
@@ -332,7 +352,7 @@ fn decode_block(
         decode_zstd_bounded(payload, want, decoder)
             .map_err(|error| format!("the bitshuffle ZSTD block cannot be decoded: {error}"))?
     } else {
-        lz4_flex::block::decompress(payload, want)
+        lz4_block(payload, want)
             .map_err(|error| format!("the bitshuffle LZ4 block cannot be decoded: {error}"))?
     };
     if decoded.len() != want {

@@ -20,8 +20,8 @@ impl Format {
         }
     }
 
-    pub fn fault(path: &Path) -> grana_fault::Fault {
-        grana_fault::Fault::VectorFormat {
+    pub fn fault(path: &Path) -> grana_base::fault::Fault {
+        grana_base::fault::Fault::VectorFormat {
             path: path.display().to_string(),
         }
     }

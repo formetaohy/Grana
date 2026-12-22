@@ -18,7 +18,7 @@ impl Resolution {
     pub(super) fn of(pyramid: &Pyramid, level: usize, camera: &Camera, height: u32) -> Self {
         let level = pyramid.level(level.min(pyramid.level_count() - 1));
         let voxel = level.voxel().into_iter().fold(0.0f32, f32::max);
-        let brick = grana_volume::BRICK_SIDE as f32 * voxel;
+        let brick = grana_core::BRICK_SIDE as f32 * voxel;
         let point = camera.world_per_point(height.max(1) as f32, camera.distance());
         let length = (QUANTUM_BRICK * brick).clamp(QUANTUM_FLOOR * point, QUANTUM_CEILING * point);
         let reach = (camera.pivot() - camera.eye()).length().max(length);

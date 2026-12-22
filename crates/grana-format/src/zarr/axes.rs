@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use grana_volume::Extent;
+use grana_core::Extent;
 
 use crate::zarr::metadata::{Axis, AxisKind, Dataset};
 

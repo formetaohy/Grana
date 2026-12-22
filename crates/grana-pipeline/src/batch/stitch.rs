@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use crate::stage::Stage;
-use grana_exec::Cancel;
-use grana_fault::Fault;
+use grana_base::exec::Cancel;
+use grana_base::fault::Fault;
 use grana_protocol::StitchSpec;
 use grana_stitch::Request;
 

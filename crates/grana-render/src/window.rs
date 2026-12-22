@@ -1,4 +1,4 @@
-use grana_volume::{BrickGrid, Pyramid};
+use grana_core::{BrickGrid, Pyramid};
 
 pub(crate) const LEVEL_LIMIT: usize = 16;
 

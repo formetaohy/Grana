@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use grana_volume::VoxelFormat;
+use grana_core::VoxelFormat;
 
 use crate::lif::Error;
 use crate::lif::xml::ChannelDesc;

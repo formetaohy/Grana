@@ -8,6 +8,7 @@ mod postprocess;
 mod settings;
 mod stitch;
 mod volume;
+pub mod weight;
 
 pub use error::Error;
 pub use inference::Segmenter;

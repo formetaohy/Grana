@@ -7,22 +7,18 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-grana-assign = { workspace = true }
-grana-warp = { workspace = true }
 bytemuck = { workspace = true }
 foldhash = { workspace = true }
 glam = { workspace = true }
-grana-geometry = { workspace = true }
-grana-fault = { workspace = true }
-grana-log = { workspace = true }
-grana-store = { workspace = true }
+grana-base = { workspace = true }
+grana-core = { workspace = true }
 grana-display = { workspace = true }
-grana-exec = { workspace = true }
+grana-geometry = { workspace = true }
 grana-localization = { workspace = true }
 grana-measure = { workspace = true }
 grana-object = { workspace = true }
-grana-sync = { workspace = true }
-grana-volume = { workspace = true }
+grana-store = { workspace = true }
+grana-warp = { workspace = true }
 rayon = { workspace = true }
 rustfft = { workspace = true }
 

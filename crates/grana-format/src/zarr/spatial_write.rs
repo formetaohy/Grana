@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grana_archive::{Channel, Filler};
-use grana_sync::Cancel;
-use grana_volume::{Calibration, Level, Orientation, VoxelFormat};
+use crate::archive::{Channel, Filler};
+use grana_base::sync::Cancel;
+use grana_core::{Calibration, Level, Orientation, VoxelFormat};
 use serde_json::{Map, Value, json};
 use zarrs::array::codec::ZstdCodec;
 use zarrs::array::{
@@ -1057,7 +1057,7 @@ fn image(
         json!({ "version": format.raster_element_version() }),
     );
     attributes.insert(
-        grana_archive::ANNOTATION.to_string(),
+        crate::archive::ANNOTATION.to_string(),
         Value::Object(super::write::annotations(spec.channels, spec.calibration)),
     );
     let group = Path::new("images").join(spec.name);
@@ -1443,8 +1443,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grana_archive::Block;
-    use grana_volume::{Extent, Intensity, NoData, Spacing, VoxelData};
+    use crate::archive::Block;
+    use grana_core::{Extent, Intensity, NoData, Spacing, VoxelData};
 
     #[test]
     fn spatial_store_round_trips_through_the_reader() {
@@ -1466,7 +1466,7 @@ mod tests {
             illumination: None,
             appearance: None,
             no_data: NoData::U16(0),
-            semantics: grana_volume::VoxelSemantics::Scalar,
+            semantics: grana_core::VoxelSemantics::Scalar,
         };
         let cancel = Cancel::new();
         let fill = |block: Block| -> Result<VoxelData, String> {
@@ -2046,7 +2046,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&root);
-        let basis = grana_volume::Basis::new([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+        let basis = grana_core::Basis::new([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
         let level = Level::of(Extent::new(4, 3, 2), basis);
         let levels = [level];
         let channel = Channel {
@@ -2059,7 +2059,7 @@ mod tests {
             illumination: None,
             appearance: None,
             no_data: NoData::U16(0),
-            semantics: grana_volume::VoxelSemantics::Scalar,
+            semantics: grana_core::VoxelSemantics::Scalar,
         };
         let cancel = Cancel::new();
         let fill = |block: Block| -> Result<VoxelData, String> {
@@ -2166,7 +2166,7 @@ mod tests {
             illumination: None,
             appearance: None,
             no_data: NoData::U16(0),
-            semantics: grana_volume::VoxelSemantics::Scalar,
+            semantics: grana_core::VoxelSemantics::Scalar,
         };
         let cancel = Cancel::new();
         let fill = |block: Block| -> Result<VoxelData, String> {
@@ -2227,7 +2227,7 @@ mod tests {
             illumination: None,
             appearance: None,
             no_data: NoData::U16(0),
-            semantics: grana_volume::VoxelSemantics::Scalar,
+            semantics: grana_core::VoxelSemantics::Scalar,
         };
         let cancel = Cancel::new();
         let fill = |block: Block| -> Result<VoxelData, String> {
@@ -2690,7 +2690,7 @@ mod tests {
             illumination: None,
             appearance: None,
             no_data: NoData::U16(0),
-            semantics: grana_volume::VoxelSemantics::Scalar,
+            semantics: grana_core::VoxelSemantics::Scalar,
         };
         let cancel = Cancel::new();
         let fill = |block: Block| -> Result<VoxelData, String> {
@@ -2939,7 +2939,7 @@ mod tests {
             illumination: None,
             appearance: None,
             no_data: NoData::U8(0),
-            semantics: grana_volume::VoxelSemantics::Scalar,
+            semantics: grana_core::VoxelSemantics::Scalar,
         }
     }
 

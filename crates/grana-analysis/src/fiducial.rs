@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use grana_assign::{self as assign, Edge};
-use grana_fault::Fault;
-use grana_sync::Cancel;
+use crate::assign::{self as assign, Edge};
+use grana_base::fault::Fault;
+use grana_base::sync::Cancel;
 use grana_warp::Warp;
 
 use crate::drift::{self, Lattice, Sample};

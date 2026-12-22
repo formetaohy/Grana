@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 
-use grana_sync::{Condvar, Mutex, MutexGuard};
+use grana_base::sync::{Condvar, Mutex, MutexGuard};
 use rayon::prelude::*;
 
 use crate::digest::{Digest, Digester};
@@ -80,7 +80,7 @@ impl WriterSignal {
 
     fn lock(&self) -> MutexGuard<'_, WriterState> {
         self.state.lock_or_reset(|state| {
-            grana_log::alert!(
+            grana_base::alert!(
                 "the spill writer lock was poisoned by a panicked holder; the spill writer is released"
             );
             *state = WriterState {
@@ -98,7 +98,7 @@ fn serve_writer(store: Weak<SpillStore>, signal: Arc<WriterSignal>) {
             let mut state = match signal.state.lock() {
                 Ok(guard) => guard,
                 Err(error) => {
-                    grana_log::alert!("the spill writer cannot wait for work: {error}");
+                    grana_base::alert!("the spill writer cannot wait for work: {error}");
                     return;
                 }
             };
@@ -106,7 +106,7 @@ fn serve_writer(store: Weak<SpillStore>, signal: Arc<WriterSignal>) {
                 state = match signal.ready.wait(state) {
                     Ok(guard) => guard,
                     Err(error) => {
-                        grana_log::alert!("the spill writer cannot wait for work: {error}");
+                        grana_base::alert!("the spill writer cannot wait for work: {error}");
                         return;
                     }
                 };
@@ -120,7 +120,7 @@ fn serve_writer(store: Weak<SpillStore>, signal: Arc<WriterSignal>) {
             continue;
         };
         if let Err(error) = store.drain() {
-            grana_log::alert!("the spill writer could not spill the resident entries: {error}");
+            grana_base::alert!("the spill writer could not spill the resident entries: {error}");
         }
     }
 }
@@ -378,7 +378,7 @@ impl PendingBatch<'_> {
                 true
             }
             Err(error) => {
-                grana_log::alert!(
+                grana_base::alert!(
                     "the abandoned spill batch could not release its reserved space: {error}"
                 );
                 false
@@ -468,7 +468,7 @@ impl SpillStore {
             let mut state = self.signal.lock();
             state.started = false;
             state.requested = false;
-            grana_log::alert!("the spill writer could not start: {error}");
+            grana_base::alert!("the spill writer could not start: {error}");
         }
     }
 
@@ -670,7 +670,7 @@ impl SpillStore {
         let mut inner = match self.inner() {
             Ok(inner) => inner,
             Err(error) => {
-                grana_log::alert!("the spill store cannot promote entry {id}: {error}");
+                grana_base::alert!("the spill store cannot promote entry {id}: {error}");
                 return false;
             }
         };
@@ -845,7 +845,7 @@ impl SpillStore {
         let mut inner = match self.inner() {
             Ok(inner) => inner,
             Err(error) => {
-                grana_log::alert!("the spill store cannot release entry {id}: {error}");
+                grana_base::alert!("the spill store cannot release entry {id}: {error}");
                 return;
             }
         };
@@ -881,7 +881,7 @@ impl SpillStore {
                 entries: inner.entries.len(),
             },
             Err(error) => {
-                grana_log::alert!("the spill store cannot report its stats: {error}");
+                grana_base::alert!("the spill store cannot report its stats: {error}");
                 StoreStats::default()
             }
         }
@@ -1203,7 +1203,7 @@ impl SpillStore {
     fn scratch(&self) -> MutexGuard<'_, Option<Scratch>> {
         self.scratch.lock_or_reset(|slot| {
             if slot.is_some() {
-                grana_log::alert!(
+                grana_base::alert!(
                     "the spill scratch lock was poisoned by a panicked holder; the spill file is released"
                 );
             }
@@ -1337,7 +1337,7 @@ impl SpilledWriter {
                 inner.vacate(self.encoded);
             }
             Err(error) => {
-                grana_log::alert!("the spill writer cannot abort its reservation: {error}");
+                grana_base::alert!("the spill writer cannot abort its reservation: {error}");
             }
         }
         self.store.changed.notify_all();

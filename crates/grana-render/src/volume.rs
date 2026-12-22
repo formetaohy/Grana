@@ -1,8 +1,8 @@
 use std::num::NonZeroU64;
 use std::ops::Range;
 
+use grana_base::sync::Mutex;
 use grana_gpu::Pipelines;
-use grana_sync::Mutex;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BlendComponent, BlendFactor,
     BlendOperation, BlendState, Buffer, BufferBinding, BufferDescriptor, BufferUsages,

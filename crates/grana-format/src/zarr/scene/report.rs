@@ -27,7 +27,7 @@ impl SceneAxis {
             name: axis.name().to_string(),
             kind,
             unit,
-            orientation: axis.orientation().map(grana_volume::Orientation::name),
+            orientation: axis.orientation().map(grana_core::Orientation::name),
         }
     }
 

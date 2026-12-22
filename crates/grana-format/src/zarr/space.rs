@@ -1,4 +1,4 @@
-use grana_volume::{Level, VoxelFormat};
+use grana_core::{Level, VoxelFormat};
 
 use crate::zarr::shape;
 

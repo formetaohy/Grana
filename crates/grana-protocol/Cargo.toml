@@ -10,21 +10,18 @@ repository.workspace = true
 grana-plugin-api = { workspace = true }
 grana-warp = { workspace = true }
 glam = { workspace = true }
-grana-animation = { workspace = true }
-grana-board = { workspace = true }
+grana-scene = { workspace = true }
+grana-figure = { workspace = true }
 grana-display = { workspace = true }
 grana-file = { workspace = true }
 grana-geometry = { workspace = true }
-grana-fault = { workspace = true }
+grana-base = { workspace = true }
 grana-interop = { workspace = true }
 grana-measure = { workspace = true }
-grana-mesh = { workspace = true }
 grana-object = { workspace = true }
 grana-optics = { workspace = true }
-grana-profile = { workspace = true }
 grana-project = { workspace = true }
-grana-scene = { workspace = true }
-grana-volume = { workspace = true }
+grana-core = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -34,7 +31,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 grana-plugin-api = { workspace = true }
-grana-volume = { workspace = true }
+grana-core = { workspace = true }
 toml = { workspace = true }
 
 [lints]

@@ -1,4 +1,4 @@
-use grana_volume::{Reach, Spacing};
+use grana_core::{Reach, Spacing};
 
 pub(crate) const FWHM_PER_SIGMA: f32 = 2.354_82;
 
@@ -74,7 +74,7 @@ impl Applied {
         if !self.limited() {
             return;
         }
-        grana_log::warn!(
+        grana_base::warn!(
             target: "grana::analysis",
             parameter,
             requested = ?self.requested,
@@ -193,7 +193,7 @@ impl AppliedRadius {
         let Some(limit) = self.limit else {
             return;
         };
-        grana_log::warn!(
+        grana_base::warn!(
             target: "grana::analysis",
             parameter,
             requested = self.requested,
@@ -215,7 +215,7 @@ pub fn step(spacing: Spacing, step: [u32; 3]) {
     if (0..3).all(|axis| requested[axis] <= step[axis]) {
         return;
     }
-    grana_log::warn!(
+    grana_base::warn!(
         target: "grana::analysis",
         parameter = "filament working voxel",
         ?requested,

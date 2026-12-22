@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 
 use super::packing;
 

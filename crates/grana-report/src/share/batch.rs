@@ -129,7 +129,7 @@ fn dataset_card(page: &mut String, record: &BatchRecord<'_>) {
                 page,
                 "<figure><img alt=\"{}\" src=\"data:image/png;base64,{}\"></figure>",
                 escape(&report::batch_snapshot_alt(record.name)),
-                grana_vector::encode_base64(png)
+                grana_graphics::vector::encode_base64(png)
             );
         }
         None => {
@@ -198,7 +198,7 @@ fn plate(page: &mut String, report: &BatchReport<'_>, panel: &PlatePanel) {
                 page,
                 "<figure class=\"plate-overview\"><img alt=\"{}\" src=\"data:image/png;base64,{}\"></figure>",
                 escape(&report::batch_plate_overview_alt(&panel.name)),
-                grana_vector::encode_base64(png)
+                grana_graphics::vector::encode_base64(png)
             );
         }
         None => {

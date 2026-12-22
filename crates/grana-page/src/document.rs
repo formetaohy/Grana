@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
+use grana_base::fault::Fault;
 use grana_canvas::{Color, Corners, Mark, Rect};
 use grana_chart::Page as Chart;
-use grana_fault::Fault;
-use grana_text::{Contour, Curve};
-use grana_vector::{Document, Paint, Rgba, Shape};
+use grana_graphics::font::{Contour, Curve};
+use grana_graphics::vector::{Document, Paint, Rgba, Shape};
 
 use crate::Format;
 
@@ -25,7 +25,7 @@ pub fn write_document(path: &Path, format: Format, document: &Document) -> Resul
     );
     let bytes = match format {
         Format::Svg => match document.pages() {
-            [_] => grana_vector::write_svg_document(document).into_bytes(),
+            [_] => grana_graphics::vector::write_svg_document(document).into_bytes(),
             pages => {
                 return Err(Fault::SvgPages {
                     path: path.display().to_string(),
@@ -33,7 +33,7 @@ pub fn write_document(path: &Path, format: Format, document: &Document) -> Resul
                 });
             }
         },
-        Format::Pdf => grana_vector::write_pdf(document),
+        Format::Pdf => grana_graphics::vector::write_pdf(document),
     };
     grana_file::write(path, &bytes).map_err(|error| Fault::Write {
         path: path.display().to_string(),
@@ -50,7 +50,7 @@ pub fn compose(pages: &[Chart]) -> Result<Document, Fault> {
     let mut document = Document::new();
     for page in pages {
         let size = page.size();
-        let mut canvas = grana_vector::Page::new(size[0] as f32, size[1] as f32);
+        let mut canvas = grana_graphics::vector::Page::new(size[0] as f32, size[1] as f32);
         push(&mut canvas, &page.marks())?;
         document.push(canvas);
     }
@@ -196,16 +196,16 @@ pub fn placed(marks: &[Mark], offset: [f32; 2], scale: f32) -> Vec<Mark> {
         .collect()
 }
 
-pub fn canvas(size: [u32; 2], marks: &[Mark]) -> Result<grana_vector::Page, Fault> {
+pub fn canvas(size: [u32; 2], marks: &[Mark]) -> Result<grana_graphics::vector::Page, Fault> {
     if size[0] == 0 || size[1] == 0 {
         return Err(Fault::VectorPoint);
     }
-    let mut page = grana_vector::Page::new(size[0] as f32, size[1] as f32);
+    let mut page = grana_graphics::vector::Page::new(size[0] as f32, size[1] as f32);
     push(&mut page, marks)?;
     Ok(page)
 }
 
-pub fn push(page: &mut grana_vector::Page, marks: &[Mark]) -> Result<(), Fault> {
+pub fn push(page: &mut grana_graphics::vector::Page, marks: &[Mark]) -> Result<(), Fault> {
     for mark in marks {
         match *mark {
             Mark::Rect {
@@ -215,7 +215,7 @@ pub fn push(page: &mut grana_vector::Page, marks: &[Mark]) -> Result<(), Fault> 
                 clip,
             } => {
                 let shape = Shape::new(
-                    grana_vector::rounded_rect(to_rect(rect), to_radii(corners, rect)),
+                    grana_graphics::vector::rounded_rect(to_rect(rect), to_radii(corners, rect)),
                     Paint::Fill(to_rgba(color)),
                 )
                 .clipped(to_clip(clip));
@@ -229,7 +229,7 @@ pub fn push(page: &mut grana_vector::Page, marks: &[Mark]) -> Result<(), Fault> 
                 clip,
             } => {
                 let shape = Shape::new(
-                    grana_vector::rounded_rect(to_rect(rect), to_radii(corners, rect)),
+                    grana_graphics::vector::rounded_rect(to_rect(rect), to_radii(corners, rect)),
                     Paint::Gradient(to_rgba(top), to_rgba(bottom)),
                 )
                 .clipped(to_clip(clip));
@@ -249,11 +249,11 @@ pub fn push(page: &mut grana_vector::Page, marks: &[Mark]) -> Result<(), Fault> 
                     *value = (*value - inset).max(0.0);
                 }
                 let shape = Shape::new(
-                    grana_vector::rounded_rect(to_rect(inner), radii),
+                    grana_graphics::vector::rounded_rect(to_rect(inner), radii),
                     Paint::Stroke {
                         width,
                         color: to_rgba(color),
-                        cap: grana_vector::Cap::Round,
+                        cap: grana_graphics::vector::Cap::Round,
                     },
                 )
                 .clipped(to_clip(clip));
@@ -282,11 +282,11 @@ pub fn push(page: &mut grana_vector::Page, marks: &[Mark]) -> Result<(), Fault> 
                     let finish = interpolate(from, to, (index + 1) as f32 / pieces as f32);
                     let color = start.lerp(end, (index as f32 + 0.5) / pieces as f32);
                     let shape = Shape::new(
-                        grana_vector::segment(begin, finish),
+                        grana_graphics::vector::segment(begin, finish),
                         Paint::Stroke {
                             width,
                             color: to_rgba(color),
-                            cap: grana_vector::Cap::Round,
+                            cap: grana_graphics::vector::Cap::Round,
                         },
                     )
                     .clipped(to_clip(clip));
@@ -303,11 +303,11 @@ pub fn push(page: &mut grana_vector::Page, marks: &[Mark]) -> Result<(), Fault> 
                 clip,
             } => {
                 let shape = Shape::new(
-                    grana_vector::arc(center, radius, start, sweep),
+                    grana_graphics::vector::arc(center, radius, start, sweep),
                     Paint::Stroke {
                         width,
                         color: to_rgba(color),
-                        cap: grana_vector::Cap::Butt,
+                        cap: grana_graphics::vector::Cap::Butt,
                     },
                 )
                 .clipped(to_clip(clip));
@@ -330,11 +330,11 @@ pub fn push(page: &mut grana_vector::Page, marks: &[Mark]) -> Result<(), Fault> 
     Ok(())
 }
 
-fn to_rect(rect: Rect) -> grana_vector::Rect {
-    grana_vector::Rect::new(rect.min.to_array(), rect.max.to_array())
+fn to_rect(rect: Rect) -> grana_graphics::vector::Rect {
+    grana_graphics::vector::Rect::new(rect.min.to_array(), rect.max.to_array())
 }
 
-fn to_clip(rect: Rect) -> Option<grana_vector::Rect> {
+fn to_clip(rect: Rect) -> Option<grana_graphics::vector::Rect> {
     (!rect.is_empty()).then(|| to_rect(rect))
 }
 

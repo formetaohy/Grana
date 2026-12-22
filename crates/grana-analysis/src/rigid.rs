@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use glam::{Mat3, Vec3};
-use grana_volume::Level;
+use grana_core::Level;
 use grana_warp::{Warp, symmetric_eigen};
 
 const AXIS_RATIO: f64 = 1.1;

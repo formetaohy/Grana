@@ -53,7 +53,7 @@ pub struct DatasetEntry {
     scene_name: Option<String>,
     well: Option<WellKey>,
     plate_label: Option<String>,
-    scan: Option<grana_fault::Fault>,
+    scan: Option<grana_base::fault::Fault>,
     image_group: Option<String>,
     selection: Selection,
 }
@@ -75,7 +75,7 @@ impl DatasetEntry {
         }
     }
 
-    pub fn broken(path: PathBuf, group: String, fault: grana_fault::Fault) -> Self {
+    pub fn broken(path: PathBuf, group: String, fault: grana_base::fault::Fault) -> Self {
         Self {
             scan: Some(fault),
             ..Self::new(path, group)
@@ -177,7 +177,7 @@ impl DatasetEntry {
         &self.selection
     }
 
-    pub fn scan_fault(&self) -> Option<&grana_fault::Fault> {
+    pub fn scan_fault(&self) -> Option<&grana_base::fault::Fault> {
         self.scan.as_ref()
     }
 
@@ -393,16 +393,18 @@ pub(super) fn dataset_workers(jobs: usize) -> usize {
 pub fn discover(
     root: &Path,
     stitch: Option<&StitchSpec>,
-) -> Result<Vec<DatasetEntry>, grana_fault::Fault> {
+) -> Result<Vec<DatasetEntry>, grana_base::fault::Fault> {
     if let Some(location) = root.to_str()
         && grana_image::is_remote(location)
     {
         return discover_remote(location, stitch);
     }
-    if let Some(plate) = grana_image::plate_at(root).map_err(|error| grana_fault::Fault::Read {
-        path: root.display().to_string(),
-        detail: error.to_string(),
-    })? {
+    if let Some(plate) =
+        grana_image::plate_at(root).map_err(|error| grana_base::fault::Fault::Read {
+            path: root.display().to_string(),
+            detail: error.to_string(),
+        })?
+    {
         return Ok(plate_entries(root, &plate));
     }
     if grana_image::is_image(root) {
@@ -423,14 +425,14 @@ pub fn discover(
     Ok(datasets)
 }
 
-fn tiles_of(folder: &Path) -> Result<usize, grana_fault::Fault> {
-    let entries = std::fs::read_dir(folder).map_err(|error| grana_fault::Fault::Read {
+fn tiles_of(folder: &Path) -> Result<usize, grana_base::fault::Fault> {
+    let entries = std::fs::read_dir(folder).map_err(|error| grana_base::fault::Fault::Read {
         path: folder.display().to_string(),
         detail: error.to_string(),
     })?;
     let mut count = 0;
     for entry in entries {
-        let entry = entry.map_err(|error| grana_fault::Fault::Read {
+        let entry = entry.map_err(|error| grana_base::fault::Fault::Read {
             path: folder.display().to_string(),
             detail: error.to_string(),
         })?;
@@ -477,7 +479,7 @@ fn entries_of(path: &Path, group: &str) -> Vec<DatasetEntry> {
         vec![DatasetEntry::broken(
             path.to_path_buf(),
             group.to_string(),
-            grana_fault::Fault::Read {
+            grana_base::fault::Fault::Read {
                 path: path.display().to_string(),
                 detail: error.to_string(),
             },
@@ -510,24 +512,25 @@ fn entries_of(path: &Path, group: &str) -> Vec<DatasetEntry> {
 fn discover_remote(
     root: &str,
     stitch: Option<&StitchSpec>,
-) -> Result<Vec<DatasetEntry>, grana_fault::Fault> {
+) -> Result<Vec<DatasetEntry>, grana_base::fault::Fault> {
     if stitch.is_some() {
-        return Err(grana_fault::Fault::Read {
+        return Err(grana_base::fault::Fault::Read {
             path: root.to_string(),
             detail: "a batch cannot stitch a remote dataset".to_string(),
         });
     }
     let root = root.trim_end_matches('/').to_string();
-    let target = grana_net::Target::parse(&root).map_err(|error| grana_fault::Fault::Read {
-        path: root.clone(),
-        detail: error.to_string(),
-    })?;
+    let target =
+        grana_net::Target::parse(&root).map_err(|error| grana_base::fault::Fault::Read {
+            path: root.clone(),
+            detail: error.to_string(),
+        })?;
     let Some((_, _)) = target.s3_parts() else {
         return Ok(entries_of_remote(root, ""));
     };
     let listed = grana_net::Client::shared()
         .list_objects(&root)
-        .map_err(|error| grana_fault::Fault::Read {
+        .map_err(|error| grana_base::fault::Fault::Read {
             path: root.clone(),
             detail: error.to_string(),
         })?;
@@ -599,7 +602,7 @@ fn entries_of_remote(url: String, group: &str) -> Vec<DatasetEntry> {
         vec![DatasetEntry::broken(
             path.clone(),
             group.to_string(),
-            grana_fault::Fault::Read {
+            grana_base::fault::Fault::Read {
                 path: url.clone(),
                 detail: error.to_string(),
             },
@@ -634,9 +637,9 @@ fn walk(
     folder: &Path,
     datasets: &mut Vec<DatasetEntry>,
     stitch: Option<&StitchSpec>,
-) -> Result<(), grana_fault::Fault> {
-    fn fault(path: &Path, error: &std::io::Error) -> grana_fault::Fault {
-        grana_fault::Fault::Read {
+) -> Result<(), grana_base::fault::Fault> {
+    fn fault(path: &Path, error: &std::io::Error) -> grana_base::fault::Fault {
+        grana_base::fault::Fault::Read {
             path: path.display().to_string(),
             detail: error.to_string(),
         }
@@ -649,7 +652,7 @@ fn walk(
         root: &Path,
         folder: &Path,
         datasets: &mut Vec<DatasetEntry>,
-    ) -> Result<Option<Frame>, grana_fault::Fault> {
+    ) -> Result<Option<Frame>, grana_base::fault::Fault> {
         match std::fs::read_dir(folder) {
             Ok(entries) => {
                 let mut entries = entries.collect::<Vec<_>>();
@@ -706,7 +709,7 @@ fn walk(
                 datasets.push(DatasetEntry::broken(
                     path.clone(),
                     group_of(root, &path),
-                    grana_fault::Fault::Read {
+                    grana_base::fault::Fault::Read {
                         path: path.display().to_string(),
                         detail: error.to_string(),
                     },

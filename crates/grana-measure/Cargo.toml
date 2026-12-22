@@ -7,11 +7,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-grana-fault = { workspace = true }
-grana-log = { workspace = true }
+glam = { workspace = true }
+grana-base = { workspace = true }
+grana-core = { workspace = true }
 grana-object = { workspace = true }
-grana-sync = { workspace = true }
-grana-volume = { workspace = true }
 serde = { workspace = true }
 
 [lints]

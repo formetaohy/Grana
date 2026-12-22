@@ -1,4 +1,4 @@
-use grana_volume::VoxelFormat;
+use grana_core::VoxelFormat;
 
 const FORMAT_UINT: u16 = 1;
 const FORMAT_INT: u16 = 2;

@@ -1,5 +1,5 @@
 use glam::Vec3;
-use grana_volume::{BRICK_SIDE, BrickGrid, Level, Region};
+use grana_core::{BRICK_SIDE, BrickGrid, Level, Region};
 
 pub(crate) struct Frustum {
     planes: [[f32; 4]; 6],

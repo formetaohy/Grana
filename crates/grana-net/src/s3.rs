@@ -68,7 +68,7 @@ impl Config {
 }
 
 fn storage() -> Option<PathBuf> {
-    grana_dir::data().map(|root| root.join(FILE))
+    grana_base::dir::data().map(|root| root.join(FILE))
 }
 
 static CONFIG: OnceLock<Mutex<Option<Config>>> = OnceLock::new();

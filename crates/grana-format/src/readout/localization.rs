@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use grana_volume::Level;
+use grana_core::Level;
 
 use crate::readout::error::Error;
 

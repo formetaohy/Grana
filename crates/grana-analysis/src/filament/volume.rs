@@ -1,6 +1,6 @@
 use glam::Vec3;
+use grana_core::{Intensity, NoData, Region, VoxelData};
 use grana_object::{Mask, Threshold};
-use grana_volume::{Intensity, NoData, Region, VoxelData};
 
 use super::Grid;
 use super::neighbour;

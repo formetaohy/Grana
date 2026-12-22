@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use grana_base::fault::Fault;
 use grana_canvas::{Color, Corners, Mark, Rect, Vec2};
 use grana_chart::Page;
-use grana_fault::Fault;
-use grana_text::{Contour, Curve};
+use grana_graphics::font::{Contour, Curve};
 
 #[derive(Clone)]
 pub struct Recorded {
@@ -33,7 +33,7 @@ impl Recorded {
         detail: &str,
         plate: Option<&str>,
     ) -> Result<Self, Fault> {
-        let raster = grana_raster::read(path).map_err(|error| Fault::Read {
+        let raster = grana_graphics::read(path).map_err(|error| Fault::Read {
             path: path.display().to_string(),
             detail: error.to_string(),
         })?;
@@ -71,9 +71,9 @@ impl Recorded {
         self.plate.as_deref()
     }
 
-    pub fn raster(&self) -> Result<grana_raster::Raster, Fault> {
+    pub fn raster(&self) -> Result<grana_graphics::Raster, Fault> {
         let image = self.image.as_deref().ok_or(Fault::RecordedNoPicture)?;
-        let raster = grana_raster::read(image).map_err(|error| Fault::Read {
+        let raster = grana_graphics::read(image).map_err(|error| Fault::Read {
             path: image.display().to_string(),
             detail: error.to_string(),
         })?;

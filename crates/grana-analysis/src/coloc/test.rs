@@ -1,4 +1,4 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 
 use grana_measure::{ColocSignificance, SplitMix64};
 

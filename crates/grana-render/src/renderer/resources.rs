@@ -1,4 +1,4 @@
-use grana_volume::{
+use grana_core::{
     BRICK_SIDE, BrickCoord, BrickGrid, BrickRequest, ChannelSet, Damage, OCCUPANCY_COLUMN,
     PADDED_SIDE, Pack, PackSpec, PackedBrick, Reel,
 };

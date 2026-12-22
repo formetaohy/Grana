@@ -3,9 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use grana_ome::{Image as OmeImage, TiffData};
+use crate::ome::{Image as OmeImage, TiffData};
+use grana_base::sync::Mutex;
 use grana_store::Pages;
-use grana_sync::Mutex;
 
 use crate::tiff::directory::{self, Directory, Header};
 use crate::tiff::error::Error;
@@ -388,7 +388,7 @@ fn signature(path: &Path, handles: &Arc<Handles>) -> Result<Option<String>, Erro
     let header = directory::header(&store, path)?;
     let directory = Directory::read(&store, &header, header.first, path)?;
     let description = directory.ascii(&store, TAG_IMAGE_DESCRIPTION, path)?;
-    let signature = grana_ome::parse(description.as_deref().unwrap_or_default())
+    let signature = crate::ome::parse(description.as_deref().unwrap_or_default())
         .map_err(|detail| crate::error::Error::metadata(crate::error::Format::Tiff, path, detail))?
         .uuid;
     let mut memo = memo.lock_or_reset(|held| held.clear());
@@ -404,7 +404,7 @@ fn identify(file: &File) -> Result<Option<String>, String> {
         .directory()
         .ascii(&file.store, TAG_IMAGE_DESCRIPTION, &file.path)
         .map_err(|error| error.to_string())?;
-    let metadata = grana_ome::parse(description.as_deref().unwrap_or_default())
+    let metadata = crate::ome::parse(description.as_deref().unwrap_or_default())
         .map_err(|error| error.to_string())?;
     Ok(metadata.uuid)
 }

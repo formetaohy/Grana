@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use glam::Vec3;
-use grana_volume::{Basis, Extent, Filter, Level, Pyramid, VoxelData};
+use grana_core::{Basis, Extent, Filter, Level, Pyramid, VoxelData};
 use grana_warp::Warp;
 
 use crate::Error;

@@ -1,10 +1,10 @@
 use std::path::Path;
 
+use grana_base::fault::Fault;
+use grana_base::sync::Cancel;
 use grana_chart::{DistributionStyle, Heading, Page, SeriesPage};
-use grana_fault::Fault;
 use grana_measure::Unit;
 use grana_scene::{DistanceSide, ObjectKind, Scene};
-use grana_sync::Cancel;
 
 use crate::channels::Channels;
 use crate::distance_profile::{DistanceProfileRequest, compute, csv_text};

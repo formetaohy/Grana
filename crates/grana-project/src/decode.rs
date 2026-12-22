@@ -2,9 +2,16 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_animation::{Animations, ChannelLook, Keyframe, Look, SetLook, Timeline};
+use grana_core::{
+    CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
+    Region, Spacing, Stop, TransferFunction,
+};
 use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::{Bounds, MeshGeometry, SurfaceShape};
+use grana_measure::profile::{
+    DISTANCE_BIN_LIMIT, DistanceBin, DistanceProfile, DistanceStat, Kymograph, Line, Profile,
+    Sample, SampleContext,
+};
 use grana_measure::{
     Aggregate, ChildField, ChildMetric, ClassifierState, Group, Grouping, MeasureView, Measurement,
     Quantile, RelationField, Scope, Statistic, Threshold, Unit,
@@ -25,10 +32,7 @@ use grana_object::{
     TrackLink, TrackNode, TrackSet, Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
-use grana_profile::{
-    DISTANCE_BIN_LIMIT, DistanceBin, DistanceProfile, DistanceStat, Kymograph, Line, Profile,
-    Sample, SampleContext,
-};
+use grana_scene::animation::{Animations, ChannelLook, Keyframe, Look, SetLook, Timeline};
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec,
     ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, ColumnKey, Criteria,
@@ -38,10 +42,6 @@ use grana_scene::{
     Operation, Presentation, Provenance, RatioSpec, Recipe, Registration, RelationState,
     RestoreSpec, SceneState, SceneStateParts, Seeds, SetOperator, SetState, SetStateParts,
     SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackEdit, TrackStyle, Visibility,
-};
-use grana_volume::{
-    CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
-    Region, Spacing, Stop, TransferFunction,
 };
 use grana_warp::{Grid, Warp};
 
@@ -70,7 +70,7 @@ impl Decode for Project {
         let animations = Animations::decode(reader)?;
         let views = Vec::<NamedView>::decode(reader)?;
         let panes = Vec::<Pane>::decode(reader)?;
-        let figure = grana_board::Figure::decode(reader)?;
+        let figure = grana_figure::Figure::decode(reader)?;
         let localizations = Vec::<LocalizationRecord>::decode(reader)?;
         if panes.is_empty()
             || view.timeline != *animations.current()
@@ -124,7 +124,7 @@ impl Decode for Pane {
     }
 }
 
-impl Decode for grana_board::Figure {
+impl Decode for grana_figure::Figure {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let title = reader.string()?;
         let columns = reader.u8()?;
@@ -133,32 +133,32 @@ impl Decode for grana_board::Figure {
         for _ in 0..count {
             let title = reader.string()?;
             let kind = match reader.u8()? {
-                0 => grana_board::PanelKind::View {
+                0 => grana_figure::PanelKind::View {
                     view: reader.string()?,
                 },
-                1 => grana_board::PanelKind::Plot,
+                1 => grana_figure::PanelKind::Plot,
                 2 => {
                     let metric = decode_option_string(reader)?;
                     let group = decode_option_string(reader)?;
                     let key = decode_option_string(reader)?;
                     let axis = match reader.u8()? {
-                        0 => grana_board::Axis::Conditions,
-                        1 => grana_board::Axis::Frames,
+                        0 => grana_figure::Axis::Conditions,
+                        1 => grana_figure::Axis::Frames,
                         _ => return Err(FAULT_TAG),
                     };
-                    grana_board::PanelKind::Comparison {
+                    grana_figure::PanelKind::Comparison {
                         metric,
                         axis,
                         group,
                         key,
                     }
                 }
-                3 => grana_board::PanelKind::Note {
+                3 => grana_figure::PanelKind::Note {
                     text: reader.string()?,
                 },
                 _ => return Err(FAULT_TAG),
             };
-            panels.push(grana_board::Panel { title, kind });
+            panels.push(grana_figure::Panel { title, kind });
         }
         let scale_enabled = reader.bool()?;
         let scale_length = match reader.bool()? {
@@ -166,15 +166,15 @@ impl Decode for grana_board::Figure {
             false => None,
         };
         let legend_enabled = reader.bool()?;
-        let figure = grana_board::Figure {
+        let figure = grana_figure::Figure {
             title,
             columns,
             panels,
-            scale: grana_board::Scale {
+            scale: grana_figure::Scale {
                 enabled: scale_enabled,
                 length: scale_length,
             },
-            legend: grana_board::Legend {
+            legend: grana_figure::Legend {
                 enabled: legend_enabled,
             },
         };
@@ -1316,9 +1316,9 @@ impl Decode for SetState {
         let mut meshes = Vec::with_capacity(mesh_count);
         for _ in 0..mesh_count {
             let format = match reader.u8()? {
-                0 => grana_mesh::Format::Obj,
-                1 => grana_mesh::Format::Stl,
-                2 => grana_mesh::Format::Glb,
+                0 => grana_geometry::export::Format::Obj,
+                1 => grana_geometry::export::Format::Stl,
+                2 => grana_geometry::export::Format::Glb,
                 _ => return Err(FAULT_SHAPE),
             };
             if meshes.contains(&format) {
@@ -3692,15 +3692,15 @@ fn precise(reader: &mut Reader<'_>) -> Result<f64, &'static str> {
     stable(reader.f64()?)
 }
 
-fn reach(reader: &mut Reader<'_>) -> Result<grana_volume::Reach, &'static str> {
-    Ok(grana_volume::Reach::of([
+fn reach(reader: &mut Reader<'_>) -> Result<grana_core::Reach, &'static str> {
+    Ok(grana_core::Reach::of([
         non_negative(reader.f32()?)?,
         non_negative(reader.f32()?)?,
         non_negative(reader.f32()?)?,
     ]))
 }
 fn gamma(value: f32) -> Result<f32, &'static str> {
-    if (grana_volume::GAMMA_MINIMUM..=grana_volume::GAMMA_MAXIMUM).contains(&value) {
+    if (grana_core::GAMMA_MINIMUM..=grana_core::GAMMA_MAXIMUM).contains(&value) {
         Ok(value)
     } else {
         Err(FAULT_VALUE)
@@ -3768,27 +3768,27 @@ fn decode_ids(reader: &mut Reader<'_>) -> Result<ObjectIds, &'static str> {
 mod tests {
     use super::*;
     use crate::codec::{Encode, Reader};
-    use grana_codec::Encoder;
+    use grana_base::codec::Encoder;
 
     #[test]
     fn distance_profile_entry_round_trips_through_the_project_codec() {
-        let profile = grana_profile::DistanceProfile::new(
+        let profile = grana_measure::profile::DistanceProfile::new(
             0.25,
             vec!["First".to_string(), "Second".to_string()],
-            vec![grana_profile::DistanceBin::new(vec![
-                grana_profile::DistanceStat::new(3, 0.4, 0.1),
-                grana_profile::DistanceStat::new(3, 0.8, 0.2),
+            vec![grana_measure::profile::DistanceBin::new(vec![
+                grana_measure::profile::DistanceStat::new(3, 0.4, 0.1),
+                grana_measure::profile::DistanceStat::new(3, 0.8, 0.2),
             ])],
-            vec![grana_profile::DistanceBin::new(vec![
-                grana_profile::DistanceStat::new(2, 0.05, 0.01),
-                grana_profile::DistanceStat::EMPTY,
+            vec![grana_measure::profile::DistanceBin::new(vec![
+                grana_measure::profile::DistanceStat::new(2, 0.05, 0.01),
+                grana_measure::profile::DistanceStat::EMPTY,
             ])],
         );
         let entry = DistanceProfileEntry::new(ObjectSetId::from_raw(7).unwrap(), profile);
         let mut bytes = Vec::new();
         entry.encode(&mut Encoder::memory(&mut bytes));
         let store = grana_store::SpillStore::memory();
-        let cancel = grana_sync::Cancel::new();
+        let cancel = grana_base::sync::Cancel::new();
         let mut source: &[u8] = &bytes;
         let mut progress = |_| {};
         let mut reader = Reader::new(&mut source, bytes.len(), store, &cancel, &mut progress);
@@ -3816,7 +3816,7 @@ mod tests {
         };
         let mut bytes = Vec::new();
         state.encode(&mut Encoder::memory(&mut bytes));
-        let cancel = grana_sync::Cancel::new();
+        let cancel = grana_base::sync::Cancel::new();
         let mut source: &[u8] = &bytes;
         let mut progress = |_| {};
         let mut reader = Reader::new(
@@ -3883,7 +3883,7 @@ mod tests {
         let state = coloring.state();
         let mut bytes = Vec::new();
         state.encode(&mut Encoder::memory(&mut bytes));
-        let cancel = grana_sync::Cancel::new();
+        let cancel = grana_base::sync::Cancel::new();
         let mut source: &[u8] = &bytes;
         let mut progress = |_| {};
         let mut reader = Reader::new(

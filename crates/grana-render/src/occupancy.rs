@@ -1,5 +1,5 @@
 use bytemuck::cast_slice;
-use grana_volume::OCCUPANCY_COLUMN;
+use grana_core::OCCUPANCY_COLUMN;
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoder, Device};
 
 use grana_gpu::Transfer;

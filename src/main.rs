@@ -1,11 +1,11 @@
 #[global_allocator]
-static ALLOCATOR: grana_log::memory::Track = grana_log::memory::Track;
+static ALLOCATOR: grana_base::log::memory::Track = grana_base::log::memory::Track;
 
 fn main() {
     let code = std::thread::Builder::new()
         .name("grana".to_owned())
         .stack_size(16 << 20)
-        .spawn(grana_cli::run)
+        .spawn(grana::run)
         .expect("grana command thread must start")
         .join()
         .expect("grana command thread must not panic");

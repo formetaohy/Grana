@@ -1,4 +1,4 @@
-use grana_volume::Spacing;
+use grana_core::Spacing;
 
 const NANOMETRE: f32 = 1.0e-3;
 const NANOMETRE_SPACING: std::ops::RangeInclusive<f32> = 1.0..=100.0;

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use grana_analysis::localization::LocalizationReport;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 use grana_measure::{ColocPair, ColocSettings, ColocThresholds};
 use grana_optics::MeasuredPsf;
 use grana_protocol::{Protocol, Step};
@@ -145,11 +145,11 @@ impl Replay {
         let infos = protocol
             .derived_infos(&scene.dataset.channels()[..base])
             .map_err(|error| Fault::external(error.to_string()))?;
-        if base + infos.len() > grana_volume::CHANNEL_LIMIT {
+        if base + infos.len() > grana_core::CHANNEL_LIMIT {
             return Err(Fault::ProtocolChannelLimit {
                 derived: infos.len(),
                 base,
-                limit: grana_volume::CHANNEL_LIMIT,
+                limit: grana_core::CHANNEL_LIMIT,
             });
         }
         scene.set_derived_layout(infos)?;

@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread::sleep;
 use std::time::Duration;
 
-use grana_sync::{Cancel, Mutex};
+use grana_base::sync::{Cancel, Mutex};
 use quick_xml::Reader;
 use quick_xml::events::Event as XmlEvent;
 use serde::{Deserialize, Serialize};
@@ -247,7 +247,7 @@ fn cache_root() -> Option<PathBuf> {
     if let Some(root) = TEST_CACHE.get() {
         return Some(root.clone());
     }
-    grana_dir::cache()
+    grana_base::dir::cache()
 }
 
 fn cache_directory() -> Option<PathBuf> {

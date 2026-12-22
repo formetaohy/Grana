@@ -1,4 +1,4 @@
-use grana_volume::Spacing;
+use grana_core::Spacing;
 
 use crate::bessel;
 

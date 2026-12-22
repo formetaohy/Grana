@@ -1,5 +1,5 @@
+use grana_core::{Pyramid, Region};
 use grana_display::Camera;
-use grana_volume::{Pyramid, Region};
 
 const SPARE_SLOT: usize = 1;
 

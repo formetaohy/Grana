@@ -3,11 +3,11 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 
 use glam::Vec3;
-use grana_codec::{Decoder, Encoder, FAULT_VALUE, Fault};
+use grana_base::codec::{Decoder, Encoder, FAULT_VALUE, Fault};
 use grana_geometry::{Bounds, Decode, Payload, Reframe};
 use grana_store::{Error, Page, RangeReader, SpillStore, SpilledWriter, StoreId, Stored};
 
-use grana_volume::{Basis, Extent, Level, Stretch};
+use grana_core::{Basis, Extent, Level, Stretch};
 
 use crate::intensity::{AccumulatorParts, SampleAccumulator};
 

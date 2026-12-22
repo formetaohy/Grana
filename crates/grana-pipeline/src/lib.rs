@@ -1,4 +1,5 @@
 mod batch;
+pub mod calibration;
 pub mod capture;
 pub mod channels;
 mod copy;

@@ -4,7 +4,7 @@ use grana_geometry::Bounds;
 use grana_object::{ObjectAnchor, ObjectIds, SpotPage, SpotSet};
 use grana_store::{Digest, Page, SpillStore, SpilledWriter};
 
-use grana_volume::Stretch;
+use grana_core::Stretch;
 
 use crate::object::{ObjectFrame, ObjectKind};
 
@@ -26,8 +26,8 @@ pub enum Frame {
     },
 }
 
-fn fault(error: grana_store::Error) -> grana_fault::Fault {
-    grana_fault::Fault::external(error.to_string())
+fn fault(error: grana_store::Error) -> grana_base::fault::Fault {
+    grana_base::fault::Fault::external(error.to_string())
 }
 
 impl Frame {
@@ -38,7 +38,7 @@ impl Frame {
     pub(crate) fn paged(
         store: &Arc<SpillStore>,
         spots: Arc<SpotSet>,
-    ) -> Result<Self, grana_fault::Fault> {
+    ) -> Result<Self, grana_base::fault::Fault> {
         Ok(Self::Paged {
             page: Page::stored(store, SpotPage::new(Arc::clone(&spots))).map_err(fault)?,
             objects: spots.len(),
@@ -75,7 +75,7 @@ impl Frame {
         }
     }
 
-    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_fault::Fault> {
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_base::fault::Fault> {
         match self {
             Self::Resident(frame) => Ok(Self::Resident(Arc::new(frame.scaled(stretch)?))),
             Self::Paged { page, .. } => {
@@ -170,7 +170,7 @@ impl Frame {
     pub fn retain_spots(
         &self,
         keep: &[bool],
-    ) -> Result<(Self, Vec<ObjectAnchor>), grana_fault::Fault> {
+    ) -> Result<(Self, Vec<ObjectAnchor>), grana_base::fault::Fault> {
         assert_eq!(
             keep.len(),
             self.objects(),
@@ -267,7 +267,7 @@ impl Frame {
         }
     }
 
-    pub fn shared(&self) -> Result<Arc<ObjectFrame>, grana_fault::Fault> {
+    pub fn shared(&self) -> Result<Arc<ObjectFrame>, grana_base::fault::Fault> {
         match self {
             Self::Resident(frame) => Ok(Arc::clone(frame)),
             Self::Paged { page, .. } => {
@@ -277,7 +277,7 @@ impl Frame {
         }
     }
 
-    pub fn spot_frame(&self) -> Result<Option<Arc<SpotSet>>, grana_fault::Fault> {
+    pub fn spot_frame(&self) -> Result<Option<Arc<SpotSet>>, grana_base::fault::Fault> {
         match self {
             Self::Resident(frame) => match frame.as_ref() {
                 ObjectFrame::Spots(spots) => Ok(Some(Arc::clone(spots))),
@@ -290,23 +290,23 @@ impl Frame {
         }
     }
 
-    fn load(&self, page: &Page<SpotPage>) -> Result<Arc<SpotPage>, grana_fault::Fault> {
+    fn load(&self, page: &Page<SpotPage>) -> Result<Arc<SpotPage>, grana_base::fault::Fault> {
         page.load().map_err(fault)
     }
 }
 
-pub(crate) fn spot_store() -> Result<Arc<SpillStore>, grana_fault::Fault> {
+pub(crate) fn spot_store() -> Result<Arc<SpillStore>, grana_base::fault::Fault> {
     SpillStore::temporary(SPOT_BUDGET).map_err(fault)
 }
 
-pub(crate) fn open_store() -> Result<Arc<SpillStore>, grana_fault::Fault> {
+pub(crate) fn open_store() -> Result<Arc<SpillStore>, grana_base::fault::Fault> {
     spot_store()
 }
 
 pub(crate) fn place(
     store: Option<&Arc<SpillStore>>,
     frame: Arc<ObjectFrame>,
-) -> Result<Frame, grana_fault::Fault> {
+) -> Result<Frame, grana_base::fault::Fault> {
     match (frame.as_ref(), store) {
         (ObjectFrame::Spots(spots), Some(store)) => Frame::paged(store, Arc::clone(spots)),
         (ObjectFrame::Spots(_), None) => Ok(Frame::resident(frame)),
@@ -333,7 +333,7 @@ fn digests_equal(left: &Page<SpotPage>, right: &Page<SpotPage>) -> bool {
     match (left.digest(), right.digest()) {
         (Ok(wanted), Ok(held)) => wanted == held,
         (Err(error), _) | (_, Err(error)) => {
-            grana_log::alert!("the spot frames cannot be compared: {error}");
+            grana_base::alert!("the spot frames cannot be compared: {error}");
             false
         }
     }
@@ -357,12 +357,12 @@ impl PartialEq for Frame {
                     Ok(wanted) => match Digest::of_payload(&SpotPage::new(Arc::clone(spots))) {
                         Ok(held) => wanted == held,
                         Err(error) => {
-                            grana_log::alert!("the spot frames cannot be compared: {error}");
+                            grana_base::alert!("the spot frames cannot be compared: {error}");
                             false
                         }
                     },
                     Err(error) => {
-                        grana_log::alert!("the spot frames cannot be compared: {error}");
+                        grana_base::alert!("the spot frames cannot be compared: {error}");
                         false
                     }
                 },

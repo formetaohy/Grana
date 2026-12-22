@@ -3,15 +3,15 @@ use std::ops::Range;
 
 use rayon::prelude::*;
 
+use grana_core::{ChannelInfo, Extent, Level, Spacing, VoxelData};
 use grana_scene::{
     BooleanOperator, BooleanSpec, DerivedSpec, EnhanceKind, EnhanceSpec, GAUSSIAN_REACH,
     LinearSpec, MorphologyKind, Operation, PixelClassifierSpec, enhancement_halo, median_halo,
     morphology_halo,
 };
-use grana_volume::{ChannelInfo, Extent, Level, Spacing, VoxelData};
 
 use super::ChannelsError;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 const HALO_LIMIT: u32 = 256;
 const TUBENESS_CUTOFF: f64 = 0.05;
@@ -964,7 +964,7 @@ fn gaussian(sigma: f32) -> Vec<f32> {
         return vec![1.0];
     }
     let radius = (GAUSSIAN_REACH * sigma).ceil().max(1.0) as usize;
-    grana_volume::gaussian(sigma, radius)
+    grana_core::gaussian(sigma, radius)
 }
 
 fn gaussian_axis(

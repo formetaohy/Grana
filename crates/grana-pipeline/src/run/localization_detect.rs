@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
+use grana_base::sync::Cancel;
 use grana_object::{LocalizationParams, ObjectIdSource, SpotSet};
 use grana_scene::{Alignment, ObjectFrame};
-use grana_sync::Cancel;
 
 use super::localization::{SAMPLE_LEVEL, intensities};
 use crate::channels::Channels;
 use crate::event::Event;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
 
 pub struct DetectLocalizationRequest {
     channel: usize,

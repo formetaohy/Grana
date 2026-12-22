@@ -1,4 +1,4 @@
-use grana_volume::Stretch;
+use grana_core::Stretch;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {

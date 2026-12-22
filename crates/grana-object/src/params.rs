@@ -1,4 +1,4 @@
-use grana_volume::{Reach, Stretch};
+use grana_core::{Reach, Stretch};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceCut {

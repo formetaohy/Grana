@@ -1,3 +1,4 @@
+#[cfg(feature = "jpeg")]
 use std::io::Cursor;
 
 pub(crate) struct Decoded {
@@ -7,6 +8,7 @@ pub(crate) struct Decoded {
     pub pixels: Vec<u8>,
 }
 
+#[cfg(feature = "jpeg")]
 pub(crate) fn decode(input: &[u8], kind: &str) -> Result<Decoded, String> {
     let mut decoder = zune_jpeg::JpegDecoder::new(Cursor::new(input));
     decoder
@@ -31,4 +33,9 @@ pub(crate) fn decode(input: &[u8], kind: &str) -> Result<Decoded, String> {
         components,
         pixels,
     })
+}
+
+#[cfg(not(feature = "jpeg"))]
+pub(crate) fn decode(_input: &[u8], _kind: &str) -> Result<Decoded, String> {
+    Err("the jpeg feature is not compiled".to_string())
 }

@@ -2,14 +2,14 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_base::sync::Cancel;
 use grana_geometry::PackedMesh;
 use grana_interop::geff;
 use grana_interop::tracks::Axes;
 use grana_interop::{Detection, Edge, Lineage, Mesh, Objects, Related, Shape};
 use grana_object::{LinkConfidence, TrackSet};
 use grana_scene::{ObjectFrame, ObjectKind, ObjectSetId, Origin, Scene};
-use grana_sync::Cancel;
 
 const DEFAULT_QUALITY: f32 = 0.0;
 

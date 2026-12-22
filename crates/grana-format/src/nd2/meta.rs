@@ -1,4 +1,4 @@
-use grana_volume::Illumination;
+use grana_core::Illumination;
 
 use crate::nd2::lv::{Value, bool_list, list_items, unwrap_root};
 

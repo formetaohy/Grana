@@ -1,11 +1,11 @@
-use grana_animation::Animations;
+use grana_core::{Fingerprint, Reach};
 use grana_display::Coloring;
 use grana_measure::{Aggregate, Group, channel_keys};
 use grana_optics::{Psf, PsfParams};
+use grana_scene::animation::Animations;
 use grana_scene::{
     ColumnKey, Measure, ObjectParams, ObjectSet, Provenance, Recipe, Scene, Seeds, SegmentParams,
 };
-use grana_volume::{Fingerprint, Reach};
 
 use crate::{
     AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator, BooleanSpec, ChannelSpec,

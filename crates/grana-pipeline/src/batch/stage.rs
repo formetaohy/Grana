@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use grana_checkpoint::Ledger;
-use grana_fault::Fault;
+use grana_artifact::checkpoint::Ledger;
+use grana_base::fault::Fault;
 
 use super::Task;
 use super::discover::DatasetEntry;
@@ -176,7 +176,7 @@ fn prune_empty(directory: &Path, stop: &Path) {
 }
 
 fn fingerprint(output: &Path, dataset: &DatasetEntry, task: &Task<'_>) -> String {
-    grana_plan::Fingerprint::new("analyze-stage")
+    grana_artifact::plan::Fingerprint::new("analyze-stage")
         .field("protocol", task.digest.to_string())
         .field("effective", task.protocol.digest().to_string())
         .field("build", resume::build())

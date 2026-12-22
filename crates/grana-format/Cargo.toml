@@ -7,58 +7,55 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-grana-archive = { workspace = true }
-grana-checkpoint = { workspace = true }
-grana-file = { workspace = true }
-grana-log = { workspace = true }
-grana-net = { workspace = true }
-grana-ome = { workspace = true }
-grana-store = { workspace = true }
-grana-sync = { workspace = true }
-grana-volume = { workspace = true }
-grana-warp = { workspace = true }
 arrow-array = { workspace = true }
 arrow-buffer = { workspace = true }
 arrow-schema = { workspace = true }
+base64 = { workspace = true }
 blosc-src = { workspace = true }
-bytes = { workspace = true }
-parquet = { workspace = true }
 bytemuck = { workspace = true }
-half = { workspace = true }
+bytes = { workspace = true }
+crc32fast = { workspace = true }
+dicom-toolkit-jpeg2000 = { workspace = true, optional = true }
 fax = { workspace = true }
 flate2 = { workspace = true }
-hdf5-pure = { workspace = true }
-lz4_flex = { workspace = true }
-num-complex = "0.4"
-base64 = { workspace = true }
-crc32fast = { workspace = true }
 glob = { workspace = true }
-miniz_oxide = { workspace = true }
-roxmltree = { workspace = true }
-image-webp = { workspace = true }
-jpeg-decoder = { workspace = true }
-jxl-oxide = { workspace = true }
-rust-j2k = { workspace = true }
-ruzstd = { workspace = true }
-quick-xml-042 = { workspace = true }
-schemars = { workspace = true }
-serde = { workspace = true }
-xxhash-rust = { workspace = true }
-dicom-toolkit-jpeg2000 = { workspace = true }
+grana-artifact = { workspace = true }
+grana-base = { workspace = true }
+grana-core = { workspace = true }
+grana-file = { workspace = true }
+grana-net = { workspace = true }
+grana-store = { workspace = true }
+grana-warp = { workspace = true }
+half = { workspace = true }
+hdf5-pure = { workspace = true }
+image-webp = { workspace = true, optional = true }
+jpeg-decoder = { workspace = true, optional = true }
+jxl-oxide = { workspace = true, optional = true }
 lerc-rs = { workspace = true }
+lz4_flex = { workspace = true, optional = true }
+miniz_oxide = { workspace = true }
+num-complex = "0.4"
 oxiarc-lzma = { workspace = true }
 oxideav-mjpeg = { workspace = true }
+parquet = { workspace = true }
 png = { workspace = true }
+pure_jpegls = { workspace = true, optional = true }
 quick-xml = { workspace = true }
+quick-xml-042 = { workspace = true }
 rayon = { workspace = true }
+roxmltree = { workspace = true }
+rust-j2k = { workspace = true, optional = true }
+ruzstd = { workspace = true, optional = true }
+schemars = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-weezl = { workspace = true }
+weezl = { workspace = true, optional = true }
+xxhash-rust = { workspace = true }
 zarrs = { workspace = true }
 zip = { workspace = true }
-zune-jpeg = { workspace = true }
-pure_jpegls = { workspace = true }
-zstd = { workspace = true }
+zstd = { workspace = true, optional = true }
+zune-jpeg = { workspace = true, optional = true }
 
 [features]
 default = [
@@ -73,18 +70,16 @@ default = [
     "deflate",
     "lz4",
 ]
-zstd = []
-jpeg = []
-jpegls = []
+zstd = ["dep:zstd", "dep:ruzstd"]
+jpeg = ["dep:jpeg-decoder", "dep:zune-jpeg"]
+jpegls = ["dep:pure_jpegls"]
 jpegxr = []
-jpeg2000 = []
-jpegxl = []
-webp = []
-lzw = []
+jpeg2000 = ["dep:rust-j2k", "dep:dicom-toolkit-jpeg2000"]
+jpegxl = ["dep:jxl-oxide"]
+webp = ["dep:image-webp"]
+lzw = ["dep:weezl"]
 deflate = []
-lz4 = []
-
-[dev-dependencies]
+lz4 = ["dep:lz4_flex"]
 
 [lints]
 workspace = true

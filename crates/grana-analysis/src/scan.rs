@@ -1,9 +1,9 @@
-use grana_sync::Cancel;
+use grana_base::sync::Cancel;
 use std::ops::Range;
 
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_core::{Intensity, Level, Pyramid, Region as VolumeRegion, VoxelData};
 use grana_object::{IntensityTable, ObjectIds, SampleAccumulator, Spot, SpotSet};
-use grana_volume::{Intensity, Level, Pyramid, Region as VolumeRegion, VoxelData};
 
 use grana_object::{Mask, SpotParams};
 
@@ -312,7 +312,7 @@ impl FitLimits {
         if !self.limited() {
             return;
         }
-        grana_log::warn!(
+        grana_base::warn!(
             target: "grana::analysis",
             window_limited = self.window,
             ratio_limited = self.ratio,
@@ -370,8 +370,7 @@ impl SpotScan {
                 budget.read_voxels()
             );
         }
-        let kernels =
-            [0, 1, 2].map(|axis| grana_volume::gaussian(sigma_index[axis], truncate[axis]));
+        let kernels = [0, 1, 2].map(|axis| grana_core::gaussian(sigma_index[axis], truncate[axis]));
         let weights = spacing.map(|step| 1.0 / (step * step));
         let scale = (sigma[0] * sigma[1] * sigma[2]).powf(2.0 / 3.0);
         Self {

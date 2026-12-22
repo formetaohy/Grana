@@ -5,12 +5,12 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
-use grana_codec::{Decoder, Encoder, FAULT_TAG, FAULT_VALUE, Fault};
+use grana_base::codec::{Decoder, Encoder, FAULT_TAG, FAULT_VALUE, Fault};
 
 use crate::Mesh;
 use crate::reframe::Reframe;
+use grana_core::Stretch;
 use grana_store::{Decode, Error, Payload};
-use grana_volume::Stretch;
 
 pub(crate) const UNIT: f32 = 65535.0;
 const NARROW_LIMIT: usize = u16::MAX as usize;

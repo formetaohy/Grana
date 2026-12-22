@@ -2,10 +2,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use grana_analysis::distance_field;
-use grana_fault::Fault;
+use grana_base::fault::Fault;
+use grana_base::sync::{Cancel, Mutex};
+use grana_core::{ChannelInfo, VoxelData};
 use grana_scene::{MaskChannel, distance_halo};
-use grana_sync::{Cancel, Mutex};
-use grana_volume::{ChannelInfo, VoxelData};
 
 use super::{ChannelsError, Site, TILE};
 

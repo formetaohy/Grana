@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::core::region::Region;
 use crate::core::{Dataset, ImageInfo, PixelType, Plane, PlaneIndex};
-use grana_volume::{Extent, Measured, VoxelData};
+use grana_core::{Extent, Measured, VoxelData};
 
 use crate::readout::error::Error;
 use crate::readout::plane::{self, Key, View};
@@ -29,7 +29,7 @@ pub(crate) fn measure(
         })?;
     let mut ranges = Vec::with_capacity(views.len());
     for view in views {
-        let mut census = grana_volume::Census::of(extent, frames.max(1));
+        let mut census = grana_core::Census::of(extent, frames.max(1));
         let sampled_times = census_times(frames);
         if regional {
             let mut blocks = Vec::new();

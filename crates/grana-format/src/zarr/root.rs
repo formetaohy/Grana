@@ -4,9 +4,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use grana_base::sync::Mutex;
 use grana_net::{Client, Presence, Span, Target, Transfer};
 use grana_store::Pages;
-use grana_sync::Mutex;
 use zarrs::array::{Array, ArraySubset};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::byte_range::{ByteRange, ByteRangeIterator};
@@ -958,7 +958,7 @@ impl RemoteStore {
             }
         }
         if let Some(children) = attributes
-            .get(grana_archive::ANNOTATION)
+            .get(crate::archive::ANNOTATION)
             .and_then(|value| value.get("children"))
             .and_then(serde_json::Value::as_object)
         {

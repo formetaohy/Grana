@@ -1,8 +1,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use grana_sync::Mutex;
-use grana_volume::VoxelFormat;
+use grana_base::sync::Mutex;
+use grana_core::VoxelFormat;
 use hdf5_pure::{Datatype, DatatypeByteOrder, Layout};
 
 use crate::ims::Error;

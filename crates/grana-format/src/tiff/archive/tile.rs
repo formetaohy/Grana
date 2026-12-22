@@ -1,9 +1,9 @@
 use std::io::Write;
 
+use crate::archive::{Block, Filler};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use grana_archive::{Block, Filler};
-use grana_volume::{Level, VoxelFormat};
+use grana_core::{Level, VoxelFormat};
 
 pub(crate) const SIDE: u32 = 256;
 
