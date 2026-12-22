@@ -473,6 +473,7 @@ pub(crate) enum PresetArg {
     Filaments,
     Neurons,
     Tracking,
+    CellTracking,
     Colocalization,
 }
 
@@ -484,6 +485,7 @@ impl PresetArg {
             Self::Filaments => grana_protocol::ProtocolPreset::Filaments,
             Self::Neurons => grana_protocol::ProtocolPreset::Neurons,
             Self::Tracking => grana_protocol::ProtocolPreset::Tracking,
+            Self::CellTracking => grana_protocol::ProtocolPreset::CellTracking,
             Self::Colocalization => grana_protocol::ProtocolPreset::Colocalization,
         }
     }

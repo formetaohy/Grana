@@ -405,6 +405,14 @@ impl Slab<'_> {
         let base = self.strides[1] * y as usize + self.strides[2] * z as usize;
         Some(&self.values[base..base + self.dims[0]])
     }
+
+    pub(crate) fn values(&self) -> &[f32] {
+        self.values
+    }
+
+    pub(crate) fn dims(&self) -> [usize; 3] {
+        self.dims
+    }
 }
 
 fn blur(

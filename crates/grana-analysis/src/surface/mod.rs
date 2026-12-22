@@ -11,6 +11,7 @@ mod emit;
 mod label;
 mod mask;
 mod prepare;
+mod seeded;
 mod tile;
 
 use std::ops::Range;
@@ -32,6 +33,7 @@ use detection::DetectionSource;
 use distance::Distance;
 pub use edit::{apply, merge, split};
 use mask::SolidMask;
+use seeded::FixedLabels;
 use tile::{Tile, TileResult};
 
 use crate::budget::Budget;
@@ -583,6 +585,14 @@ impl SurfaceBuilder {
         let Some(seeds) = self.seeds(&mask.solid)? else {
             return Ok(SurfaceScan::Empty);
         };
+        let fixed = if self.seed_policy != SeedPolicy::Unseeded && !seeds.is_empty() {
+            match seeded::watershed(&image, &mask.solid, self.anchor, &cover, &seeds, cancel)? {
+                Some(fixed) => Some(fixed),
+                None => return Ok(SurfaceScan::Cancelled),
+            }
+        } else {
+            None
+        };
         let seeds = &seeds[..];
         let base = (DISTANCE_LIMIT * self.widest()).min(DISTANCE_LIMIT_MAX);
         let distance = Distance::build(&self, &mask.solid, desired);
@@ -591,7 +601,7 @@ impl SurfaceBuilder {
         let limit = (distance.reach().ceil() as u32)
             .saturating_add(margin)
             .clamp(base, ceiling);
-        let pass = Pass::new(&self, limit, seeds, &distance, frame);
+        let pass = Pass::new(&self, limit, seeds, &distance, frame, fixed.as_ref());
         let window = frame.window(frame.worker_bytes() + work::SURFACE_FRAGMENT_BYTES);
         let workers = desired.min(pass.total().max(1));
         grana_base::info!(
@@ -645,6 +655,7 @@ impl SurfaceBuilder {
             desired,
             Some(store),
             Some(cancel),
+            self.seed_policy == SeedPolicy::Strict,
         )?
         else {
             return Ok(SurfaceScan::Empty);
@@ -673,7 +684,7 @@ pub fn recut(
     let loaded = topology
         .load()
         .map_err(|error| Fault::external(error.to_string()))?;
-    let Some(cut) = cut::cut(&loaded, spec, set.removed(), workers, store, None)? else {
+    let Some(cut) = cut::cut(&loaded, spec, set.removed(), workers, store, None, false)? else {
         return Ok(None);
     };
     let cut = cut.with_topology(topology.clone());
@@ -686,6 +697,7 @@ struct Pass<'a> {
     limit: u32,
     distance: &'a Distance,
     budget: Budget,
+    fixed: Option<&'a FixedLabels>,
 }
 
 impl<'a> Pass<'a> {
@@ -695,6 +707,7 @@ impl<'a> Pass<'a> {
         seeds: &'a [[i64; 3]],
         distance: &'a Distance,
         budget: Budget,
+        fixed: Option<&'a FixedLabels>,
     ) -> Self {
         Self {
             plan,
@@ -702,6 +715,7 @@ impl<'a> Pass<'a> {
             limit,
             distance,
             budget,
+            fixed,
         }
     }
 

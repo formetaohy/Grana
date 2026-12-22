@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use super::seeded::FixedLabels;
 use super::tile::TileScratch;
 use super::{EMPTY, Measure, Tile, find, strides_of};
 use crate::label::NEIGHBOURS;
@@ -185,6 +186,71 @@ impl Tile<'_> {
                 }
             }
         }
+    }
+
+    pub(super) fn fixed_labels(&mut self, fixed: &FixedLabels) {
+        let dims = self.dims;
+        let start = self.start;
+        let count = dims[0] * dims[1] * dims[2];
+        self.labels.clear();
+        self.labels.resize(count, EMPTY);
+        self.mask.clear();
+        self.mask.resize(count, false);
+        self.chamfer.clear();
+        self.necks.clear();
+        self.seeds.clear();
+        self.nodes.clear();
+        self.accumulators.clear();
+        let mut map = vec![EMPTY; fixed.seeds() + 1];
+        let mut low = [usize::MAX; 3];
+        let mut high = [0usize; 3];
+        let mut occupied = false;
+        for z in 0..dims[2] {
+            let voxel_z = start[2] + z as i64;
+            for y in 0..dims[1] {
+                let voxel_y = start[1] + y as i64;
+                let base = dims[0] * (y + dims[1] * z);
+                for x in 0..dims[0] {
+                    let voxel_x = start[0] + x as i64;
+                    let label = fixed.label([voxel_x, voxel_y, voxel_z]);
+                    if label == 0 {
+                        continue;
+                    }
+                    let slot = base + x;
+                    let node = map[label as usize];
+                    let node = if node == EMPTY {
+                        let index = self.create_node(0);
+                        self.nodes[index as usize].seed = label - 1;
+                        map[label as usize] = index;
+                        index
+                    } else {
+                        node
+                    };
+                    self.labels[slot] = node;
+                    self.mask[slot] = true;
+                    occupied = true;
+                    low[0] = low[0].min(x);
+                    low[1] = low[1].min(y);
+                    low[2] = low[2].min(z);
+                    high[0] = high[0].max(x + 1);
+                    high[1] = high[1].max(y + 1);
+                    high[2] = high[2].max(z + 1);
+                }
+            }
+        }
+        self.space = if occupied {
+            let mut space = [0usize; 3];
+            for axis in 0..3 {
+                space[axis] = low[axis].saturating_sub(1);
+            }
+            let mut far = [0usize; 3];
+            for axis in 0..3 {
+                far[axis] = (high[axis] + 1).min(dims[axis]);
+            }
+            (space, far)
+        } else {
+            ([0; 3], [0; 3])
+        };
     }
 
     pub(super) fn record_necks(&mut self) {

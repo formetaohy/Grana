@@ -1,12 +1,12 @@
 use grana_core::{ChannelInfo, Spacing};
 use grana_measure::ColocSettings;
 use grana_object::TrackParams;
-use grana_object::{FilamentParams, Threshold};
+use grana_object::{FilamentParams, SpotParams, SurfaceFilter, SurfaceParams, Threshold};
 use grana_scene::{ObjectKind, ObjectParams};
 
 use crate::{
     ChannelSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, Protocol, ProtocolError, SetSpec,
-    SourceSpec, TrackSpec, WindowSpec,
+    SourceSpec, TrackExportSpec, TrackSpec, WindowSpec,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,16 +16,18 @@ pub enum ProtocolPreset {
     Filaments,
     Neurons,
     Tracking,
+    CellTracking,
     Colocalization,
 }
 
 impl ProtocolPreset {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Spots,
         Self::Surfaces,
         Self::Filaments,
         Self::Neurons,
         Self::Tracking,
+        Self::CellTracking,
         Self::Colocalization,
     ];
 
@@ -36,6 +38,7 @@ impl ProtocolPreset {
             "filaments" => Some(Self::Filaments),
             "neurons" => Some(Self::Neurons),
             "tracking" => Some(Self::Tracking),
+            "cell-tracking" => Some(Self::CellTracking),
             "colocalization" => Some(Self::Colocalization),
             _ => None,
         }
@@ -48,6 +51,7 @@ impl ProtocolPreset {
             Self::Filaments => "filaments",
             Self::Neurons => "neurons",
             Self::Tracking => "tracking",
+            Self::CellTracking => "cell-tracking",
             Self::Colocalization => "colocalization",
         }
     }
@@ -101,12 +105,71 @@ impl Protocol {
             }
         };
         let primary = resolve(primary, "the preset")?;
+        if preset == ProtocolPreset::CellTracking {
+            let seeds = set_of(
+                "seeds",
+                "Seeds",
+                [1.0, 0.9, 0.1],
+                source_of(
+                    &primary,
+                    ObjectParams::Spots(SpotParams::new(grana_core::Reach::of([20.0; 3]), 0.6)),
+                ),
+                None,
+                Vec::new(),
+            );
+            let cells_params = SurfaceParams::new(
+                Threshold::local(0.05),
+                grana_core::Reach::voxels(spacing, 3.0),
+                0.2,
+                10.0,
+                SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+            );
+            let style = ObjectKind::Surfaces.track_style(spacing);
+            let cells = set_of(
+                "cells",
+                "Cells",
+                [0.2, 0.7, 1.0],
+                surfaces_source(&primary, cells_params, Some("seeds")),
+                Some(track_of(style.params(), style.thickness(), style.visible())),
+                vec![TrackExportSpec::Ctc],
+            );
+            return Protocol {
+                origin: None,
+                stitch: None,
+                region: None,
+                render: None,
+                channels: channel_specs,
+                derived: Vec::new(),
+                drifts: Vec::new(),
+                registration: None,
+                mask_radius: 0.0,
+                mask_filter: None,
+                annotations: Vec::new(),
+                profiles: Vec::new(),
+                distance_profiles: Vec::new(),
+                sets: vec![seeds, cells],
+                relations: Vec::new(),
+                coloc: None,
+                composition: None,
+                label_images: Vec::new(),
+                view: None,
+                animations: Vec::new(),
+                selected_animation: None,
+                views: Vec::new(),
+                snapshot: None,
+                figure: None,
+                overrides: Vec::new(),
+                disabled: Vec::new(),
+            }
+            .checked();
+        }
         let kind = match preset {
             ProtocolPreset::Spots | ProtocolPreset::Tracking | ProtocolPreset::Colocalization => {
                 ObjectKind::Spots
             }
             ProtocolPreset::Surfaces => ObjectKind::Surfaces,
             ProtocolPreset::Filaments | ProtocolPreset::Neurons => ObjectKind::Filaments,
+            ProtocolPreset::CellTracking => unreachable!("cell tracking builds two surface sets"),
         };
         let params = match preset {
             ProtocolPreset::Neurons => ObjectParams::Filaments(FilamentParams::new(
@@ -130,7 +193,7 @@ impl Protocol {
             ProtocolPreset::Spots | ProtocolPreset::Tracking | ProtocolPreset::Colocalization => {
                 [1.0, 0.45, 0.1]
             }
-            ProtocolPreset::Surfaces => [0.2, 0.7, 1.0],
+            ProtocolPreset::Surfaces | ProtocolPreset::CellTracking => [0.2, 0.7, 1.0],
             ProtocolPreset::Filaments | ProtocolPreset::Neurons => [0.4, 1.0, 0.5],
         };
         let track = match preset {
@@ -179,31 +242,7 @@ impl Protocol {
             }
             _ => None,
         };
-        let set = SetSpec {
-            key: key.to_string(),
-            name: name.to_string(),
-            color,
-            visible: true,
-            labels: false,
-            label: None,
-            opacity: 1.0,
-            material: None,
-            color_by: None,
-            track_by: None,
-            classifier: None,
-            grouping: None,
-            external: Vec::new(),
-            formulas: Vec::new(),
-            object_coloc: None,
-            source,
-            mask: None,
-            track,
-            curation: None,
-            measure: None,
-            meshes: Vec::new(),
-            track_exports: Vec::new(),
-            spatial: false,
-        };
+        let set = set_of(key, name, color, source, track, Vec::new());
         Protocol {
             origin: None,
             stitch: None,
@@ -233,6 +272,78 @@ impl Protocol {
             disabled: Vec::new(),
         }
         .checked()
+    }
+}
+
+fn set_of(
+    key: &str,
+    name: &str,
+    color: [f32; 3],
+    source: SourceSpec,
+    track: Option<TrackSpec>,
+    track_exports: Vec<TrackExportSpec>,
+) -> SetSpec {
+    SetSpec {
+        key: key.to_string(),
+        name: name.to_string(),
+        color,
+        visible: true,
+        labels: false,
+        label: None,
+        opacity: 1.0,
+        material: None,
+        color_by: None,
+        track_by: None,
+        classifier: None,
+        grouping: None,
+        external: Vec::new(),
+        formulas: Vec::new(),
+        object_coloc: None,
+        source,
+        mask: None,
+        track,
+        curation: None,
+        measure: None,
+        meshes: Vec::new(),
+        track_exports,
+        spatial: false,
+    }
+}
+
+fn surfaces_source(channel: &str, params: SurfaceParams, seed_source: Option<&str>) -> SourceSpec {
+    match source_of(channel, ObjectParams::Surfaces(params)) {
+        SourceSpec::Surfaces {
+            channel,
+            threshold,
+            threshold_absolute,
+            grain,
+            grain_y,
+            grain_z,
+            split,
+            min_volume,
+            opening,
+            closing,
+            min_sphericity,
+            min_mean_intensity,
+            seeds,
+            ..
+        } => SourceSpec::Surfaces {
+            channel,
+            threshold,
+            threshold_absolute,
+            grain,
+            grain_y,
+            grain_z,
+            split,
+            min_volume,
+            opening,
+            closing,
+            min_sphericity,
+            min_mean_intensity,
+            seeds,
+            seed_source: seed_source.map(str::to_string),
+        },
+        _ => unreachable!("a surface source is built from surface parameters"),
     }
 }
 

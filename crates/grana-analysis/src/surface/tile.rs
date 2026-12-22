@@ -173,21 +173,25 @@ impl<'a> Tile<'a> {
             self.field.clear();
             self.field.resize(field_count, 0.0);
             self.field();
-            self.watershed();
-            self.record_necks();
-            if super::halted(cancel, stop) {
-                return TileResult::Cancelled;
-            }
-            for (seed, position) in pass.seeds.iter().enumerate() {
-                let inside = (0..3).all(|axis| {
-                    position[axis] >= core[axis].start as i64
-                        && position[axis] < core[axis].end as i64
-                });
-                if !inside {
-                    continue;
+            if let Some(fixed) = pass.fixed {
+                self.fixed_labels(fixed);
+            } else {
+                self.watershed();
+                self.record_necks();
+                if super::halted(cancel, stop) {
+                    return TileResult::Cancelled;
                 }
-                if let Some(label) = self.seed_label(*position) {
-                    self.seeds.push((seed as u32, label));
+                for (seed, position) in pass.seeds.iter().enumerate() {
+                    let inside = (0..3).all(|axis| {
+                        position[axis] >= core[axis].start as i64
+                            && position[axis] < core[axis].end as i64
+                    });
+                    if !inside {
+                        continue;
+                    }
+                    if let Some(label) = self.seed_label(*position) {
+                        self.seeds.push((seed as u32, label));
+                    }
                 }
             }
             let nodes_bytes = self.nodes.len() as u64 * std::mem::size_of::<Node>() as u64

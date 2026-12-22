@@ -30,6 +30,7 @@ pub(super) fn cut(
     workers: usize,
     store: Option<&Arc<SpillStore>>,
     cancel: Option<&Cancel>,
+    strict_seeds: bool,
 ) -> Result<Option<SurfaceSet>, Fault> {
     let info = topology.info();
     let seeded = info.seeds() > 0;
@@ -91,7 +92,7 @@ pub(super) fn cut(
         leaves.push(std::mem::take(&mut leaves_of[root as usize]));
         pieces.push(chunk);
     }
-    if kept.len() != info.seeds() {
+    if strict_seeds && kept.len() != info.seeds() {
         let missing = (0..info.seeds())
             .find(|seed| !kept.contains(&(*seed as u32)))
             .expect("the kept seeds cover fewer seed points");

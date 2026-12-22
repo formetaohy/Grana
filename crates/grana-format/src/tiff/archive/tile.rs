@@ -7,7 +7,18 @@ use grana_core::{Level, VoxelFormat};
 
 pub(crate) const SIDE: u32 = 256;
 
-const BLOCK: usize = (SIDE * SIDE) as usize;
+pub(crate) const BLOCK: usize = (SIDE * SIDE) as usize;
+
+pub(crate) fn zero(sample: VoxelFormat) -> Vec<u8> {
+    compress_zero(BLOCK * sample.bytes()).expect("a zero tile compresses into memory")
+}
+
+fn compress_zero(bytes: usize) -> std::io::Result<Vec<u8>> {
+    let raw = vec![0u8; bytes];
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&raw)?;
+    encoder.finish()
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct LevelInfo {

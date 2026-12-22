@@ -69,6 +69,7 @@ pub fn write_archive(path: &Path, spec: &mut ImageSpec<'_>) -> Result<Written, c
         cursor: 0,
         done: 0,
         total,
+        zero: None,
     };
     sink.write(&layout::header())?;
     let mut pointer: Option<u64> = None;
@@ -247,6 +248,7 @@ struct Sink {
     cursor: u64,
     done: usize,
     total: usize,
+    zero: Option<(u64, u64)>,
 }
 
 impl Sink {
@@ -312,17 +314,26 @@ impl Sink {
                     crate::error::Error::write(crate::error::Format::Tiff, &self.path, detail)
                 })?;
             for bytes in blocks {
-                match bytes {
+                let (offset, count) = match bytes {
                     Some(bytes) => {
-                        offsets.push(self.cursor);
-                        counts.push(bytes.len() as u64);
+                        let offset = self.cursor;
                         self.write(&bytes)?;
+                        (offset, bytes.len() as u64)
                     }
-                    None => {
-                        offsets.push(0);
-                        counts.push(0);
-                    }
-                }
+                    None => match self.zero {
+                        Some(held) => held,
+                        None => {
+                            let bytes = tile::zero(sample);
+                            let offset = self.cursor;
+                            self.write(&bytes)?;
+                            let held = (offset, bytes.len() as u64);
+                            self.zero = Some(held);
+                            held
+                        }
+                    },
+                };
+                offsets.push(offset);
+                counts.push(count);
                 self.done += 1;
                 progress(self.done, self.total);
             }
@@ -423,6 +434,71 @@ mod tests {
             image.annotation(crate::archive::DISPLAY_ORIENTATION),
             Some(display)
         );
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn tiff_archive_writes_empty_tiles() {
+        let path = std::env::temp_dir().join(format!(
+            "grana-tiff-empty-{}-{}.ome.tif",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let levels = [Level::new(
+            Extent::new(4, 4, 1),
+            Spacing::new(0.5, 0.5, 1.0),
+        )];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [1.0, 1.0, 1.0],
+            data: Intensity::new(0.0, 2000.0),
+            window: Intensity::new(0.0, 2000.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U16(0),
+            semantics: VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U16(vec![0; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        write_archive(
+            &path,
+            &mut ImageSpec {
+                name: "empty",
+                channels: std::slice::from_ref(&channel),
+                levels: &levels,
+                placement: [0.0; 3],
+                frames: 1,
+                interval: Some(1.0),
+                sample: VoxelFormat::U16,
+                calibration: Calibration::Recorded,
+                orientations: [None; 3],
+                fill: Fill::EveryLevel(&fill),
+                cancel: &cancel,
+                progress: &mut progress,
+                sidecar: None,
+                metadata: &[],
+            },
+        )
+        .unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let ifd = u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize;
+        let count = u64::from_le_bytes(bytes[ifd..ifd + 8].try_into().unwrap()) as usize;
+        for tag in [324u16, 325u16] {
+            let entry = (0..count)
+                .map(|index| ifd + 8 + index * 20)
+                .find(|at| u16::from_le_bytes(bytes[*at..*at + 2].try_into().unwrap()) == tag)
+                .expect("the archive lists its tiles");
+            let value = u64::from_le_bytes(bytes[entry + 12..entry + 20].try_into().unwrap());
+            assert!(value > 0, "a TIFF tile offset and byte count are positive");
+        }
         std::fs::remove_file(&path).unwrap();
     }
 }

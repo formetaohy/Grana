@@ -926,6 +926,36 @@ mod tests {
     };
 
     #[test]
+    fn cell_tracking_preset_seeds_surface_tracking() {
+        let channel = ChannelInfo::new(
+            "DAPI",
+            [0.0, 0.0, 1.0],
+            Statistics::of(Intensity::new(0.0, 255.0), 2),
+            VoxelFormat::U8,
+        );
+        let protocol = Protocol::starter(
+            &[channel],
+            Spacing::new(0.65, 0.65, 0.65),
+            ProtocolPreset::CellTracking,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(protocol.sets().len(), 2);
+        assert_eq!(protocol.sets()[0].key, "seeds");
+        assert_eq!(protocol.sets()[1].key, "cells");
+        assert!(matches!(
+            protocol.sets()[1].source,
+            SourceSpec::Surfaces {
+                seed_source: Some(ref source),
+                ..
+            } if source == "seeds"
+        ));
+        assert!(protocol.sets()[1].track.is_some());
+        assert_eq!(protocol.sets()[1].track_exports, vec![TrackExportSpec::Ctc]);
+    }
+
+    #[test]
     fn drawn_filament_protocol_round_trips_and_stages() {
         let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
         let channel = ChannelInfo::new(

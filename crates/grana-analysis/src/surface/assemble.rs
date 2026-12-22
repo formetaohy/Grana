@@ -13,7 +13,6 @@ pub(super) struct Assembler<'a> {
     pub(super) nodes: Vec<Node>,
     pub(super) accumulators: Vec<SampleAccumulator>,
     pub(super) necks: Vec<(u32, u32, u32)>,
-    pub(super) seed_count: usize,
     pub(super) vertices: Vec<grana_geometry::MeshVertex>,
     pub(super) keys: Vec<u64>,
     pub(super) indices: Vec<u32>,
@@ -33,7 +32,6 @@ impl<'a> Assembler<'a> {
             nodes: Vec::new(),
             accumulators: Vec::new(),
             necks: Vec::new(),
-            seed_count: pass.seeds.len(),
             vertices: Vec::new(),
             keys: Vec::new(),
             indices: Vec::new(),
@@ -84,10 +82,13 @@ impl<'a> Assembler<'a> {
                 continue;
             }
             if node.seed != EMPTY {
-                return Err(Fault::SeedsShareBasin {
-                    first: node.seed as usize + 1,
-                    second: seed as usize + 1,
-                });
+                if self.plan.seed_policy == super::SeedPolicy::Strict {
+                    return Err(Fault::SeedsShareBasin {
+                        first: node.seed as usize + 1,
+                        second: seed as usize + 1,
+                    });
+                }
+                continue;
             }
             node.seed = seed;
         }
@@ -225,13 +226,20 @@ impl<'a> Assembler<'a> {
             })
             .collect();
         let patches = SurfacePatches::new(positions, normals, triangles, basin_of_triangle);
+        let mut seeds: Vec<u32> = nodes
+            .iter()
+            .filter(|node| node.seed != EMPTY)
+            .map(|node| node.seed)
+            .collect();
+        seeds.sort_unstable();
+        seeds.dedup();
         let info = TopologyInfo::new(
             plan.level_index,
             plan.channels.count(),
             plan.channels.detection(),
             plan.placement(),
         )
-        .with_sampling(plan.intensity.span(), plan.intensity.min(), self.seed_count);
+        .with_sampling(plan.intensity.span(), plan.intensity.min(), seeds.len());
         SurfaceTopology::new(info, basins, accumulators, seams, patches)
     }
 

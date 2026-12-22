@@ -362,7 +362,7 @@ impl SpotScan {
         };
         if counts.iter().all(|count| *count > 0) {
             let maximum_read = (0..3)
-                .map(|axis| u64::from(extent[axis].min(core_side) + 2 * halo[axis]))
+                .map(|axis| u64::from(extent[axis].min(core_side + 2 * halo[axis])))
                 .product::<u64>();
             assert!(
                 maximum_read <= budget.read_voxels(),
