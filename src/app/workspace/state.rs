@@ -826,11 +826,12 @@ fn project_source(source: &Source, resolved: &Source, scene: &Scene) -> Option<P
 fn frame_duration(scene: &Scene) -> f32 {
     let frames = scene.frame_count();
     let interval = scene.dataset.frame_interval();
-    if frames <= 1 {
+    let duration = if frames <= 1 {
         interval
     } else {
         interval * frames as f32
-    }
+    };
+    duration.clamp(1.0, Timeline::MAX_DURATION)
 }
 
 fn resolve_project_paths(scene: &mut Scene, project: &Path) -> Result<(), Fault> {

@@ -247,17 +247,28 @@ impl PageLayout {
                 ifd.uints(tags::TILE_BYTE_COUNTS).unwrap_or_default(),
             )
         } else {
-            let rps = ifd
+            let declared = ifd
                 .uint(tags::ROWS_PER_STRIP)
                 .filter(|&r| r > 0)
                 .unwrap_or(u64::from(height))
                 .min(u64::from(height)) as u32;
-            (
-                width,
-                rps,
-                ifd.uints(tags::STRIP_OFFSETS).unwrap_or_default(),
-                ifd.uints(tags::STRIP_BYTE_COUNTS).unwrap_or_default(),
-            )
+            let offsets = ifd.uints(tags::STRIP_OFFSETS).unwrap_or_default();
+            let byte_counts = ifd.uints(tags::STRIP_BYTE_COUNTS).unwrap_or_default();
+            let single = offsets.len() == 1 && byte_counts.len() == 1;
+            let whole = u64::from(width)
+                .checked_mul(u64::from(height))
+                .and_then(|pixels| pixels.checked_mul(u64::from(spp)))
+                .and_then(|samples| samples.checked_mul(u64::from(bits_per_sample)))
+                .map(|bits| bits.div_ceil(8));
+            let rps = match (single && declared < height, whole, byte_counts.first()) {
+                (true, Some(whole), Some(&count))
+                    if ifd.uint(tags::COMPRESSION).unwrap_or(1) == 1 && count >= whole =>
+                {
+                    height
+                }
+                _ => declared,
+            };
+            (width, rps, offsets, byte_counts)
         };
         Ok(PageLayout {
             width,

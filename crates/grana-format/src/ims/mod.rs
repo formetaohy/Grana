@@ -2,6 +2,7 @@ mod check;
 mod codec;
 mod error;
 mod image;
+mod layout;
 mod plane;
 mod scene;
 mod store;
