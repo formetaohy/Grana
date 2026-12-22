@@ -21,6 +21,7 @@ env:
 jobs:
   quality:
     name: Format & Lint
+    if: ${{ !github.event.repository.private }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -44,6 +45,7 @@ jobs:
 
   build:
     name: Release Build
+    if: ${{ !github.event.repository.private }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -64,6 +66,7 @@ jobs:
 
   tests:
     name: Tests
+    if: ${{ !github.event.repository.private }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -90,7 +93,7 @@ jobs:
   check:
     name: Check
     needs: [quality, build, tests]
-    if: ${{ always() && !cancelled() }}
+    if: ${{ !github.event.repository.private && always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

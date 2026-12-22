@@ -250,12 +250,15 @@ impl Recorder {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &self.text).unwrap();
         }
-        let expected = std::fs::read_to_string(&path).unwrap_or_else(|error| {
-            panic!(
-                "missing snapshot {}: {error}; run with UPDATE_SNAPSHOTS=1",
-                path.display()
-            )
-        });
+        let expected = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| {
+                panic!(
+                    "missing snapshot {}: {error}; run with UPDATE_SNAPSHOTS=1",
+                    path.display()
+                )
+            })
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
         assert_eq!(expected, self.text, "snapshot {} changed", self.name);
         let total = tokens(&self.text);
         let (worst_label, worst) = self

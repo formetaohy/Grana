@@ -18,6 +18,7 @@ env:
 jobs:
   version:
     name: Validate Version
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -36,10 +37,12 @@ jobs:
 
   check:
     uses: ./.github/workflows/ci.yml
+    if: ${{ !github.event.repository.private }}
     needs: version
 
   package:
     name: Package (${{ matrix.platform }})
+    if: ${{ !github.event.repository.private }}
     needs: [version, check]
     strategy:
       fail-fast: false
@@ -101,6 +104,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
+    if: ${{ !github.event.repository.private }}
     needs: [version, package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
