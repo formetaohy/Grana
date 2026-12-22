@@ -73,8 +73,16 @@ impl Mask {
 }
 
 pub fn open(path: &Path, label: Option<&str>) -> Result<Vec<Mask>, Error> {
+    open_at(path, label, None)
+}
+
+pub fn open_at(
+    path: &Path,
+    label: Option<&str>,
+    extent: Option<[u32; 3]>,
+) -> Result<Vec<Mask>, Error> {
     if path.is_dir() {
-        return open_store(path, label);
+        return open_store(path, label, extent);
     }
     let extension = path
         .extension()
@@ -105,7 +113,11 @@ pub(crate) fn open_single(path: &Path) -> Result<Mask, Error> {
     Ok(masks.remove(0))
 }
 
-fn open_store(path: &Path, label: Option<&str>) -> Result<Vec<Mask>, Error> {
+fn open_store(
+    path: &Path,
+    label: Option<&str>,
+    extent: Option<[u32; 3]>,
+) -> Result<Vec<Mask>, Error> {
     let source = Source::file_series(path.to_path_buf(), 0);
     let labels = match Image::open_stored_with_cache(&source, None) {
         Ok(image) => image.labels().map_err(|error| Error::Read {
@@ -141,7 +153,20 @@ fn open_store(path: &Path, label: Option<&str>) -> Result<Vec<Mask>, Error> {
             }
         }
     };
-    let level = chosen.level(0).ok_or_else(|| Error::Invalid {
+    let index = extent
+        .and_then(|extent| {
+            (0..chosen.level_count()).find(|index| {
+                chosen
+                    .level(*index)
+                    .map(|level| {
+                        let size = level.extent();
+                        [size.x(), size.y(), size.z()] == extent
+                    })
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(0);
+    let level = chosen.level(index).ok_or_else(|| Error::Invalid {
         detail: format!("{} has no full-resolution label level", path.display()),
     })?;
     let extent = level.extent();
@@ -151,7 +176,7 @@ fn open_store(path: &Path, label: Option<&str>) -> Result<Vec<Mask>, Error> {
     for time in 0..frames {
         let ranges = [0..extent[0], 0..extent[1], 0..extent[2]];
         let labels = chosen
-            .read(time, 0, &ranges, [0, 0, 0])
+            .read(time, index, &ranges, [0, 0, 0])
             .map_err(|error| Error::Read {
                 path: path.display().to_string(),
                 detail: error.to_string(),

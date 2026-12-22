@@ -28,6 +28,25 @@ impl Histogram {
         }
     }
 
+    pub fn new(range: Intensity) -> Self {
+        Self::over(range)
+    }
+
+    pub fn insert(&mut self, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        let span = f64::from(self.range.span());
+        if span <= 0.0 {
+            return;
+        }
+        let scaled = (f64::from(value) - f64::from(self.range.min())) / span * BINS as f64;
+        let bin = (scaled.floor().clamp(0.0, (BINS - 1) as f64)) as usize;
+        self.counts[bin] += 1;
+        self.cumulative = OnceLock::new();
+        self.digest = OnceLock::new();
+    }
+
     pub(crate) fn add(&mut self, value: f64) {
         let span = f64::from(self.range.span());
         if span <= 0.0 || !value.is_finite() {
@@ -80,7 +99,7 @@ impl Histogram {
         })
     }
 
-    pub(crate) fn background(&self) -> f32 {
+    pub fn background(&self) -> f32 {
         self.center(self.mode())
     }
 

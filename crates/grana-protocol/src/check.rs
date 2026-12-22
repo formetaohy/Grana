@@ -2,7 +2,7 @@ use grana_measure::{COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX};
 use grana_scene::ObjectSetKey;
 
 use crate::spec::{ExternalColumnSpec, GroupSpec, SourceSpec, validate};
-use crate::{DerivedSpec, Protocol, ProtocolError};
+use crate::{DerivedSpec, Protocol, ProtocolError, TrackExportSpec};
 
 impl Protocol {
     pub(crate) fn checked(mut self) -> Result<Self, ProtocolError> {
@@ -343,6 +343,14 @@ impl Protocol {
             if !set.track_exports.is_empty() && set.track.is_none() {
                 return Err(ProtocolError::Invalid(format!(
                     "{} carries track exports without tracking",
+                    set.name
+                )));
+            }
+            if set.track_exports.contains(&TrackExportSpec::Ctc)
+                && set.track.as_ref().is_some_and(|track| track.merge)
+            {
+                return Err(ProtocolError::Invalid(format!(
+                    "{} exports Cell Tracking Challenge tracks while track merges are enabled",
                     set.name
                 )));
             }

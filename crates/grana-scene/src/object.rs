@@ -23,8 +23,8 @@ const SPOT_DIAMETER: f32 = 4.0;
 const SPOT_CONTRAST: f32 = 0.2;
 const SURFACE_THRESHOLD: f32 = 0.5;
 const SURFACE_GRAIN: f32 = 1.0;
-const SURFACE_SPLIT: f32 = 0.4;
-const SURFACE_MIN_VOLUME: f32 = 0.0;
+const SURFACE_SPLIT: f32 = 0.2;
+const SURFACE_MIN_VOLUME: f32 = 10.0;
 const SURFACE_OPENING: f32 = 0.0;
 const SURFACE_CLOSING: f32 = 0.0;
 const SURFACE_MIN_SPHERICITY: f32 = 0.0;
@@ -402,7 +402,7 @@ impl ObjectKind {
                 TrackEvents::new(
                     division,
                     Reach::voxels(spacing, DIVISION_SCALE * voxels),
-                    division,
+                    false,
                     step,
                     0.0,
                 ),

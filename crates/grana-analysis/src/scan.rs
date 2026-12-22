@@ -9,7 +9,7 @@ use grana_object::{Mask, SpotParams};
 
 use crate::budget::Budget;
 use crate::channel::ChannelSet;
-use crate::detection::{DetectionImage, Plan as DetectionPlan};
+use crate::detection::{DetectionImage, FieldMode, Plan as DetectionPlan};
 use crate::local::{Field, admits};
 use crate::schedule::Delivery;
 
@@ -127,7 +127,7 @@ impl SpotScanner {
             intensity: self.template.intensity,
             no_data: self.channels.no_data(detection),
             image_bytes: self.budget.detection_bytes(),
-            block_field: true,
+            field: FieldMode::Local,
             budget: self.budget,
             cancel,
             read: &detection_read,

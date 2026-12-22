@@ -8,13 +8,37 @@ use std::ops::Range;
 use std::sync::mpsc;
 
 use grana_base::fault::Fault;
-use grana_core::{Intensity, NoData, VoxelData};
+use grana_core::{Histogram, Intensity, NoData, VoxelData};
 
 use self::spill::Storage;
 use crate::budget::Budget;
 use crate::local::{BlockLevels, Field};
 
 const BAND: u32 = 32;
+const HISTOGRAM_SAMPLES: usize = 1 << 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldMode {
+    Local,
+    Auto,
+    Raw,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AutoThreshold {
+    base: f32,
+    otsu: f32,
+}
+
+impl AutoThreshold {
+    pub(crate) fn resolve(self, local: f32) -> f32 {
+        if self.otsu > self.base {
+            self.base + 2.0 * local * (self.otsu - self.base)
+        } else {
+            self.base
+        }
+    }
+}
 
 pub(crate) type Read<'a> = dyn Fn(&[Range<u32>; 3]) -> Result<VoxelData, Fault> + Sync + 'a;
 
@@ -28,7 +52,7 @@ pub(crate) struct Plan<'a> {
     pub(crate) intensity: Intensity,
     pub(crate) no_data: Option<NoData>,
     pub(crate) image_bytes: u64,
-    pub(crate) block_field: bool,
+    pub(crate) field: FieldMode,
     pub(crate) budget: Budget,
     pub(crate) cancel: &'a Cancel,
     pub(crate) read: &'a Read<'a>,
@@ -37,6 +61,7 @@ pub(crate) struct Plan<'a> {
 pub(crate) struct Build {
     pub(crate) image: DetectionImage,
     pub(crate) field: Field,
+    pub(crate) threshold: Option<AutoThreshold>,
 }
 
 pub(crate) struct DetectionImage {
@@ -60,6 +85,7 @@ pub(crate) struct Patch<'a> {
 
 struct Production<'a> {
     levels: Option<BlockLevels>,
+    histogram: Option<Histogram>,
     kernels: &'a [Vec<f32>; 3],
     radius: usize,
     workers: usize,
@@ -86,7 +112,7 @@ impl Plan<'_> {
             intensity,
             no_data,
             image_bytes,
-            block_field,
+            field,
             budget,
             cancel,
             read,
@@ -95,6 +121,7 @@ impl Plan<'_> {
         if dims.contains(&0) || cover[2].is_empty() {
             return Ok(None);
         }
+        let field_mode = field;
         let plane = dims[0] * dims[1];
         let total = plane * dims[2];
         let bytes = total as u64 * size_of::<f32>() as u64;
@@ -118,8 +145,9 @@ impl Plan<'_> {
         let bands = (cover[2].end - cover[2].start).div_ceil(band) as usize;
         let mut done = 0usize;
         let mut production = Production {
-            levels: block_field
+            levels: (field_mode == FieldMode::Local)
                 .then(|| BlockLevels::new(anchor, region, cover.clone(), intensity, budget)),
+            histogram: (field_mode == FieldMode::Auto).then(|| Histogram::new(intensity)),
             kernels,
             radius: kernels[2].len() / 2,
             workers: budget.workers(),
@@ -202,13 +230,31 @@ impl Plan<'_> {
         if !completed {
             return Ok(None);
         }
+        let field = match production.levels {
+            Some(levels) => Field::Local(levels.finish()),
+            None => Field::Raw,
+        };
+        let threshold = production.histogram.and_then(|histogram| {
+            histogram.otsu().map(|otsu| AutoThreshold {
+                base: histogram.background(),
+                otsu,
+            })
+        });
         Ok(Some(Build {
             image,
-            field: match production.levels {
-                Some(levels) => Field::Local(levels.finish()),
-                None => Field::Raw,
-            },
+            field,
+            threshold,
         }))
+    }
+}
+
+fn accumulate(histogram: Option<&mut Histogram>, values: &[f32]) {
+    let Some(histogram) = histogram else {
+        return;
+    };
+    let stride = (values.len() / HISTOGRAM_SAMPLES).max(1);
+    for value in values.iter().step_by(stride) {
+        histogram.insert(*value);
     }
 }
 
@@ -227,6 +273,7 @@ impl DetectionImage {
         let kernel = &production.kernels[2];
         let workers = production.workers;
         let levels = &mut production.levels;
+        let histogram = &mut production.histogram;
         let target = |values: &mut [f32]| {
             depth(window, start, radius, kernel, workers, plane, values);
         };
@@ -235,6 +282,7 @@ impl DetectionImage {
                 let offset = (start - low) as usize * plane;
                 let values = &mut store[offset..offset + planes * plane];
                 target(values);
+                accumulate(histogram.as_mut(), values);
                 if let Some(levels) = levels.as_mut() {
                     levels.push(start, values, planes);
                 }
@@ -242,6 +290,7 @@ impl DetectionImage {
             Storage::Spill(scratch) => {
                 let mut values = vec![0.0f32; planes * plane];
                 target(&mut values);
+                accumulate(histogram.as_mut(), &values);
                 let offset = (start - low) as usize * plane;
                 spill::write(scratch, offset, &values)?;
                 if let Some(levels) = levels.as_mut() {

@@ -724,7 +724,7 @@ impl SpillStore {
                         transient: None,
                     };
                     let mut tee = Digesting {
-                        inner: range,
+                        inner: std::io::BufReader::with_capacity(DECODE_BUFFER, range),
                         digester: Digester::new(),
                     };
                     let decoded = T::decode_reader(&mut tee, length);
@@ -1379,7 +1379,7 @@ impl Drop for SpilledWriter {
 }
 
 struct Digesting {
-    inner: RangeReader,
+    inner: std::io::BufReader<RangeReader>,
     digester: Digester,
 }
 
@@ -1390,6 +1390,8 @@ impl Read for Digesting {
         Ok(read)
     }
 }
+
+const DECODE_BUFFER: usize = 64 * 1024;
 
 pub struct RangeReader {
     store: Arc<SpillStore>,

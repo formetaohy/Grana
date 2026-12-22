@@ -3,41 +3,42 @@ name = "surfaces-zebra"
 
 [[metric]]
 name = "objects.mean"
-value = 681
+value = 506.0
 relative = 0.01
+absolute = 0.0
 
 [[metric]]
 name = "volume_um3.mean"
-value = 148.319
+value = 285.345
 relative = 0.02
 absolute = 0.1
 
 [[metric]]
 name = "volume_um3.deviation"
-value = 750.164
+value = 443.175
 relative = 0.03
 absolute = 0.1
 
 [[metric]]
 name = "area_um2.mean"
-value = 111.706
+value = 252.154
 relative = 0.02
 absolute = 0.1
 
 [[metric]]
 name = "area_um2.deviation"
-value = 372.335
+value = 290.214
 relative = 0.03
 absolute = 0.1
 
 [[metric]]
 name = "nuclei_intensity_mean.mean"
-value = 129.39
+value = 77.78
 relative = 0.02
 absolute = 0.01
 
 [[metric]]
 name = "nuclei_intensity_mean.deviation"
-value = 56.42
+value = 14.86
 relative = 0.03
 absolute = 0.01

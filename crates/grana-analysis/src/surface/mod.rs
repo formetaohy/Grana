@@ -36,7 +36,7 @@ use tile::{Tile, TileResult};
 
 use crate::budget::Budget;
 use crate::channel::ChannelSet;
-use crate::detection::{Build as DetectionBuild, Plan as DetectionPlan};
+use crate::detection::{Build as DetectionBuild, FieldMode, Plan as DetectionPlan};
 use crate::schedule::Delivery;
 use crate::work;
 
@@ -549,20 +549,32 @@ impl SurfaceBuilder {
                 intensity: self.intensity,
                 no_data: self.channels.no_data(self.channels.detection()),
                 image_bytes: volume,
-                block_field: !self.absolute,
+                field: if self.absolute {
+                    FieldMode::Raw
+                } else {
+                    FieldMode::Auto
+                },
                 budget,
                 cancel,
                 read: sources.read,
             }
             .build(&mut report)?
         };
-        let Some(DetectionBuild { image, field }) = build else {
+        let Some(DetectionBuild {
+            image,
+            field,
+            threshold,
+        }) = build
+        else {
             return Ok(if cancel.cancelled() {
                 SurfaceScan::Cancelled
             } else {
                 SurfaceScan::Empty
             });
         };
+        if let Some(threshold) = threshold {
+            self.threshold = threshold.resolve(self.threshold);
+        }
         let source = DetectionSource::new(&self, &cover, desired, cancel, &image);
         let Some(mask) = mask::build(&source, roi, progress, step, &field, &mut worker.morph)?
         else {

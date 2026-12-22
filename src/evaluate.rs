@@ -49,8 +49,17 @@ fn masks(
     label: Option<&str>,
     arguments: &EvaluateArgs,
 ) -> Result<String, Error> {
-    let predicted = grana_evaluate::open_masks(prediction, label).map_err(input)?;
     let expected = grana_evaluate::open_masks(truth, label).map_err(input)?;
+    let extent = expected
+        .first()
+        .map(grana_evaluate::Mask::extent)
+        .ok_or_else(|| {
+            input(grana_evaluate::Error::Invalid {
+                detail: "the ground truth holds no frame".to_string(),
+            })
+        })?;
+    let predicted =
+        grana_evaluate::open_masks_at(prediction, label, Some(extent)).map_err(input)?;
     let evaluation =
         grana_evaluate::evaluate_masks(&predicted, &expected, arguments.iou).map_err(input)?;
     let summary = evaluation.summary();

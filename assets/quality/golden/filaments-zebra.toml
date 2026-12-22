@@ -3,41 +3,42 @@ name = "filaments-zebra"
 
 [[metric]]
 name = "objects.mean"
-value = 224
+value = 358.0
 relative = 0.01
+absolute = 0.0
 
 [[metric]]
 name = "volume_um3.mean"
-value = 66.826
+value = 48.791
 relative = 0.02
 absolute = 0.1
 
 [[metric]]
 name = "volume_um3.deviation"
-value = 131.458
+value = 99.448
 relative = 0.03
 absolute = 0.1
 
 [[metric]]
 name = "diameter_um.mean"
-value = 1.344
+value = 2.546
 relative = 0.02
 absolute = 0.001
 
 [[metric]]
 name = "diameter_um.deviation"
-value = 0.405
+value = 1.109
 relative = 0.03
 absolute = 0.001
 
 [[metric]]
 name = "nuclei_intensity_mean.mean"
-value = 94.88
+value = 87.88
 relative = 0.02
 absolute = 0.01
 
 [[metric]]
 name = "nuclei_intensity_mean.deviation"
-value = 42.58
+value = 26.11
 relative = 0.03
 absolute = 0.01

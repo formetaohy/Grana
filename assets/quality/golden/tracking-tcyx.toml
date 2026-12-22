@@ -3,27 +3,30 @@ name = "tracking-tcyx"
 
 [[metric]]
 name = "objects.mean"
-value = 1315
+value = 1307.0
 relative = 0.01
+absolute = 0.0
 
 [[metric]]
 name = "objects.track.distinct"
-value = 962
+value = 968.0
 relative = 0.01
+absolute = 0.0
 
 [[metric]]
 name = "objects.frame.distinct"
-value = 3
+value = 3.0
 relative = 0.0
+absolute = 0.0
 
 [[metric]]
 name = "diameter_um.mean"
-value = 3.228
+value = 3.239
 relative = 0.02
 absolute = 0.001
 
 [[metric]]
 name = "channel_1_intensity_mean.mean"
-value = 334.89
+value = 335.28
 relative = 0.02
 absolute = 0.01
