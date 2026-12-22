@@ -24,6 +24,7 @@ const BLUE: [f32; 3] = [0.0, 0.0, 1.0];
 pub struct Image {
     path: PathBuf,
     family: Family,
+    format_id: String,
     name: String,
     index: u32,
     scenes: Vec<Scene>,
@@ -80,6 +81,7 @@ impl Image {
         Ok(Self {
             path: path.to_path_buf(),
             family: document.family,
+            format_id: document.info.format.id.clone(),
             name: scene
                 .name()
                 .map(str::to_string)
@@ -98,6 +100,10 @@ impl Image {
 
     pub fn family(&self) -> Family {
         self.family
+    }
+
+    pub fn format_id(&self) -> &str {
+        &self.format_id
     }
 
     pub fn stamp(&self) -> u64 {

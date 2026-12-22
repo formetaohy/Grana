@@ -66,9 +66,9 @@ pub struct StkInfo {
     pub exposure_ms: Option<f64>,
 }
 
-/// Whether page 0 carries the STK plane tag (the marker of an STK file).
+/// Whether page 0 carries the MetaMorph settings tag.
 pub fn is_stk(ifd: &Ifd) -> bool {
-    ifd.field(STK_TAG_PLANES).is_some() && ifd.field(STK_TAG_SETTINGS).is_some()
+    ifd.field(STK_TAG_SETTINGS).is_some()
 }
 
 fn rational(num: u32, den: u32) -> Option<f64> {
@@ -740,6 +740,7 @@ impl TiffDataset {
         }
         info.channels = vec![ChannelInfo {
             index: 0,
+            name: stk.name.clone(),
             exposure_ms: stk.exposure_ms,
             ..ChannelInfo::default()
         }];

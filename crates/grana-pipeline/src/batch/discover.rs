@@ -407,11 +407,11 @@ pub fn discover(
     {
         return Ok(plate_entries(root, &plate));
     }
-    if grana_image::is_image(root) {
-        return Ok(entries_of(root, ""));
-    }
     if stitch.is_some() && tiles_of(root)? > 1 {
         return Ok(vec![DatasetEntry::new(root.to_path_buf(), String::new())]);
+    }
+    if grana_image::is_image(root) {
+        return Ok(entries_of(root, ""));
     }
     let mut datasets = Vec::new();
     walk(root, root, &mut datasets, stitch)?;

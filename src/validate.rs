@@ -61,6 +61,22 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         )
         .coded(Code::Input));
     }
+    if target
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_none_or(|extension| {
+            !extension.eq_ignore_ascii_case(grana_protocol::Protocol::EXTENSION)
+        })
+    {
+        return Err(Error::hinted(
+            format!(
+                "{} is not a protocol, store, project or raw microscopy file",
+                target.display()
+            ),
+            RAW_HINT,
+        )
+        .coded(Code::Input));
+    }
     if arguments.headers_only {
         return Err(headers_only_target());
     }

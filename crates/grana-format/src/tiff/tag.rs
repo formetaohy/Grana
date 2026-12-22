@@ -27,3 +27,4 @@ pub(crate) const TAG_JPEG_TABLES: u16 = 347;
 pub(crate) const TAG_NEW_SUBFILE_TYPE: u16 = 254;
 pub(crate) const TAG_YCBCR_COEFFICIENTS: u16 = 529;
 pub(crate) const TAG_YCBCR_SUBSAMPLING: u16 = 530;
+pub(crate) const TAG_METAMORPH_SETTINGS: u16 = 33628;

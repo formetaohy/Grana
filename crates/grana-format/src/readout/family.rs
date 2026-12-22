@@ -7,6 +7,7 @@ pub enum Family {
     Electron,
     Slide,
     Plate,
+    Sequence,
 }
 
 impl Family {
@@ -32,6 +33,7 @@ impl Family {
             crate::hcs::HARMONY_FORMAT_ID
             | crate::hcs::IMAGEXPRESS_FORMAT_ID
             | crate::hcs::CELLVOYAGER_FORMAT_ID => Some(Self::Plate),
+            crate::sequence::FORMAT_ID => Some(Self::Sequence),
             _ => None,
         }
     }

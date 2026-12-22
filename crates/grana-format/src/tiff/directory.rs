@@ -178,6 +178,14 @@ impl Directory {
         })
     }
 
+    pub(crate) fn has(&self, tag: u16) -> bool {
+        self.entry(tag).is_some()
+    }
+
+    pub(crate) fn big_endian(&self) -> bool {
+        self.big_endian
+    }
+
     pub(crate) fn integer(
         &self,
         store: &Store,

@@ -22,6 +22,7 @@ pub enum Format {
     Ims,
     Dicom,
     Readout,
+    Sequence,
 }
 
 pub(crate) enum Reader {
@@ -294,7 +295,12 @@ impl Reader {
             Self::Mrc(_) => Some(Format::Mrc),
             Self::Ims(_) => Some(Format::Ims),
             Self::Dicom(_) => Some(Format::Dicom),
-            Self::Readout(_) => Some(Format::Readout),
+            Self::Readout(image) => Some(
+                match image.format_id() == grana_format::sequence::FORMAT_ID {
+                    true => Format::Sequence,
+                    false => Format::Readout,
+                },
+            ),
         }
     }
 

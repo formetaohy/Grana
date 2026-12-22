@@ -221,12 +221,18 @@ impl Image {
                 ));
             }
         }
+        let settings = crate::tiff::metamorph::parse(
+            files.file(base_file).directory(),
+            &files.file(base_file).store,
+            path,
+        )?;
         let (spacing, derived) = spacing(
             ome,
             imagej.as_ref(),
             files.file(base_file),
             path,
             [page.width, page.height, sizes[2]],
+            settings.as_ref(),
         )?;
         let extents = levels.iter().map(|level| level.extent).collect::<Vec<_>>();
         let lookup = |key: &str| ome.and_then(|ome| ome.annotation(key));
@@ -348,6 +354,11 @@ impl Image {
             let name = info
                 .and_then(|channel| channel.name.clone())
                 .filter(|name| !name.is_empty())
+                .or_else(|| {
+                    (index == 0)
+                        .then(|| settings.as_ref().and_then(|settings| settings.name.clone()))
+                        .flatten()
+                })
                 .unwrap_or_else(|| sample_name(samples, index));
             let tint = info
                 .and_then(|channel| channel.tint)
@@ -970,12 +981,16 @@ fn spacing(
     volume: &File,
     path: &Path,
     extent: [u32; 3],
+    settings: Option<&crate::tiff::metamorph::Settings>,
 ) -> Result<(Spacing, Calibration), Error> {
     let physical = ome.map(|ome| ome.physical).unwrap_or([None; 3]);
     let declared = imagej.and_then(ImageJ::unit);
+    let (meta_x, meta_y) = settings
+        .map(|settings| settings.pixel_size_um)
+        .unwrap_or((None, None));
     let x_tag = scale(volume, TAG_X_RESOLUTION, path, declared)?;
     let y_tag = scale(volume, TAG_Y_RESOLUTION, path, declared)?;
-    let lateral = physical[0].is_some() || x_tag.is_some();
+    let lateral = physical[0].is_some() || meta_x.is_some() || x_tag.is_some();
     if !lateral {
         let bounded = match volume
             .directory()
@@ -991,8 +1006,14 @@ fn spacing(
             None => (Spacing::new(1.0, 1.0, 1.0), Calibration::Uncalibrated),
         });
     }
-    let x = physical[0].or(x_tag).unwrap_or(1.0);
-    let y = physical[1].or(y_tag).unwrap_or(x);
+    let meta = |value: Option<f64>| {
+        value.and_then(|value| {
+            let value = value as f32;
+            (value.is_finite() && value > 0.0).then_some(value)
+        })
+    };
+    let x = physical[0].or(meta(meta_x)).or(x_tag).unwrap_or(1.0);
+    let y = physical[1].or(meta(meta_y)).or(y_tag).unwrap_or(x);
     let axial = physical[2].or_else(|| imagej.and_then(ImageJ::spacing));
     let depth = extent[2];
     let Some(z) = axial else {
@@ -1141,6 +1162,9 @@ fn resolution(
     let unit = directory
         .integer(&volume.store, TAG_RESOLUTION_UNIT, path)?
         .unwrap_or(2);
+    if unit == 2 && [1.0, 72.0, 96.0, 150.0, 300.0, 600.0].contains(&value) {
+        return Ok(None);
+    }
     let micrometres = match unit {
         1 => match declared {
             Some(declared) => f64::from(declared),

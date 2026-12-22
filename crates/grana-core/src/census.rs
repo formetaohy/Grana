@@ -202,7 +202,12 @@ fn spread(extent: Extent, budget: u64) -> Vec<Band> {
         .iter()
         .map(|value| u64::from(*value))
         .product::<u64>();
-    let fitting = budget / u64::from(BLOCK_SIDE).pow(3);
+    let block = limit
+        .iter()
+        .map(|value| u64::from((*value).min(BLOCK_SIDE)))
+        .product::<u64>()
+        .max(1);
+    let fitting = budget / block;
     let counts = if fitting >= total {
         chunks
     } else {
@@ -244,4 +249,19 @@ fn extent_of(chunk: u32, chunks: u32, limit: u32) -> Range<u32> {
     let start = u64::from(chunk) * u64::from(limit) / u64::from(chunks);
     let end = (u64::from(chunk + 1) * u64::from(limit) / u64::from(chunks)).min(u64::from(limit));
     start as u32..end as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thin_plane_that_fits_the_budget_is_sampled_whole() {
+        let extent = Extent::new(1100, 700, 1);
+        let bands = spread(extent, VOXEL_BUDGET);
+        let blocks: usize = bands.iter().map(|band| band.blocks.len()).sum();
+        let expected =
+            extent.x().div_ceil(BLOCK_SIDE) as usize * extent.y().div_ceil(BLOCK_SIDE) as usize;
+        assert_eq!(blocks, expected);
+    }
 }

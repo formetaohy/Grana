@@ -9,6 +9,7 @@ mod fileset;
 mod image;
 mod imagej;
 mod layout;
+mod metamorph;
 mod page;
 mod planes;
 mod sample;

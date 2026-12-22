@@ -20,6 +20,7 @@ pub mod oif;
 pub mod oir;
 pub mod ome;
 pub mod readout;
+pub mod sequence;
 mod szip;
 pub mod tiff;
 pub mod validate;
