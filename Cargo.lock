@@ -3923,6 +3923,7 @@ dependencies = [
  "grana-format",
  "grana-gpu",
  "grana-image",
+ "grana-interop",
  "grana-log",
  "grana-measure",
  "grana-metric",

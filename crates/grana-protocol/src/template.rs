@@ -1,5 +1,6 @@
 use grana_measure::ColocSettings;
 use grana_object::TrackParams;
+use grana_object::{FilamentParams, Threshold};
 use grana_scene::{ObjectKind, ObjectParams};
 use grana_volume::{ChannelInfo, Spacing};
 
@@ -13,15 +14,17 @@ pub enum ProtocolPreset {
     Spots,
     Surfaces,
     Filaments,
+    Neurons,
     Tracking,
     Colocalization,
 }
 
 impl ProtocolPreset {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Spots,
         Self::Surfaces,
         Self::Filaments,
+        Self::Neurons,
         Self::Tracking,
         Self::Colocalization,
     ];
@@ -31,6 +34,7 @@ impl ProtocolPreset {
             "spots" => Some(Self::Spots),
             "surfaces" => Some(Self::Surfaces),
             "filaments" => Some(Self::Filaments),
+            "neurons" => Some(Self::Neurons),
             "tracking" => Some(Self::Tracking),
             "colocalization" => Some(Self::Colocalization),
             _ => None,
@@ -42,6 +46,7 @@ impl ProtocolPreset {
             Self::Spots => "spots",
             Self::Surfaces => "surfaces",
             Self::Filaments => "filaments",
+            Self::Neurons => "neurons",
             Self::Tracking => "tracking",
             Self::Colocalization => "colocalization",
         }
@@ -101,18 +106,32 @@ impl Protocol {
                 ObjectKind::Spots
             }
             ProtocolPreset::Surfaces => ObjectKind::Surfaces,
-            ProtocolPreset::Filaments => ObjectKind::Filaments,
+            ProtocolPreset::Filaments | ProtocolPreset::Neurons => ObjectKind::Filaments,
         };
-        let params = kind.default_params(spacing);
+        let params = match preset {
+            ProtocolPreset::Neurons => ObjectParams::Filaments(FilamentParams::new(
+                Threshold::local(0.05),
+                2.0,
+                0.0,
+                f32::INFINITY,
+            )),
+            _ => kind.default_params(spacing),
+        };
         let source = source_of(&primary, params);
-        let key = kind.key();
-        let name = kind.name();
+        let key = match preset {
+            ProtocolPreset::Neurons => "neurons",
+            _ => kind.key(),
+        };
+        let name = match preset {
+            ProtocolPreset::Neurons => "Neurons",
+            _ => kind.name(),
+        };
         let color = match preset {
             ProtocolPreset::Spots | ProtocolPreset::Tracking | ProtocolPreset::Colocalization => {
                 [1.0, 0.45, 0.1]
             }
             ProtocolPreset::Surfaces => [0.2, 0.7, 1.0],
-            ProtocolPreset::Filaments => [0.4, 1.0, 0.5],
+            ProtocolPreset::Filaments | ProtocolPreset::Neurons => [0.4, 1.0, 0.5],
         };
         let track = match preset {
             ProtocolPreset::Tracking => {

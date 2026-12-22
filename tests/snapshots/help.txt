@@ -9,6 +9,7 @@ Commands:
   render      Render a dataset or project to an image, figure, movie or frame sequence
   project     Build a grana project from a dataset and a recipe script
   analyze     Run an analysis protocol across datasets
+  morph       Quantify neuron morphology from SWC reconstructions
   validate    Validate a protocol, store, project, raw microscopy file or artifact
   protocol    Create, capture, inspect and compare analysis protocols
   stitch      Stitch tiled images into an ome-zarr dataset
@@ -183,6 +184,21 @@ Options:
 Examples:
   grana analyze protocol.toml datasets/ results/ --jobs 4
   grana analyze protocol.toml datasets/ results/ --resume
+=== grana morph --help ===
+Quantify neuron morphology from SWC reconstructions
+
+Usage: grana morph [OPTIONS] [INPUT]...
+
+Arguments:
+  [INPUT]...  SWC file or folder of SWC reconstructions
+
+Options:
+      --csv <CSV>  Write per-neuron rows to a csv file
+  -h, --help       Print help
+
+Examples:
+  grana morph neuron.swc
+  grana morph traces/ --csv morph.csv
 === grana validate --help ===
 Validate a protocol, store, project, raw microscopy file or artifact
 
@@ -436,7 +452,7 @@ Arguments:
 Options:
       --series <SERIES>        Zero-based series index
       --preset <PRESET>        Analysis preset [default: spots] [possible values: spots, surfaces,
-                               filaments, tracking, colocalization]
+                               filaments, neurons, tracking, colocalization]
       --channel <CHANNEL>      Channel the preset detects on
       --secondary <SECONDARY>  Second channel of a colocalization pair
       --output <OUTPUT>        Destination protocol file; stdout when omitted

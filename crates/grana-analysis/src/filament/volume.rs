@@ -1,13 +1,16 @@
 use glam::Vec3;
-use grana_volume::{Region, VoxelData};
+use grana_object::{Mask, Threshold};
+use grana_volume::{Intensity, NoData, Region, VoxelData};
 
 use super::Grid;
 use super::neighbour;
-use crate::local::{RowKey, Scorer, admits};
-use grana_object::Mask;
 
 const SCALE: f32 = 16.0;
 const MINIMUM_RADIUS: f32 = 0.5;
+const HYSTERESIS: f32 = 0.35;
+const NOISE_MARGIN: f32 = 1.0;
+const BACKGROUND_SIGMA: f32 = 4.5;
+const HISTOGRAM_BINS: usize = 2048;
 
 type Chamfer = ([isize; 3], u16);
 
@@ -26,52 +29,423 @@ impl Gate<'_> {
     }
 }
 
-pub(super) fn mask(
-    data: &VoxelData,
-    grid: &Grid,
-    field: &Scorer<'_>,
-    threshold: f32,
-    gate: Gate<'_>,
-    mask: &mut [u8],
-) {
-    match data {
-        VoxelData::U8(values) => fill(values, grid, field, threshold, gate, mask),
-        VoxelData::U16(values) => fill(values, grid, field, threshold, gate, mask),
-        VoxelData::U32(values) => fill(values, grid, field, threshold, gate, mask),
-        VoxelData::U64(values) => fill(values, grid, field, threshold, gate, mask),
-        VoxelData::I8(values) => fill(values, grid, field, threshold, gate, mask),
-        VoxelData::I16(values) => fill(values, grid, field, threshold, gate, mask),
-        VoxelData::I32(values) => fill(values, grid, field, threshold, gate, mask),
-        VoxelData::I64(values) => fill(values, grid, field, threshold, gate, mask),
-        VoxelData::F32(values) => fill(values, grid, field, threshold, gate, mask),
-        VoxelData::F64(values) => fill(values, grid, field, threshold, gate, mask),
+pub(super) struct MaskRequest<'a> {
+    pub(super) data: &'a VoxelData,
+    pub(super) grid: &'a Grid,
+    pub(super) threshold: Threshold,
+    pub(super) intensity: Intensity,
+    pub(super) no_data: Option<NoData>,
+    pub(super) gate: Gate<'a>,
+    pub(super) mask: &'a mut [u8],
+    pub(super) raw: &'a mut [f32],
+    pub(super) background: &'a mut [f32],
+}
+
+pub(super) fn mask(request: MaskRequest<'_>) {
+    let MaskRequest {
+        data,
+        grid,
+        threshold,
+        intensity,
+        no_data,
+        gate,
+        mask,
+        raw,
+        background,
+    } = request;
+    fill_max(data, grid, no_data, raw);
+    let Threshold::Local(high) = threshold else {
+        let value = threshold.value();
+        core(grid, |index| {
+            mask[index] = u8::from(gate.admits(position(grid, index)) && raw[index] >= value);
+        });
+        return;
+    };
+    blur(raw, background, grid);
+    let mut maximum = 0.0f32;
+    let mut spread = 0.0f32;
+    core(grid, |index| {
+        let difference = raw[index] - background[index];
+        maximum = maximum.max(difference.max(0.0));
+        spread = spread.max(difference.abs());
+    });
+    if maximum <= 0.0 {
+        mask.fill(0);
+        return;
     }
+    let mut histogram = vec![0u64; HISTOGRAM_BINS];
+    let mut absolute = vec![0u64; HISTOGRAM_BINS];
+    let positive_scale = (HISTOGRAM_BINS - 1) as f32 / maximum;
+    let spread_scale = (HISTOGRAM_BINS - 1) as f32 / spread.max(f32::MIN_POSITIVE);
+    let mut total = 0u64;
+    core(grid, |index| {
+        let difference = raw[index] - background[index];
+        raw[index] = difference.max(0.0);
+        let positive_bin =
+            ((difference.max(0.0) * positive_scale) as usize).min(HISTOGRAM_BINS - 1);
+        histogram[positive_bin] += 1;
+        let abs = ((difference.abs()) * spread_scale) as usize;
+        absolute[abs.min(HISTOGRAM_BINS - 1)] += 1;
+        total += 1;
+    });
+    let noise = rank(&absolute, total / 2, spread, HISTOGRAM_BINS) * 1.4826;
+    let signal = rank(
+        &histogram,
+        (total as f64 * 0.995) as u64,
+        maximum,
+        HISTOGRAM_BINS,
+    );
+    let absolute_floor = intensity.span() * 0.001;
+    let floor = (signal * 0.02)
+        .max(noise * 0.5)
+        .max(absolute_floor)
+        .max(f32::MIN_POSITIVE);
+    let baseline = (NOISE_MARGIN * noise)
+        .max(signal * 0.02)
+        .max(absolute_floor);
+    let denominator = (signal - baseline).max(floor);
+    let low = high * HYSTERESIS;
+    core(grid, |index| {
+        let score = (raw[index] - baseline) / denominator;
+        mask[index] = if !gate.admits(position(grid, index)) {
+            0
+        } else if score >= high {
+            2
+        } else if score >= low {
+            1
+        } else {
+            0
+        };
+    });
+    expand(mask, grid);
+    despeckle(mask, grid);
+    close(mask, grid);
+}
+
+fn despeckle(mask: &mut [u8], grid: &Grid) {
+    const MINIMUM_CELLS: usize = 8;
+    let dims = grid.dims;
+    let stride = grid.stride;
+    let depth = if dims[2] == 1 { 0i32..=0 } else { -1i32..=1 };
+    let offsets = depth
+        .flat_map(|dz| (-1i32..=1).flat_map(move |dy| (-1i32..=1).map(move |dx| [dx, dy, dz])))
+        .filter(|offset| offset != &[0, 0, 0])
+        .collect::<Vec<_>>();
+    let mut visited = vec![false; mask.len()];
+    let mut component = Vec::new();
+    for z in 0..dims[2] as usize {
+        for y in 0..dims[1] as usize {
+            for x in 0..dims[0] as usize {
+                let index = stride[2] * (z + 1) + stride[1] * (y + 1) + x + 1;
+                if mask[index] == 0 || visited[index] {
+                    continue;
+                }
+                component.clear();
+                component.push([x as i32, y as i32, z as i32]);
+                visited[index] = true;
+                let mut cursor = 0;
+                while cursor < component.len() {
+                    let [cx, cy, cz] = component[cursor];
+                    cursor += 1;
+                    for offset in &offsets {
+                        let reached = [cx + offset[0], cy + offset[1], cz + offset[2]];
+                        if (0..3)
+                            .any(|axis| reached[axis] < 0 || reached[axis] >= dims[axis] as i32)
+                        {
+                            continue;
+                        }
+                        let target = stride[2] * (reached[2] as usize + 1)
+                            + stride[1] * (reached[1] as usize + 1)
+                            + reached[0] as usize
+                            + 1;
+                        if mask[target] != 0 && !visited[target] {
+                            visited[target] = true;
+                            component.push(reached);
+                        }
+                    }
+                }
+                if component.len() < MINIMUM_CELLS {
+                    for [cx, cy, cz] in &component {
+                        let target = stride[2] * (*cz as usize + 1)
+                            + stride[1] * (*cy as usize + 1)
+                            + *cx as usize
+                            + 1;
+                        mask[target] = 0;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn close(mask: &mut [u8], grid: &Grid) {
+    const RADIUS: i32 = 1;
+    let dims = grid.dims;
+    let stride = grid.stride;
+    let depth = if dims[2] == 1 {
+        0i32..=0
+    } else {
+        -RADIUS..=RADIUS
+    };
+    let offsets = depth
+        .flat_map(|dz| {
+            (-RADIUS..=RADIUS).flat_map(move |dy| {
+                (-RADIUS..=RADIUS)
+                    .map(move |dx| [dx, dy, dz])
+                    .filter(move |offset| {
+                        offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]
+                            <= RADIUS * RADIUS
+                    })
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut dilated = vec![0u8; mask.len()];
+    for z in 0..dims[2] as usize {
+        for y in 0..dims[1] as usize {
+            for x in 0..dims[0] as usize {
+                let index = stride[2] * (z + 1) + stride[1] * (y + 1) + x + 1;
+                if mask[index] == 0 {
+                    continue;
+                }
+                dilated[index] = 1;
+                for offset in &offsets {
+                    let reached = [
+                        x as i32 + offset[0],
+                        y as i32 + offset[1],
+                        z as i32 + offset[2],
+                    ];
+                    if (0..3).any(|axis| reached[axis] < 0 || reached[axis] >= dims[axis] as i32) {
+                        continue;
+                    }
+                    let target = stride[2] * (reached[2] as usize + 1)
+                        + stride[1] * (reached[1] as usize + 1)
+                        + reached[0] as usize
+                        + 1;
+                    dilated[target] = 1;
+                }
+            }
+        }
+    }
+    for z in 0..dims[2] as usize {
+        for y in 0..dims[1] as usize {
+            for x in 0..dims[0] as usize {
+                let index = stride[2] * (z + 1) + stride[1] * (y + 1) + x + 1;
+                if dilated[index] == 0 {
+                    mask[index] = 0;
+                    continue;
+                }
+                let mut kept = 1;
+                for offset in &offsets {
+                    let reached = [
+                        x as i32 + offset[0],
+                        y as i32 + offset[1],
+                        z as i32 + offset[2],
+                    ];
+                    let target = if (0..3)
+                        .any(|axis| reached[axis] < 0 || reached[axis] >= dims[axis] as i32)
+                    {
+                        None
+                    } else {
+                        Some(
+                            stride[2] * (reached[2] as usize + 1)
+                                + stride[1] * (reached[1] as usize + 1)
+                                + reached[0] as usize
+                                + 1,
+                        )
+                    };
+                    if target.is_none_or(|target| dilated[target] == 0) {
+                        kept = 0;
+                        break;
+                    }
+                }
+                mask[index] = kept;
+            }
+        }
+    }
+}
+
+fn position(grid: &Grid, index: usize) -> [f32; 3] {
+    let stride = grid.stride;
+    let z = index / stride[2] - 1;
+    let y = (index % stride[2]) / stride[1] - 1;
+    let x = (index % stride[2]) % stride[1] - 1;
+    grid.position([x as f32, y as f32, z as f32])
+}
+
+fn core(grid: &Grid, mut visit: impl FnMut(usize)) {
+    let dims = grid.dims;
+    let stride = grid.stride;
+    for z in 0..dims[2] as usize {
+        for y in 0..dims[1] as usize {
+            let base = stride[2] * (z + 1) + stride[1] * (y + 1) + 1;
+            for x in base..base + dims[0] as usize {
+                visit(x);
+            }
+        }
+    }
+}
+
+fn expand(mask: &mut [u8], grid: &Grid) {
+    let dims = grid.dims;
+    let stride = grid.stride;
+    let depth = if dims[2] == 1 { 0i32..=0 } else { -1i32..=1 };
+    let offsets = depth
+        .flat_map(|dz| (-1i32..=1).flat_map(move |dy| (-1i32..=1).map(move |dx| [dx, dy, dz])))
+        .filter(|offset| offset != &[0, 0, 0])
+        .collect::<Vec<_>>();
+    let mut queue = std::collections::VecDeque::new();
+    for z in 0..dims[2] as usize {
+        for y in 0..dims[1] as usize {
+            for x in 0..dims[0] as usize {
+                let index = stride[2] * (z + 1) + stride[1] * (y + 1) + x + 1;
+                if mask[index] == 2 {
+                    queue.push_back([x as i32, y as i32, z as i32]);
+                }
+            }
+        }
+    }
+    while let Some([x, y, z]) = queue.pop_front() {
+        for offset in &offsets {
+            let reached = [x + offset[0], y + offset[1], z + offset[2]];
+            if (0..3).any(|axis| reached[axis] < 0 || reached[axis] >= dims[axis] as i32) {
+                continue;
+            }
+            let index = stride[2] * (reached[2] as usize + 1)
+                + stride[1] * (reached[1] as usize + 1)
+                + reached[0] as usize
+                + 1;
+            if mask[index] == 1 {
+                mask[index] = 2;
+                queue.push_back(reached);
+            }
+        }
+    }
+    for value in mask.iter_mut() {
+        *value = u8::from(*value >= 2);
+    }
+}
+
+fn rank(histogram: &[u64], target: u64, maximum: f32, bins: usize) -> f32 {
+    let mut seen = 0u64;
+    for (index, hits) in histogram.iter().copied().enumerate() {
+        seen += hits;
+        if seen > target {
+            return (index as f32 + 0.5) * maximum / bins as f32;
+        }
+    }
+    maximum
+}
+
+fn blur(source: &[f32], target: &mut [f32], grid: &Grid) {
+    let dims = grid.dims;
+    let stride = grid.stride;
+    for z in 0..dims[2] as usize {
+        for y in 0..dims[1] as usize {
+            let base = stride[2] * (z + 1) + stride[1] * (y + 1) + 1;
+            target[base..base + dims[0] as usize]
+                .copy_from_slice(&source[base..base + dims[0] as usize]);
+        }
+    }
+    let sigma = [0, 1, 2].map(|axis| {
+        if axis == 2 && dims[2] == 1 {
+            0.0
+        } else {
+            (BACKGROUND_SIGMA / grid.spacing[axis]).clamp(1.5, 12.0)
+        }
+    });
+    for (axis, sigma) in sigma.into_iter().enumerate() {
+        if sigma <= 0.0 {
+            continue;
+        }
+        let kernel = kernel(sigma);
+        let radius = kernel.len() / 2;
+        let (outer, middle, inner) = match axis {
+            0 => (dims[2] as usize, dims[1] as usize, dims[0] as usize),
+            1 => (dims[2] as usize, dims[0] as usize, dims[1] as usize),
+            _ => (dims[1] as usize, dims[0] as usize, dims[2] as usize),
+        };
+        let mut line = vec![0.0f32; inner];
+        let mut filtered = vec![0.0f32; inner];
+        for o in 0..outer {
+            for m in 0..middle {
+                for (i, value) in line.iter_mut().enumerate() {
+                    let coordinate = [0, 0, 0].map(|_| 0usize);
+                    let _ = coordinate;
+                    let (x, y, z) = match axis {
+                        0 => (i, m, o),
+                        1 => (m, i, o),
+                        _ => (m, o, i),
+                    };
+                    *value = target[stride[2] * (z + 1) + stride[1] * (y + 1) + x + 1];
+                }
+                for (i, value) in filtered.iter_mut().enumerate() {
+                    let mut sum = 0.0f32;
+                    for (tap, weight) in kernel.iter().enumerate() {
+                        let offset = tap as isize - radius as isize;
+                        let source_index =
+                            (i as isize + offset).clamp(0, inner as isize - 1) as usize;
+                        sum += line[source_index] * weight;
+                    }
+                    *value = sum;
+                }
+                for (i, value) in filtered.iter().enumerate() {
+                    let (x, y, z) = match axis {
+                        0 => (i, m, o),
+                        1 => (m, i, o),
+                        _ => (m, o, i),
+                    };
+                    target[stride[2] * (z + 1) + stride[1] * (y + 1) + x + 1] = *value;
+                }
+            }
+        }
+    }
+}
+
+fn kernel(sigma: f32) -> Vec<f32> {
+    let radius = (3.0 * sigma).ceil() as usize;
+    let mut values = (-(radius as isize)..=radius as isize)
+        .map(|offset| (-0.5 * (offset as f32 / sigma).powi(2)).exp())
+        .collect::<Vec<_>>();
+    let total = values.iter().sum::<f32>();
+    for value in &mut values {
+        *value /= total;
+    }
+    values
 }
 
 pub(super) fn distance(mask: &[u8], grid: &Grid, distance: &mut [u16]) {
     for (index, value) in mask.iter().enumerate() {
         distance[index] = if *value != 0 { u16::MAX } else { 0 };
     }
-    let weights = weights(grid, grid.unit());
-    let forward = weights.map(|(offset, weight)| (offset.map(|value| -value), weight));
+    let (weights, forward) = weights(grid);
     sweep(mask, grid, distance, &forward, false);
     sweep(mask, grid, distance, &weights, true);
 }
 
-fn weights(grid: &Grid, unit: f32) -> [Chamfer; 13] {
-    neighbour::HALF.map(|position| {
+fn weights(grid: &Grid) -> (Vec<Chamfer>, Vec<Chamfer>) {
+    let unit = grid.unit();
+    let planar = grid.dims[2] == 1;
+    let mut weights = Vec::with_capacity(if planar { 4 } else { 13 });
+    for position in neighbour::HALF {
         let offset = neighbour::OFFSET[position];
+        if planar && offset[2] != 0 {
+            continue;
+        }
         let length = (0..3)
             .map(|axis| (offset[axis] as f32 * grid.spacing[axis]).powi(2))
             .sum::<f32>()
             .sqrt();
-        (offset, (SCALE * length / unit).round() as u16)
-    })
+        weights.push((offset, (SCALE * length / unit).round() as u16));
+    }
+    let forward = weights
+        .iter()
+        .map(|(offset, weight)| (offset.map(|value| -value), *weight))
+        .collect();
+    (weights, forward)
 }
 
 pub(super) fn nearest(tube: &[u8], grid: &Grid, owner: &mut [u32], reach: &mut [u32]) {
-    let weights = weights(grid, grid.unit());
-    let forward = weights.map(|(offset, weight)| (offset.map(|value| -value), weight));
+    let (weights, forward) = weights(grid);
     sweep_owner(tube, grid, owner, reach, &forward, false);
     sweep_owner(tube, grid, owner, reach, &weights, true);
 }
@@ -81,7 +455,7 @@ fn sweep_owner(
     grid: &Grid,
     owner: &mut [u32],
     reach: &mut [u32],
-    offsets: &[Chamfer; 13],
+    offsets: &[Chamfer],
     reverse: bool,
 ) {
     let dims = grid.dims;
@@ -132,13 +506,27 @@ fn sweep_owner(
     }
 }
 
-fn fill<T: Sample>(
+fn fill_max(data: &VoxelData, grid: &Grid, no_data: Option<NoData>, target: &mut [f32]) {
+    match data {
+        VoxelData::U8(values) => fill_values(values, data, grid, no_data, target),
+        VoxelData::U16(values) => fill_values(values, data, grid, no_data, target),
+        VoxelData::U32(values) => fill_values(values, data, grid, no_data, target),
+        VoxelData::U64(values) => fill_values(values, data, grid, no_data, target),
+        VoxelData::I8(values) => fill_values(values, data, grid, no_data, target),
+        VoxelData::I16(values) => fill_values(values, data, grid, no_data, target),
+        VoxelData::I32(values) => fill_values(values, data, grid, no_data, target),
+        VoxelData::I64(values) => fill_values(values, data, grid, no_data, target),
+        VoxelData::F32(values) => fill_values(values, data, grid, no_data, target),
+        VoxelData::F64(values) => fill_values(values, data, grid, no_data, target),
+    }
+}
+
+fn fill_values<T: Sample>(
     values: &[T],
+    data: &VoxelData,
     grid: &Grid,
-    field: &Scorer<'_>,
-    threshold: f32,
-    gate: Gate<'_>,
-    mask: &mut [u8],
+    no_data: Option<NoData>,
+    target: &mut [f32],
 ) {
     let extent = grid.extent;
     let step = grid.step;
@@ -154,36 +542,38 @@ fn fill<T: Sample>(
             let high_y = (low_y + step[1] as usize).min(height);
             for x in 0..grid.dims[0] as usize {
                 let cell = stride[2] * (z + 1) + stride[1] * (y + 1) + x + 1;
-                if !gate.admits(grid.position([x as f32, y as f32, z as f32])) {
-                    mask[cell] = 0;
-                    continue;
-                }
                 let low_x = x * step[0] as usize;
                 let high_x = (low_x + step[0] as usize).min(width);
                 let mut best = f32::NEG_INFINITY;
                 for voxel_z in low_z..high_z {
-                    let base = width * (voxel_z * height);
+                    let base = width * height * voxel_z;
                     for voxel_y in low_y..high_y {
                         let offset = base + width * voxel_y;
-                        let mut field_row =
-                            field.row(RowKey::of([low_x as i64, voxel_y as i64, voxel_z as i64]));
                         for (index, value) in
                             values[offset + low_x..offset + high_x].iter().enumerate()
                         {
-                            best = best.max(field_row.score((low_x + index) as i64, value.value()));
+                            if no_data
+                                .is_some_and(|missing| missing.holds(data, offset + low_x + index))
+                            {
+                                continue;
+                            }
+                            best = best.max(value.value());
                         }
                     }
                 }
-                mask[cell] = u8::from(admits(best, threshold));
+                target[cell] = if best.is_finite() { best } else { 0.0 };
             }
         }
     }
 }
 
-fn sweep(mask: &[u8], grid: &Grid, distance: &mut [u16], offsets: &[Chamfer; 13], reverse: bool) {
+fn sweep(mask: &[u8], grid: &Grid, distance: &mut [u16], offsets: &[Chamfer], reverse: bool) {
     let dims = grid.dims.map(|value| value as usize);
     let base = grid.stride[1] + grid.stride[2] + 1;
-    let signed = offsets.map(|(offset, weight)| (offset, u32::from(weight)));
+    let signed = offsets
+        .iter()
+        .map(|(offset, weight)| (*offset, u32::from(*weight)))
+        .collect::<Vec<_>>();
     crate::chamfer::sweep(
         crate::chamfer::Sweep {
             dims,
@@ -204,32 +594,15 @@ trait Sample: Copy {
 }
 
 macro_rules! sample {
-    ($type:ty) => {
-        impl Sample for $type {
-            fn value(self) -> f32 {
-                self as f32
+    ($($format:ty),*) => {
+        $(
+            impl Sample for $format {
+                fn value(self) -> f32 {
+                    self as f32
+                }
             }
-        }
+        )*
     };
 }
 
-sample!(u8);
-sample!(u16);
-sample!(u32);
-sample!(u64);
-sample!(i8);
-sample!(i16);
-sample!(i32);
-sample!(i64);
-
-impl Sample for f32 {
-    fn value(self) -> f32 {
-        self
-    }
-}
-
-impl Sample for f64 {
-    fn value(self) -> f32 {
-        self as f32
-    }
-}
+sample!(u8, u16, u32, u64, i8, i16, i32, i64, f32, f64);

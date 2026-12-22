@@ -69,7 +69,7 @@ pub type EditedFrame = (u32, Option<Arc<ObjectFrame>>);
 
 const MINIMUM_AGREEMENT: f32 = 0.1;
 
-const FILAMENT_VOXEL_BYTES: u64 = 12;
+const FILAMENT_VOXEL_BYTES: u64 = 32;
 
 fn voxel_count(level: grana_volume::Level, region: grana_volume::Region) -> u64 {
     region.voxel_range(level).map_or(0, |ranges| {

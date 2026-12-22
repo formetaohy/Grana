@@ -10,4 +10,8 @@ pub enum Error {
     Graph { detail: String },
     #[error("the track set cannot enter the Cell Tracking Challenge format: {detail}")]
     Unsupported { detail: String },
+    #[error("the reconstruction cannot be read: {detail}")]
+    ReconstructionRead { detail: String },
+    #[error("the reconstruction is invalid: {detail}")]
+    Reconstruction { detail: String },
 }

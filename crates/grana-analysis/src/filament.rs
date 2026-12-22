@@ -19,7 +19,6 @@ use grana_volume::{Intensity, Level, Pyramid, Region, VoxelData};
 
 use crate::budget::Budget;
 use crate::channel::ChannelSet;
-use crate::local::{LocalField, Scorer};
 use grana_object::FilamentParams;
 use grana_object::Mask;
 use grana_object::Threshold;
@@ -44,7 +43,9 @@ pub fn filament_level(pyramid: &Pyramid, budget: Budget) -> Option<usize> {
 pub fn filament_fits(info: Level, budget: Budget) -> bool {
     let (_, dims) = sampling(info);
     let padded = dims.map(|value| value + 2);
-    dims.iter().all(|value| *value >= 3)
+    dims[0] >= 3
+        && dims[1] >= 3
+        && dims[2] >= 1
         && padded
             .iter()
             .map(|value| u64::from(*value))
@@ -65,6 +66,10 @@ fn sampling(info: Level) -> ([u32; 3], [u32; 3]) {
     );
     let maximum = spacing.iter().copied().fold(0.0f32, f32::max);
     let step = spacing.map(|value| ((maximum / value).round() as u32).clamp(1, MAX_STEP));
+    let mut step = step;
+    if extent[2] == 1 {
+        step[2] = 1;
+    }
     let dims = [0, 1, 2].map(|axis| extent[axis].div_ceil(step[axis]));
     (step, dims)
 }
@@ -86,7 +91,12 @@ impl Grid {
     }
 
     pub(super) fn unit(&self) -> f32 {
-        self.spacing[0].min(self.spacing[1]).min(self.spacing[2])
+        let planar = self.dims[2] == 1;
+        let mut unit = self.spacing[0].min(self.spacing[1]);
+        if !planar {
+            unit = unit.min(self.spacing[2]);
+        }
+        unit
     }
 
     pub(super) fn radius(&self, distance: u16) -> f32 {
@@ -114,12 +124,13 @@ pub struct FilamentScan {
     grid: Grid,
     region: Region,
     empty: bool,
-    budget: Budget,
     mask: Vec<u8>,
     tube: Vec<u8>,
     distance: Vec<u16>,
     owner: Vec<u32>,
     reach: Vec<u32>,
+    raw: Vec<f32>,
+    background: Vec<f32>,
 }
 
 impl FilamentScan {
@@ -141,7 +152,7 @@ impl FilamentScan {
         crate::applied::step(info.spacing(), step);
         let working = [0, 1, 2].map(|axis| spacing[axis] * step[axis] as f32);
         assert!(
-            dims.iter().all(|value| *value >= 3),
+            dims[0] >= 3 && dims[1] >= 3 && dims[2] >= 1,
             "the dataset is too small to trace filaments"
         );
         let padded = dims.map(|value| value + 2);
@@ -177,12 +188,13 @@ impl FilamentScan {
             },
             region,
             empty,
-            budget,
             mask: vec![0; voxel_count as usize],
             tube: vec![0; voxel_count as usize],
             distance: vec![0; voxel_count as usize],
             owner: vec![0; voxel_count as usize],
             reach: vec![0; voxel_count as usize],
+            raw: vec![0.0; voxel_count as usize],
+            background: vec![0.0; voxel_count as usize],
         }
     }
 
@@ -215,36 +227,20 @@ impl FilamentScan {
             expected,
             "the detection frame covers the requested level"
         );
-        let missing = self.channels.no_data(self.channels.detection());
-        let local = match self.threshold {
-            Threshold::Local(_) => Some(LocalField::new(
-                [0, 1, 2].map(|axis| self.extent[axis] as usize),
-                [0, 0, 0],
-                [0, 0, 0],
-                self.intensity,
-                self.budget,
-                |index| match missing.is_some_and(|no_data| no_data.holds(detection, index)) {
-                    true => f32::NAN,
-                    false => detection.value(index),
-                },
-            )),
-            Threshold::Absolute(_) => None,
-        };
-        let field = match &local {
-            Some(field) => Scorer::Local(field),
-            None => Scorer::Raw,
-        };
-        volume::mask(
-            detection,
-            &self.grid,
-            &field,
-            self.threshold.value(),
-            volume::Gate {
+        volume::mask(volume::MaskRequest {
+            data: detection,
+            grid: &self.grid,
+            threshold: self.threshold,
+            intensity: self.intensity,
+            no_data: self.channels.no_data(self.channels.detection()),
+            gate: volume::Gate {
                 region: self.region,
                 roi,
             },
-            &mut self.mask,
-        );
+            mask: &mut self.mask,
+            raw: &mut self.raw,
+            background: &mut self.background,
+        });
         if self.restrict_seeds(seeds, seed_policy)? == SeedGate::Empty {
             return Ok(FilamentSet::new(
                 self.level,

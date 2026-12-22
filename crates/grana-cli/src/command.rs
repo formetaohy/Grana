@@ -65,6 +65,11 @@ pub(crate) enum Command {
     )]
     Analyze(AnalyzeArgs),
     #[command(
+        about = "Quantify neuron morphology from SWC reconstructions",
+        after_help = "Examples:\n  grana morph neuron.swc\n  grana morph traces/ --csv morph.csv"
+    )]
+    Morph(MorphArgs),
+    #[command(
         about = "Validate a protocol, store, project, raw microscopy file or artifact",
         after_help = "Examples:\n  grana validate protocol.toml\n  grana validate data.czi\n  grana validate results/"
     )]
@@ -389,6 +394,14 @@ pub(crate) struct AnalyzeArgs {
 }
 
 #[derive(Args)]
+pub(crate) struct MorphArgs {
+    #[arg(help = "SWC file or folder of SWC reconstructions", num_args = 1..)]
+    pub input: Vec<PathBuf>,
+    #[arg(long, help = "Write per-neuron rows to a csv file")]
+    pub csv: Option<PathBuf>,
+}
+
+#[derive(Args)]
 pub(crate) struct ValidateArgs {
     #[arg(
         help = "Protocol, OME-Zarr or SpatialData store, project, raw microscopy file or manifest"
@@ -435,6 +448,7 @@ pub(crate) enum PresetArg {
     Spots,
     Surfaces,
     Filaments,
+    Neurons,
     Tracking,
     Colocalization,
 }
@@ -445,6 +459,7 @@ impl PresetArg {
             Self::Spots => grana_protocol::ProtocolPreset::Spots,
             Self::Surfaces => grana_protocol::ProtocolPreset::Surfaces,
             Self::Filaments => grana_protocol::ProtocolPreset::Filaments,
+            Self::Neurons => grana_protocol::ProtocolPreset::Neurons,
             Self::Tracking => grana_protocol::ProtocolPreset::Tracking,
             Self::Colocalization => grana_protocol::ProtocolPreset::Colocalization,
         }

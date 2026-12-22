@@ -333,12 +333,20 @@ impl Skeleton {
         if links.links.iter().all(Vec::is_empty) {
             return None;
         }
-        let distance = links.distances(links.root());
-        let reach = distance
+        let nodes = self.nodes();
+        let root = (0..nodes.len())
+            .max_by(|left, right| {
+                nodes[*left][3]
+                    .total_cmp(&nodes[*right][3])
+                    .then(right.cmp(left))
+            })
+            .expect("a skeleton with edges holds a node");
+        let centre = Vec3::from_array([nodes[root][0], nodes[root][1], nodes[root][2]]);
+        let distance = nodes
             .iter()
-            .copied()
-            .filter(|value| value.is_finite())
-            .fold(0.0, f64::max);
+            .map(|node| f64::from(Vec3::new(node[0], node[1], node[2]).distance(centre)))
+            .collect::<Vec<_>>();
+        let reach = distance.iter().copied().fold(0.0, f64::max);
         if reach <= 0.0 {
             return None;
         }
@@ -348,8 +356,8 @@ impl Skeleton {
             .map(|index| (index as f64 * step) as f32)
             .collect::<Vec<_>>();
         let mut edges = vec![0i64; count + 1];
-        for edge in self.edges() {
-            let (first, second) = (distance[edge[0] as usize], distance[edge[1] as usize]);
+        for edge in &links.edges {
+            let (first, second) = (distance[edge[0]], distance[edge[1]]);
             if !first.is_finite() || !second.is_finite() {
                 continue;
             }
@@ -406,18 +414,36 @@ impl Ord for Near {
 
 struct Links {
     links: Vec<Vec<(usize, f64)>>,
+    edges: Vec<[usize; 2]>,
     degree: Vec<u32>,
 }
 
 impl Links {
     fn new(skeleton: &Skeleton) -> Self {
         let nodes = skeleton.nodes();
-        let mut links = vec![Vec::new(); nodes.len()];
-        let mut degree = vec![0u32; nodes.len()];
+        let mut positions = std::collections::HashMap::<[u32; 3], usize>::new();
+        let mut map = Vec::with_capacity(nodes.len());
+        let mut points = Vec::new();
+        for node in nodes {
+            let key = [node[0].to_bits(), node[1].to_bits(), node[2].to_bits()];
+            let index = *positions.entry(key).or_insert_with(|| {
+                let index = points.len();
+                points.push([node[0], node[1], node[2]]);
+                index
+            });
+            map.push(index);
+        }
+        let mut links = Vec::new();
+        links.resize_with(points.len(), Vec::new);
+        let mut degree = vec![0u32; points.len()];
+        let mut edges = Vec::new();
+        let mut seen = std::collections::HashSet::<(usize, usize)>::new();
         for edge in skeleton.edges() {
-            let [first, second] = [edge[0] as usize, edge[1] as usize];
-            let delta = Vec3::from_array([nodes[second][0], nodes[second][1], nodes[second][2]])
-                - Vec3::from_array([nodes[first][0], nodes[first][1], nodes[first][2]]);
+            let [first, second] = [map[edge[0] as usize], map[edge[1] as usize]];
+            if first == second || !seen.insert((first.min(second), first.max(second))) {
+                continue;
+            }
+            let delta = Vec3::from_array(points[second]) - Vec3::from_array(points[first]);
             let reach = delta.length();
             let length = match reach.is_finite() && reach > 0.0 {
                 true => f64::from(reach),
@@ -427,8 +453,13 @@ impl Links {
             links[second].push((first, length));
             degree[first] += 1;
             degree[second] += 1;
+            edges.push([first, second]);
         }
-        Self { links, degree }
+        Self {
+            links,
+            edges,
+            degree,
+        }
     }
 
     fn root(&self) -> usize {
@@ -547,5 +578,26 @@ impl Tree {
             }
         }
         value[self.root]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sholl_shells_follow_euclidean_radius_from_the_soma() {
+        let skeleton = Skeleton::new(
+            vec![
+                [0.0, 0.0, 0.0, 2.0],
+                [4.0, 0.0, 0.0, 1.0],
+                [4.0, 4.0, 0.0, 1.0],
+            ],
+            vec![[0, 1], [1, 2]],
+        );
+        let sholl = skeleton.sholl(1.0).unwrap();
+        let reach = sholl.radii().last().copied().unwrap();
+        assert!((reach - 32.0_f32.sqrt()).abs() < 0.2);
+        assert_eq!(sholl.peak().unwrap().1, 1);
     }
 }

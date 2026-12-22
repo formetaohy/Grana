@@ -23,6 +23,7 @@ grana-figure = { workspace = true }
 grana-gpu = { workspace = true }
 grana-fault = { workspace = true }
 grana-image = { workspace = true }
+grana-interop = { workspace = true }
 grana-log = { workspace = true }
 grana-measure = { workspace = true }
 grana-metric = { workspace = true }

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use glam::Vec3;
-use grana_geometry::{Ball, Bounds, Union};
+use grana_geometry::{Bounds, MeshVertex, push_tube};
 use grana_object::{FilamentStatistics, FilamentTopology, Skeleton};
 
 use super::Grid;
@@ -14,7 +14,8 @@ pub(super) struct Point {
 
 pub(super) struct Filament {
     pub nodes: Vec<usize>,
-    pub balls: Vec<Ball>,
+    pub vertices: Vec<MeshVertex>,
+    pub indices: Vec<u32>,
     pub skeleton: Skeleton,
     pub statistics: FilamentStatistics,
 }
@@ -50,12 +51,13 @@ pub(super) fn trace(
     filaments
 }
 
-pub(super) fn mesh(
-    filament: &Filament,
-    object: u32,
-) -> Option<(Vec<grana_geometry::MeshVertex>, Vec<u32>)> {
-    let union = Union::new(filament.balls.clone())?;
-    Some(union.mesh(object))
+pub(super) fn mesh(filament: &Filament, object: u32) -> Option<(Vec<MeshVertex>, Vec<u32>)> {
+    let vertices = filament
+        .vertices
+        .iter()
+        .map(|vertex| MeshVertex::new(vertex.position(), vertex.normal(), object))
+        .collect();
+    Some((vertices, filament.indices.clone()))
 }
 
 struct Node {
@@ -376,14 +378,39 @@ impl Graph {
             smooth(&mut points);
             shaped.push(points);
         }
-        let balls = body(&shaped);
-        if balls.is_empty() {
-            return None;
-        }
+        let vertices = Vec::new();
+        let mut indices = Vec::new();
         let skeleton = centreline(&shaped);
         let measures = skeleton.measures();
         let (length, diameter) = (measures.length(), measures.diameter());
         if diameter < f64::from(min_diameter) || diameter > f64::from(max_diameter) {
+            return None;
+        }
+        let mut vertices = vertices;
+        let mut volume = 0.0f64;
+        for path in &shaped {
+            let mut points = Vec::with_capacity(path.len());
+            let mut radii = Vec::with_capacity(path.len());
+            for point in path {
+                if let Some(last) = points.last() {
+                    let last: [f32; 3] = *last;
+                    if Vec3::from(last).distance_squared(Vec3::from(point.position)) <= 1.0e-12 {
+                        continue;
+                    }
+                }
+                points.push(point.position);
+                radii.push(point.radius);
+            }
+            for pair in path.windows(2) {
+                let step = Vec3::from(pair[1].position).distance(Vec3::from(pair[0].position));
+                let radius = 0.5 * (pair[0].radius + pair[1].radius);
+                volume += std::f64::consts::PI * f64::from(radius).powi(2) * f64::from(step);
+            }
+            if points.len() >= 2 {
+                push_tube(&mut vertices, &mut indices, &points, &radii, 0);
+            }
+        }
+        if indices.is_empty() {
             return None;
         }
         let mut alive = Vec::new();
@@ -414,10 +441,15 @@ impl Graph {
             }
         }
         let centroid = [0, 1, 2].map(|axis| (sum[axis] / voxels as f64) as f32);
+        let volume = if volume.is_finite() && volume > 0.0 {
+            volume
+        } else {
+            length * std::f64::consts::PI * (diameter * 0.5).powi(2)
+        };
         let statistics = FilamentStatistics::new(
             length,
             diameter,
-            Union::new(balls.clone()).map_or(0.0, |union| union.volume()),
+            volume,
             FilamentTopology::new(
                 shaped.len() as u32,
                 terminals,
@@ -429,38 +461,12 @@ impl Graph {
         );
         Some(Filament {
             nodes: alive,
-            balls,
+            vertices,
+            indices,
             skeleton,
             statistics,
         })
     }
-}
-
-fn body(paths: &[Vec<Point>]) -> Vec<Ball> {
-    let mut balls = Vec::new();
-    for path in paths {
-        for pair in path.windows(2) {
-            balls.push(Ball::new(pair[0].position, pair[0].radius));
-            let distance = Vec3::from(pair[1].position).distance(Vec3::from(pair[0].position));
-            let step = pair[0].radius.min(pair[1].radius);
-            let count = (distance / step).ceil() as usize;
-            for step in 1..count {
-                let fraction = step as f32 / count as f32;
-                let center = [0, 1, 2].map(|axis| {
-                    pair[0].position[axis]
-                        + (pair[1].position[axis] - pair[0].position[axis]) * fraction
-                });
-                balls.push(Ball::new(
-                    center,
-                    pair[0].radius + (pair[1].radius - pair[0].radius) * fraction,
-                ));
-            }
-        }
-        if let Some(last) = path.last() {
-            balls.push(Ball::new(last.position, last.radius));
-        }
-    }
-    balls
 }
 
 fn centreline(paths: &[Vec<Point>]) -> Skeleton {
