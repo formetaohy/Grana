@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-const HELP_SECTION_BUDGET: usize = 720;
-const HELP_TOTAL_BUDGET: usize = 11440;
+const HELP_SECTION_BUDGET: usize = 730;
+const HELP_TOTAL_BUDGET: usize = 11600;
 
 struct Workspace {
     root: PathBuf,

@@ -159,11 +159,124 @@ impl TrackMateRequest {
     }
 }
 
-pub fn export_ctc(scene: &Scene, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
+pub fn export_ctc(scene: &Scene, set: ObjectSetId, folder: &Path) -> Result<(), Fault> {
     let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
     let tracks = object.tracks().ok_or(Fault::ObjectTracksMissing)?;
-    grana_interop::ctc::write(path, tracks.set())
-        .map_err(|error| Fault::external(error.to_string()))
+    std::fs::create_dir_all(folder).map_err(|error| Fault::Create {
+        path: folder.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    grana_interop::ctc::write(&folder.join(grana_interop::ctc::NAME), tracks.set())
+        .map_err(|error| Fault::external(error.to_string()))?;
+    let source = object.source();
+    let pyramid = scene.dataset.pyramid();
+    let level = pyramid.level(0);
+    let extent = level.extent();
+    let sizes = [extent.x(), extent.y(), extent.z()];
+    let ranges = [0..sizes[0], 0..sizes[1], 0..sizes[2]];
+    for time in 0..scene.frame_count() {
+        let frame = source.frame(time)?.ok_or_else(|| {
+            Fault::external(format!(
+                "the tracking set holds no frame {time} for the CTC export"
+            ))
+        })?;
+        let shape = frame
+            .shape()
+            .map_err(|error| Fault::external(error.to_string()))?;
+        let raster = grana_object::LabelRaster::new(&shape, level);
+        let visible = (0..frame.object_count())
+            .map(|index| source.visible_object(time, index))
+            .collect::<Result<Vec<_>, _>>()?;
+        let labels = (0..frame.object_count())
+            .map(|index| {
+                frame
+                    .id_of(index)
+                    .and_then(|id| tracks.set().track_at(time, id))
+                    .map_or(0, |track| track.raw())
+            })
+            .collect::<Vec<_>>();
+        let data = raster.render_visible_with(
+            Some(&visible),
+            &|object| labels.get(object).copied().unwrap_or(0),
+            ranges[0].clone(),
+            ranges[1].clone(),
+            ranges[2].clone(),
+        );
+        let path = folder.join(format!("mask{time:03}.tif"));
+        write_mask_tiff(scene, level, &path, &data)?;
+    }
+    Ok(())
+}
+
+fn write_mask_tiff(
+    scene: &Scene,
+    level: grana_core::Level,
+    path: &Path,
+    labels: &[u32],
+) -> Result<(), Fault> {
+    let maximum = labels.iter().copied().max().unwrap_or(0);
+    if maximum > u32::from(u16::MAX) {
+        return Err(Fault::external(format!(
+            "the CTC mask cannot store the track label {maximum} in uint16"
+        )));
+    }
+    let data = labels.iter().map(|value| *value as u16).collect::<Vec<_>>();
+    let extent = level.extent();
+    let fill = move |block: grana_format::archive::Block| -> Result<grana_core::VoxelData, String> {
+        let mut values = Vec::with_capacity(block.voxels());
+        for z in 0..block.extent[2] {
+            for y in 0..block.extent[1] {
+                for x in 0..block.extent[0] {
+                    let at = [
+                        block.origin[0] + x,
+                        block.origin[1] + y,
+                        block.origin[2] + z,
+                    ];
+                    let index = at[0] as usize
+                        + extent.x() as usize
+                            * (at[1] as usize + extent.y() as usize * at[2] as usize);
+                    values.push(data[index]);
+                }
+            }
+        }
+        Ok(grana_core::VoxelData::U16(values))
+    };
+    let channel = grana_format::archive::Channel {
+        name: "labels",
+        tint: [1.0, 1.0, 1.0],
+        data: grana_core::Intensity::new(0.0, f32::from(u16::MAX)),
+        window: grana_core::Intensity::new(1.0, f32::from(u16::MAX)),
+        background: 0.0,
+        color_table: None,
+        illumination: None,
+        appearance: None,
+        no_data: grana_core::NoData::U16(0),
+        semantics: grana_core::VoxelSemantics::Scalar,
+    };
+    let cancel = grana_base::sync::Cancel::new();
+    let mut progress = |_: usize, _: usize| {};
+    let mut spec = grana_format::archive::ImageSpec {
+        name: "mask",
+        channels: std::slice::from_ref(&channel),
+        levels: std::slice::from_ref(&level),
+        placement: scene.dataset.pyramid().placement(),
+        frames: 1,
+        interval: Some(1.0),
+        sample: grana_core::VoxelFormat::U16,
+        calibration: scene.dataset.pyramid().calibration(),
+        orientations: [None; 3],
+        fill: grana_format::archive::Fill::EveryLevel(&fill),
+        cancel: &cancel,
+        progress: &mut progress,
+        sidecar: None,
+        metadata: &[],
+    };
+    grana_format::tiff::write_archive(path, &mut spec)
+        .map_err(|error| Fault::Write {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })
+        .map(|_| ())
 }
 
 struct FrameRow {

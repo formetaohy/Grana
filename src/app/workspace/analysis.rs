@@ -22,6 +22,7 @@ impl Workspace {
             memory: None,
             path: None,
             group: None,
+            output: None,
         };
         let work = {
             let scene = self

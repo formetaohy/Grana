@@ -11,6 +11,7 @@ mod command;
 mod config;
 mod deconvolve;
 mod doctor;
+mod evaluate;
 mod format;
 mod inspect;
 mod morph;
@@ -303,6 +304,7 @@ fn execute(command: Command) -> Result<String, Error> {
         Command::Render(arguments) => render::command(arguments),
         Command::Project(arguments) => project::run(arguments),
         Command::Analyze(arguments) => analyze::run(arguments),
+        Command::Evaluate(arguments) => evaluate::run(arguments),
         Command::Morph(arguments) => morph::run(arguments),
         Command::Validate(arguments) => validate::run(arguments),
         Command::Protocol { command } => protocol::run(command),

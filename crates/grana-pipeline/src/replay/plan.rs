@@ -521,12 +521,19 @@ fn localization_table(file: &str) -> bool {
 pub fn label(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, ReplayError> {
     let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
     let name = object.name().to_string();
-    let job = crate::label::prepare(
-        scene,
-        set,
-        env.path.map(Path::to_path_buf),
-        env.group.unwrap_or("/"),
-    )?;
+    let job = match env.output {
+        Some(dir) => crate::label::prepare_archive(
+            scene,
+            set,
+            dir.join(format!("{}-labels.ome.zarr", grana_scene::slug(&name))),
+        )?,
+        None => crate::label::prepare(
+            scene,
+            set,
+            env.path.map(Path::to_path_buf),
+            env.group.unwrap_or("/"),
+        )?,
+    };
     Ok(Work::Label(super::work::LabelWork::new(set, name, job)))
 }
 

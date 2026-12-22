@@ -78,6 +78,14 @@ impl LabelArtifact {
 }
 
 impl DatasetResult {
+    pub(super) fn relocate_labels(&mut self, work: &Path, folder: &Path) {
+        for label in &mut self.labels {
+            if let Ok(relative) = Path::new(&label.path).strip_prefix(work) {
+                label.path = folder.join(relative).display().to_string();
+            }
+        }
+    }
+
     pub fn read(folder: &Path) -> Result<Option<Self>, String> {
         let path = folder.join(RESULT);
         let text = match std::fs::read_to_string(&path) {

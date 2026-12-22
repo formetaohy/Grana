@@ -75,6 +75,25 @@ impl<'a> LabelRaster<'a> {
         y: Range<u32>,
         z: Range<u32>,
     ) -> Vec<u32> {
+        self.render_visible_with(
+            keep,
+            &|object| {
+                u32::try_from(object + 1).expect("a label raster numbers its objects within a u32")
+            },
+            x,
+            y,
+            z,
+        )
+    }
+
+    pub fn render_visible_with(
+        &self,
+        keep: Option<&[bool]>,
+        assign: &dyn Fn(usize) -> u32,
+        x: Range<u32>,
+        y: Range<u32>,
+        z: Range<u32>,
+    ) -> Vec<u32> {
         let origin = [x.start, y.start, z.start];
         let ranges = [x, y, z];
         assert!(
@@ -101,8 +120,10 @@ impl<'a> LabelRaster<'a> {
             if (0..3).any(|axis| overlap[axis].start >= overlap[axis].end) {
                 continue;
             }
-            let label = u32::try_from(object + 1)
-                .expect("a label raster numbers the objects its constructor counted");
+            let label = assign(object);
+            if label == 0 {
+                continue;
+            }
             match self.shape {
                 Shape::Spots(spots) => {
                     area.ellipsoid(spots[object].ellipsoid(), label, &mut labels)

@@ -85,6 +85,7 @@ pub struct Env<'a> {
     pub memory: Option<u64>,
     pub path: Option<&'a Path>,
     pub group: Option<&'a str>,
+    pub output: Option<&'a Path>,
 }
 
 pub enum Next {

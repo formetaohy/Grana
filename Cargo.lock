@@ -3758,6 +3758,7 @@ dependencies = [
  "grana-base",
  "grana-core",
  "grana-display",
+ "grana-evaluate",
  "grana-figure",
  "grana-file",
  "grana-format",
@@ -3879,6 +3880,17 @@ version = "0.3.0"
 dependencies = [
  "glam 0.30.10",
  "grana-core",
+]
+
+[[package]]
+name = "grana-evaluate"
+version = "0.3.0"
+dependencies = [
+ "grana-core",
+ "grana-image",
+ "grana-warp",
+ "png 0.18.1",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -9,6 +9,8 @@ use crate::{Extent, Histogram, Intensity, Measured, NoData, Statistics, VoxelDat
 
 const VOXEL_BUDGET: u64 = 4 << 20;
 
+const THIN_VOXEL_BUDGET: u64 = 64 << 20;
+
 const BLOCK_SIDE: u32 = 32;
 
 const FRAME_LIMIT: u32 = 4;
@@ -34,7 +36,16 @@ impl Census {
     pub fn of(extent: Extent, frames: u32) -> Self {
         assert!(frames > 0, "a census samples a pyramid with frames");
         let samples = frames.clamp(1, FRAME_LIMIT);
-        let budget = (VOXEL_BUDGET / u64::from(samples)).max(1);
+        let thin = extent.z() == 1;
+        let plane = u64::from(extent.x()) * u64::from(extent.y()) * u64::from(extent.z());
+        let full = u64::from(extent.x().div_ceil(BLOCK_SIDE))
+            * u64::from(extent.y().div_ceil(BLOCK_SIDE))
+            * u64::from(extent.x().min(BLOCK_SIDE))
+            * u64::from(extent.y().min(BLOCK_SIDE));
+        let budget = match thin && full.saturating_mul(u64::from(samples)) <= THIN_VOXEL_BUDGET {
+            true => full.max(plane),
+            false => (VOXEL_BUDGET / u64::from(samples)).max(1),
+        };
         Self {
             frames,
             samples,
@@ -260,6 +271,16 @@ mod tests {
         let extent = Extent::new(1100, 700, 1);
         let bands = spread(extent, VOXEL_BUDGET);
         let blocks: usize = bands.iter().map(|band| band.blocks.len()).sum();
+        let expected =
+            extent.x().div_ceil(BLOCK_SIDE) as usize * extent.y().div_ceil(BLOCK_SIDE) as usize;
+        assert_eq!(blocks, expected);
+    }
+
+    #[test]
+    fn a_large_thin_plane_is_sampled_whole_until_the_thin_budget() {
+        let extent = Extent::new(4096, 4096, 1);
+        let census = Census::of(extent, 4);
+        let blocks: usize = census.bands.iter().map(|band| band.blocks.len()).sum();
         let expected =
             extent.x().div_ceil(BLOCK_SIDE) as usize * extent.y().div_ceil(BLOCK_SIDE) as usize;
         assert_eq!(blocks, expected);

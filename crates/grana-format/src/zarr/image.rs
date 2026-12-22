@@ -1082,10 +1082,12 @@ fn channels(set: ChannelSet<'_>, semantics: VoxelSemantics) -> Result<Vec<Channe
                     None => info,
                 });
             }
-            let data_range = metadata.and_then(|metadata| metadata.data).and_then(valid);
             let omero_window = metadata
                 .and_then(|metadata| metadata.window)
-                .and_then(valid);
+                .and_then(valid)
+                .filter(|window| {
+                    !(window.min() == 0.0 && window.max() == format.display_maximum())
+                });
             let sampled =
                 sample_range(store, levels, element, view, frames, no_data)?.ok_or_else(|| {
                     Error::Metadata {
@@ -1096,30 +1098,16 @@ fn channels(set: ChannelSet<'_>, semantics: VoxelSemantics) -> Result<Vec<Channe
             let statistics = if semantics == VoxelSemantics::Label {
                 match sampled.labels() {
                     Some(labels) => Statistics::labelled(labels),
-                    None if data_range
-                        .is_some_and(|range| range.min() >= -0.5 && range.max() <= 1.5) =>
-                    {
-                        Statistics::labelled(1)
-                    }
                     None if sampled.statistics().semantics() == VoxelSemantics::Presence => {
                         Statistics::labelled(1)
                     }
-                    None => match data_range {
-                        Some(range) => Statistics::declared(range, semantics)
-                            .with_noise(sampled.noise_at(range.span())),
-                        None => Statistics::declared(sampled.statistics().intensity(), semantics)
-                            .with_noise(sampled.statistics().noise()),
-                    },
+                    None => Statistics::declared(sampled.statistics().intensity(), semantics)
+                        .with_noise(sampled.statistics().noise()),
                 }
             } else {
-                match data_range {
-                    Some(range) => Statistics::declared(range, semantics)
-                        .with_noise(sampled.noise_at(range.span())),
-                    None => match sampled.labels() {
-                        Some(labels) => Statistics::labelled(labels),
-                        None => Statistics::declared(sampled.statistics().intensity(), semantics)
-                            .with_noise(sampled.statistics().noise()),
-                    },
+                match sampled.labels() {
+                    Some(labels) => Statistics::labelled(labels),
+                    None => sampled.statistics(),
                 }
             };
             let statistics = match prior.background {
@@ -1134,10 +1122,9 @@ fn channels(set: ChannelSet<'_>, semantics: VoxelSemantics) -> Result<Vec<Channe
                 None => info,
             };
             let info = info.with_measured(sampled);
-            Ok(match (omero_window, data_range) {
-                (Some(window), _) => info.with_window(window),
-                (None, Some(range)) => info.with_window(range),
-                (None, None) => info,
+            Ok(match omero_window {
+                Some(window) => info.with_window(window),
+                None => info,
             })
         })
         .collect()
@@ -1151,8 +1138,14 @@ fn sample_range(
     frames: u32,
     no_data: NoData,
 ) -> Result<Option<Measured>, Error> {
-    let index = levels.len() - 1;
-    let level = levels.last().expect("a multiscale image has a level");
+    let thin = levels
+        .first()
+        .is_some_and(|level| level.layout.extent.z() == 1);
+    let index = match thin {
+        true => 0,
+        false => levels.len() - 1,
+    };
+    let level = &levels[index];
     let unit = crate::zarr::tile::Unit {
         identity: store.identity,
         level: index,

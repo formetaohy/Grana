@@ -318,7 +318,10 @@ impl ChannelInfo {
             return None;
         }
         let background = self.statistics.background();
-        let bright = background > intensity.min() && histogram.above(background) < BRIGHT_SHARE;
+        let span = intensity.span();
+        let bright = span > 0.0
+            && background > intensity.min() + 0.5 * span
+            && histogram.above(background) < BRIGHT_SHARE;
         Some(if bright {
             Ramp::Descending
         } else {
@@ -470,5 +473,23 @@ impl ChannelInfo {
         };
         mix(u64::from(self.censused));
         value ^ (value >> 31)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Statistics, VoxelData};
+
+    #[test]
+    fn sparse_bright_objects_expand_the_automatic_window() {
+        let mut pixels = vec![100u16; 128 * 128];
+        pixels[64 * 128 + 64] = 60_000;
+        let measured = Statistics::census(&VoxelData::U16(pixels), None);
+        let info = ChannelInfo::measured("Sparse", [0.25, 0.55, 1.0], measured, VoxelFormat::U16);
+        assert_eq!(info.ramp(), Ramp::Ascending);
+        let window = info.display();
+        assert!(window.max() > 50_000.0, "{window:?}");
+        assert!(window.min() < 200.0, "{window:?}");
     }
 }

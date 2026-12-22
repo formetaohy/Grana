@@ -79,9 +79,14 @@ pub(super) fn analyse(
     let folder = output.join(dataset.folder());
     let work = stages.work().to_path_buf();
     if stages.contains(stage::EXPORT) {
-        let record = super::resume::read(&work).ok_or_else(|| {
+        let mut record = super::resume::read(&work).ok_or_else(|| {
             Fault::external("the export checkpoint holds no result record".to_string())
         })?;
+        record.relocate_labels(&work, &folder);
+        let text = toml::to_string(&record).map_err(|error| Fault::Serialize {
+            detail: error.to_string(),
+        })?;
+        write(&work.join(RESULT), &text)?;
         let calibration =
             grana_format::archive::calibration_of(record.calibration()).ok_or_else(|| {
                 Fault::external(format!(
@@ -132,6 +137,15 @@ pub(super) fn analyse(
         &work,
         stages.directory(),
     )?;
+    let result_path = work.join(RESULT);
+    let mut record = super::resume::read(&work).ok_or_else(|| {
+        Fault::external("the export checkpoint holds no result record".to_string())
+    })?;
+    record.relocate_labels(&work, &folder);
+    let text = toml::to_string(&record).map_err(|error| Fault::Serialize {
+        detail: error.to_string(),
+    })?;
+    write(&result_path, &text)?;
     let files = stage::files_under(&work)?;
     stages.record(stage::EXPORT, &files)?;
     publish(&folder, &work)?;
@@ -352,6 +366,7 @@ fn run_segment(
     let mut localization_start = localization_records.len();
     let mut channels = Arc::new(Channels::analysis(Arc::clone(&reader), &scene));
     let mut measure = Measure::new();
+    let work = stages.work().to_path_buf();
     loop {
         if task.cancel.cancelled() {
             return Err(Fault::Cancelled);
@@ -363,6 +378,7 @@ fn run_segment(
             memory: task.memory,
             path: source.path(),
             group: source.group(),
+            output: Some(&work),
         };
         let next = replay.next(&mut scene, &env);
         match next {
@@ -1614,7 +1630,7 @@ fn write_track_exports(
                     request.write(cancel, progress, &path)?;
                 }
                 grana_scene::TrackExport::Ctc => {
-                    let path = folder.join(format!("{}-res_track.txt", spec.key()));
+                    let path = folder.join(format!("{}-ctc", spec.key()));
                     crate::interop::export_ctc(scene, set, &path)?;
                 }
             }

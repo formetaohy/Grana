@@ -181,7 +181,6 @@ pub(crate) struct Dataset {
 pub(crate) struct ChannelMetadata {
     pub label: Option<String>,
     pub tint: [f32; 3],
-    pub data: Option<[f32; 2]>,
     pub window: Option<[f32; 2]>,
     pub color_table: Option<grana_core::ColorTable>,
     pub prior: crate::archive::ChannelPrior,
@@ -2092,19 +2091,15 @@ fn channels(
             let window = channel
                 .get("window")
                 .and_then(Value::as_object)
-                .map(|window| {
+                .and_then(|window| {
                     let value = |key: &str| {
                         window
                             .get(key)
                             .and_then(Value::as_f64)
                             .map(|value| value as f32)
                     };
-                    (
-                        valid_range(value("min"), value("max")),
-                        valid_range(value("start"), value("end")),
-                    )
-                })
-                .unwrap_or((None, None));
+                    valid_range(value("start"), value("end"))
+                });
             let label = match channel.get("label") {
                 Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
                 Some(Value::Number(number)) => Some(number.to_string()),
@@ -2114,8 +2109,7 @@ fn channels(
             Ok(ChannelMetadata {
                 label,
                 tint,
-                data: window.0,
-                window: window.1,
+                window,
                 color_table: None,
                 prior: crate::archive::ChannelPrior::none(),
                 appearance: None,

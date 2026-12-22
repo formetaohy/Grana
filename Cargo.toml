@@ -93,6 +93,7 @@ grana-canvas = { version = "0.3.0", path = "crates/grana-canvas" }
 grana-chart = { version = "0.3.0", path = "crates/grana-chart" }
 grana-core = { version = "0.3.0", path = "crates/grana-core" }
 grana-display = { version = "0.3.0", path = "crates/grana-display" }
+grana-evaluate = { version = "0.3.0", path = "crates/grana-evaluate" }
 grana-figure = { version = "0.3.0", path = "crates/grana-figure" }
 grana-file = { version = "0.3.0", path = "crates/grana-file" }
 grana-format = { version = "0.3.0", path = "crates/grana-format" }
@@ -153,6 +154,7 @@ grana-artifact = { workspace = true }
 grana-base = { workspace = true }
 grana-core = { workspace = true }
 grana-display = { workspace = true }
+grana-evaluate = { workspace = true }
 grana-figure = { workspace = true }
 grana-file = { workspace = true }
 grana-format = { workspace = true }

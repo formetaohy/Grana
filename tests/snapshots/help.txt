@@ -9,6 +9,7 @@ Commands:
   render      Render a dataset or project to an image, figure, movie or frame sequence
   project     Build a grana project from a dataset and a recipe script
   analyze     Run an analysis protocol across datasets
+  evaluate    Evaluate predicted label masks or CTC tracking against a ground truth
   morph       Quantify neuron morphology from SWC reconstructions
   validate    Validate a protocol, store, project, raw microscopy file or artifact
   protocol    Create, capture, inspect and compare analysis protocols
@@ -184,6 +185,24 @@ Options:
 Examples:
   grana analyze protocol.toml datasets/ results/ --jobs 4
   grana analyze protocol.toml datasets/ results/ --resume
+=== grana evaluate --help ===
+Evaluate predicted label masks or CTC tracking against a ground truth
+
+Usage: grana evaluate [OPTIONS] <PREDICTION> <TRUTH>
+
+Arguments:
+  <PREDICTION>  Predicted label mask, OME-Zarr label store or CTC result folder
+  <TRUTH>       Ground-truth label mask, OME-Zarr label store or CTC truth folder
+
+Options:
+      --label <LABEL>  Label image name inside an OME-Zarr store
+      --iou <IOU>      IoU threshold for object matching [default: 0.5]
+      --csv <CSV>      Write metrics to a csv file
+  -h, --help           Print help
+
+Examples:
+  grana evaluate prediction.tif truth.tif --iou 0.5
+  grana evaluate result/ 01_GT/ --csv metrics.csv
 === grana morph --help ===
 Quantify neuron morphology from SWC reconstructions
 

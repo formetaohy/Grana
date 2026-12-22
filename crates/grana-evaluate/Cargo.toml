@@ -1,0 +1,17 @@
+[package]
+name = "grana-evaluate"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+grana-core = { workspace = true }
+grana-image = { workspace = true }
+grana-warp = { workspace = true }
+png = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
