@@ -57,7 +57,31 @@ pub fn spot_level(
     let affordable = pyramid
         .fit_level(region, budget.voxels())
         .unwrap_or(pyramid.level_count() - 1);
-    affordable.min(resolvable)
+    let read_budget = budget
+        .split(budget.workers().max(1), u32::MAX)
+        .read_voxels();
+    let readable = (0..pyramid.level_count())
+        .find(|index| {
+            let level = pyramid.level(*index);
+            let extent = level.extent();
+            let extent = [extent.x(), extent.y(), extent.z()];
+            let applied = crate::applied::spot(level.spacing(), params.diameter());
+            let sigma_index = applied.voxels();
+            let maximum = sigma_index.iter().copied().fold(0.0f32, f32::max);
+            let core_side = ((CORE_VOXELS_PER_SIGMA * maximum).ceil() as u32)
+                .clamp(CORE_MIN, CORE_MAX)
+                .div_ceil(CORE_STEP)
+                * CORE_STEP;
+            let maximum_read = (0..3)
+                .map(|axis| {
+                    let halo = (3.0 * sigma_index[axis]).ceil() as u32 + RESPONSE_REACH;
+                    u64::from(extent[axis].min(core_side + 2 * halo))
+                })
+                .product::<u64>();
+            maximum_read <= read_budget
+        })
+        .unwrap_or(pyramid.level_count() - 1);
+    affordable.min(resolvable).max(readable)
 }
 
 pub struct SpotScanner {

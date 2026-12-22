@@ -1217,7 +1217,11 @@ impl Dataset for TiffDataset {
     }
 
     fn check(&mut self) -> Result<CheckReport> {
-        Ok(crate::tiff::family::check::run(self))
+        Ok(crate::tiff::family::check::run(self, true))
+    }
+
+    fn check_headers(&mut self) -> Result<CheckReport> {
+        Ok(crate::tiff::family::check::run(self, false))
     }
 
     fn experiment(&self) -> Option<crate::core::experiment::Experiment> {

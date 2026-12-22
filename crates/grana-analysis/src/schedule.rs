@@ -186,7 +186,7 @@ where
                         return;
                     }
                     let mut notify = |done: usize, units: usize| {
-                        let _ = reports.send((index, done, units));
+                        let _ = reports.try_send((index, done, units));
                     };
                     let message =
                         match grana_base::exec::contain(|| work(state, index, &mut notify)) {
@@ -250,7 +250,7 @@ where
         }
         halted.store(true, Ordering::Relaxed);
         held.wake();
-        while received.recv_timeout(POLL).is_ok() {}
+        while received.recv().is_ok() {}
         (installed, failure, denied)
     });
     if let Some(detail) = denied {

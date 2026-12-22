@@ -10,20 +10,7 @@ pub(crate) fn decode(input: &[u8], expected: usize, kind: &str) -> Result<Vec<u8
     let mut decoded = vec![0u8; expected];
     let mut filled = 0usize;
     let mut rest = input;
-    loop {
-        if filled == decoded.len() {
-            let mut probe = [0u8; 1];
-            let result = decoder.decode_bytes(rest, &mut probe);
-            result
-                .status
-                .map_err(|error| format!("the {kind} LZW stream is invalid: {error}"))?;
-            if result.consumed_out > 0 {
-                return Err(format!(
-                    "the {kind} LZW stream decodes past its declared block"
-                ));
-            }
-            break;
-        }
+    while filled < decoded.len() {
         let result = decoder.decode_bytes(rest, &mut decoded[filled..]);
         let status = result
             .status

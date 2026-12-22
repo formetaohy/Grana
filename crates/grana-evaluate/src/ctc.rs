@@ -243,6 +243,97 @@ fn frame_of(stem: &str, prefixes: &[&str]) -> Option<u32> {
     None
 }
 
+fn slice_of(stem: &str, prefixes: &[&str]) -> Option<(u32, u32)> {
+    for prefix in prefixes {
+        let lower = prefix.to_ascii_lowercase();
+        let Some(rest) = stem.strip_prefix(lower.as_str()) else {
+            continue;
+        };
+        let Some(rest) = rest.strip_prefix('_') else {
+            continue;
+        };
+        let Some((frame, slice)) = rest.split_once('_') else {
+            continue;
+        };
+        if frame.is_empty()
+            || slice.is_empty()
+            || !frame.chars().all(|character| character.is_ascii_digit())
+            || !slice.chars().all(|character| character.is_ascii_digit())
+        {
+            continue;
+        }
+        if let (Ok(frame), Ok(slice)) = (frame.parse::<u32>(), slice.parse::<u32>()) {
+            return Some((frame, slice));
+        }
+    }
+    None
+}
+
+struct SegAnnotated {
+    frame: u32,
+    slice: Option<u32>,
+    path: PathBuf,
+}
+
+fn open_seg_annotated(dir: &Path, prefixes: &[&str]) -> Result<Vec<SegAnnotated>, Error> {
+    let entries = std::fs::read_dir(dir).map_err(|error| Error::Read {
+        path: dir.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    let mut annotations = Vec::new();
+    let mut keys = HashSet::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| Error::Read {
+            path: dir.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !matches!(extension.as_str(), "tif" | "tiff" | "png") {
+            continue;
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let (frame, slice) = match slice_of(&stem, prefixes) {
+            Some((frame, slice)) => (frame, Some(slice)),
+            None => match frame_of(&stem, prefixes) {
+                Some(frame) => (frame, None),
+                None => continue,
+            },
+        };
+        if !keys.insert((frame, slice)) {
+            return Err(Error::Invalid {
+                detail: format!(
+                    "{dir:?} holds two segmentation masks for frame {frame} slice {slice:?}"
+                ),
+            });
+        }
+        annotations.push(SegAnnotated { frame, slice, path });
+    }
+    if annotations.is_empty() {
+        return Err(Error::Invalid {
+            detail: format!(
+                "{} holds no frame or slice mask named {}<digits>.tif or {}_<frame>_<slice>.tif",
+                dir.display(),
+                prefixes.join(" or "),
+                prefixes.join(" or ")
+            ),
+        });
+    }
+    annotations.sort_by_key(|annotation| (annotation.frame, annotation.slice));
+    Ok(annotations)
+}
+
 fn read_tracks(path: &Path) -> Result<Vec<TrackRow>, Error> {
     let text = std::fs::read_to_string(path).map_err(|error| Error::Read {
         path: path.display().to_string(),
@@ -618,58 +709,95 @@ fn match_nodes(
     })
 }
 
+fn accumulate_seg(
+    reference: &Mask,
+    prediction: Option<&Mask>,
+    sum: &mut f64,
+    count: &mut u64,
+) -> Result<(), Error> {
+    if let Some(prediction) = prediction
+        && prediction.extent() != reference.extent()
+    {
+        return Err(Error::Invalid {
+            detail: format!(
+                "the SEG mask has extent {:?} and the prediction has {:?}",
+                reference.extent(),
+                prediction.extent()
+            ),
+        });
+    }
+    let reference_areas = reference.areas();
+    let predicted_areas = match prediction {
+        Some(mask) => mask.areas(),
+        None => HashMap::new(),
+    };
+    let mut best: HashMap<u32, (u32, u64)> = HashMap::new();
+    if let Some(prediction) = prediction {
+        let mut overlaps: HashMap<(u32, u32), u64> = HashMap::new();
+        for (&truth, &value) in reference.labels().iter().zip(prediction.labels()) {
+            if truth != 0 && value != 0 {
+                *overlaps.entry((truth, value)).or_insert(0) += 1;
+            }
+        }
+        for ((truth, value), intersection) in overlaps {
+            let area = reference_areas[&truth] as f64;
+            if intersection as f64 > 0.5 * area {
+                best.entry(truth)
+                    .and_modify(|held| {
+                        if intersection > held.1 {
+                            *held = (value, intersection);
+                        }
+                    })
+                    .or_insert((value, intersection));
+            }
+        }
+    }
+    for (truth, area) in &reference_areas {
+        *count += 1;
+        if let Some((value, intersection)) = best.get(truth) {
+            let predicted_area = predicted_areas[value] as f64;
+            let union = *area as f64 + predicted_area - *intersection as f64;
+            *sum += *intersection as f64 / union;
+        }
+    }
+    Ok(())
+}
+
 fn evaluate_seg(predicted: &Sequence, seg_dir: &Path) -> Result<(f64, u64), Error> {
-    let seg = Frames::open(seg_dir, &["man_seg", "seg", "mask"])?;
+    let annotations = open_seg_annotated(seg_dir, &["man_seg", "seg", "mask"])?;
     let mut sum = 0.0;
     let mut count = 0u64;
-    for frame in seg.frames() {
-        let reference = seg.get(frame)?.expect("a discovered frame has a mask");
-        let prediction = predicted.frames.get(frame)?;
-        if let Some(prediction) = &prediction
-            && prediction.extent() != reference.extent()
-        {
-            return Err(Error::Invalid {
-                detail: format!(
-                    "the SEG mask of frame {frame} has extent {:?} and the prediction has {:?}",
-                    reference.extent(),
-                    prediction.extent()
-                ),
-            });
-        }
-        let reference_areas = reference.areas();
-        let predicted_areas = match &prediction {
-            Some(mask) => mask.areas(),
-            None => HashMap::new(),
+    for annotation in annotations {
+        let reference = mask::open_single(&annotation.path)?;
+        let frame = predicted.frames.get(annotation.frame)?;
+        let prepared = match (frame, annotation.slice) {
+            (Some(mask), Some(slice)) => {
+                if mask.depth() == 1 {
+                    if slice != 0 {
+                        return Err(Error::Invalid {
+                            detail: format!(
+                                "the SEG slice {slice} of frame {} has no plane in the prediction",
+                                annotation.frame
+                            ),
+                        });
+                    }
+                    Some(mask)
+                } else if slice < mask.depth() {
+                    Some(mask.plane(slice))
+                } else {
+                    return Err(Error::Invalid {
+                        detail: format!(
+                            "the SEG slice {slice} of frame {} lies beyond the prediction depth {}",
+                            annotation.frame,
+                            mask.depth()
+                        ),
+                    });
+                }
+            }
+            (Some(mask), None) => Some(mask),
+            (None, _) => None,
         };
-        let mut best: HashMap<u32, (u32, u64)> = HashMap::new();
-        if let Some(prediction) = &prediction {
-            let mut overlaps: HashMap<(u32, u32), u64> = HashMap::new();
-            for (&truth, &value) in reference.labels().iter().zip(prediction.labels()) {
-                if truth != 0 && value != 0 {
-                    *overlaps.entry((truth, value)).or_insert(0) += 1;
-                }
-            }
-            for ((truth, value), intersection) in overlaps {
-                let area = reference_areas[&truth] as f64;
-                if intersection as f64 > 0.5 * area {
-                    best.entry(truth)
-                        .and_modify(|held| {
-                            if intersection > held.1 {
-                                *held = (value, intersection);
-                            }
-                        })
-                        .or_insert((value, intersection));
-                }
-            }
-        }
-        for (truth, area) in &reference_areas {
-            count += 1;
-            if let Some((value, intersection)) = best.get(truth) {
-                let predicted_area = predicted_areas[value] as f64;
-                let union = *area as f64 + predicted_area - *intersection as f64;
-                sum += *intersection as f64 / union;
-            }
-        }
+        accumulate_seg(&reference, prepared.as_ref(), &mut sum, &mut count)?;
     }
     Ok(match count {
         0 => (1.0, 0),

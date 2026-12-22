@@ -1058,6 +1058,81 @@ fn fetch_chunk(src: &mut ByteSource, layout: &PageLayout, idx: u64) -> Result<Fe
     Ok(Some((off, src.read_at(off, count)?)))
 }
 
+/// Decode every written chunk of one page without assembling the plane into memory.
+pub(crate) fn verify_page(src: &mut ByteSource, layout: &PageLayout) -> Result<()> {
+    if matches!(layout.compression, 65000..=65002) {
+        return Ok(());
+    }
+    let pt = layout.pixel_type()?;
+    let bps = pt.bytes_per_sample();
+    let spp = usize::from(layout.samples_per_pixel);
+    if layout.photometric == 6
+        && !matches!(layout.compression, 6 | 7 | 33003 | 33004 | 33005 | 34712)
+    {
+        return Ok(());
+    }
+    if layout.compression == 7 {
+        jpeg_page_supported(layout)?;
+    }
+    if let Some(starts) = &layout.ndpi_mcu_starts {
+        let tiled = crate::tiff::family::ndpi::tiled_layout(src, layout, starts)?;
+        return verify_page(src, &tiled);
+    }
+    let prepared = crate::tiff::family::chunk_codecs::prepare(src, layout)?;
+    let per_plane = layout.chunks_per_plane();
+    let across = u64::from(layout.chunks_across()).max(1);
+    let (cw, ch) = (layout.chunk_width as usize, layout.chunk_height as usize);
+    let chunk_spp = if layout.planar == 2 { 1 } else { spp };
+    let planes: Vec<usize> = if layout.planar == 2 {
+        (0..spp).collect()
+    } else {
+        vec![0]
+    };
+    let h = layout.height as usize;
+    for sp in planes {
+        for i in 0..per_plane {
+            let idx = if layout.planar == 2 {
+                sp as u64 * per_plane + i
+            } else {
+                i
+            };
+            let y0 = (i / across) as usize * ch;
+            let rows = if layout.tiled {
+                ch
+            } else {
+                ch.min(h.saturating_sub(y0))
+            };
+            if rows == 0 {
+                continue;
+            }
+            let raw = fetch_chunk(src, layout, idx)?;
+            let chunk = Chunk {
+                idx,
+                cw,
+                rows,
+                spp: chunk_spp,
+                bps,
+            };
+            let data = decode_fetched(layout, &prepared, chunk, raw, src.len)?;
+            let needed = cw
+                .saturating_mul(rows)
+                .saturating_mul(chunk_spp)
+                .saturating_mul(bps);
+            if data.len() < needed {
+                return Err(Error::corrupt_at(
+                    FORMAT_ID,
+                    layout.offsets.get(idx as usize).copied().unwrap_or(0),
+                    format!(
+                        "chunk {idx} decodes to {} bytes, expected {needed}",
+                        data.len()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Chunk `idx` and the `cw × rows × spp` little-endian samples of `bps` bytes it decodes to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Chunk {
@@ -1115,7 +1190,7 @@ fn decode_fetched(
         || (layout.compression == 7 && bps == 2);
     let mut data = match layout.compression {
         1 => raw,
-        5 => lzw_decode(&raw, 0).map_err(codec_err)?,
+        5 => lzw_decode(&raw, expected).map_err(codec_err)?,
         8 | 32946 => zlib_decode(&raw, expected).map_err(codec_err)?,
         32773 => packbits_decode(&raw, expected).map_err(codec_err)?,
         50000 => zstd_decode(&raw, 0).map_err(codec_err)?,
@@ -1296,7 +1371,7 @@ fn decode_coded(
     };
     let mut data = match layout.compression {
         1 => raw,
-        5 => lzw_decode(&raw, 0).map_err(codec_err)?,
+        5 => lzw_decode(&raw, stored).map_err(codec_err)?,
         8 | 32946 => zlib_decode(&raw, stored).map_err(codec_err)?,
         32773 => packbits_decode(&raw, stored).map_err(codec_err)?,
         50000 => zstd_decode(&raw, 0).map_err(codec_err)?,

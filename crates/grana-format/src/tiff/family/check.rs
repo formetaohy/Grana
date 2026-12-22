@@ -96,7 +96,7 @@ fn eer_events(parts: &mut CheckParts<'_>, rep: &mut Report) {
     );
 }
 
-pub(crate) fn run(ds: &mut TiffDataset) -> CheckReport {
+pub(crate) fn run(ds: &mut TiffDataset, deep: bool) -> CheckReport {
     let mut parts = ds.check_parts();
     let mut rep = Report {
         r: CheckReport::new(parts.path(), FORMAT_ID),
@@ -118,6 +118,10 @@ pub(crate) fn run(ds: &mut TiffDataset) -> CheckReport {
     rep.r.performed(
         "every JPEG page: the photometric tag and the first tile's JFIF/Adobe markers form a colour coding the decoder handles",
     );
+    if deep {
+        rep.r
+            .performed("every written chunk of every decodable page decodes with its codec");
+    }
     if matches!(parts.flavor(), Flavor::OmeTiff | Flavor::OmeCompanion) {
         rep.r.performed(
             "OME TiffData: referenced files exist and are TIFFs, IFD indices exist, UUIDs agree",
@@ -275,6 +279,28 @@ pub(crate) fn run(ds: &mut TiffDataset) -> CheckReport {
                         ),
                     ),
                 );
+            }
+            if deep
+                && have >= need
+                && beyond == 0
+                && layout.pixel_type().is_ok()
+                && crate::tiff::family::decode::is_decoded(layout.compression)
+            {
+                match parts.verify_page(file, &layout) {
+                    Ok(()) => {}
+                    Err(e @ Error::Unsupported { .. }) => rep.push(
+                        "unsupported_samples",
+                        Finding::warning(
+                            "unsupported_samples",
+                            format!("{prefix}page {page}: {e}"),
+                        ),
+                    ),
+                    Err(e) => rep.push(
+                        "bad_pixel_data",
+                        Finding::error("bad_pixel_data", format!("{prefix}page {page}: {e}"))
+                            .at(parts.member_file(file).map_or(0, |t| t.ifds[page].offset)),
+                    ),
+                }
             }
         }
     }
@@ -451,6 +477,12 @@ impl CheckParts<'_> {
         let m = crate::codecs::jpeg_markers(&head, layout.jpeg_tables.as_deref())
             .map_err(|e| Error::corrupt_at(FORMAT_ID, off, e.to_string()))?;
         crate::tiff::family::decode::jpeg_color(layout, &m).map(Some)
+    }
+    pub(crate) fn verify_page(&mut self, file: usize, layout: &PageLayout) -> Result<()> {
+        let Some((_, bytes)) = self.ds.files[file].opened.as_mut() else {
+            return Ok(());
+        };
+        crate::tiff::family::decode::verify_page(bytes, layout)
     }
     /// EER: the electron events of every frame page of the main file, as (page, events,
     /// pixels, recorded dose in electrons per pixel), or the page's decoding error.

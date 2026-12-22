@@ -70,6 +70,17 @@ impl Mask {
         }
         areas
     }
+
+    pub(crate) fn plane(&self, index: u32) -> Self {
+        let [width, height, depth] = self.extent;
+        assert!(index < depth, "a mask plane lies inside its depth");
+        let stride = width as usize * height as usize;
+        let start = stride * index as usize;
+        Self {
+            extent: [width, height, 1],
+            labels: self.labels[start..start + stride].to_vec(),
+        }
+    }
 }
 
 pub fn open(path: &Path, label: Option<&str>) -> Result<Vec<Mask>, Error> {

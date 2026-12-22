@@ -90,29 +90,41 @@ impl Protocol {
                 }
             })
             .collect::<Vec<_>>();
-        let resolve = |name: Option<&str>, role: &str| -> Result<String, ProtocolError> {
-            match name {
-                Some(name) => channels
-                    .iter()
-                    .find(|channel| channel.name() == name)
-                    .map(|channel| channel.name().to_string())
-                    .ok_or_else(|| {
-                        ProtocolError::Invalid(format!(
-                            "the dataset holds no channel named {name} for {role}"
-                        ))
-                    }),
+        let resolve = |value: Option<&str>, role: &str| -> Result<String, ProtocolError> {
+            match value {
+                Some(name) => {
+                    if let Some(channel) = channels.iter().find(|channel| channel.name() == name) {
+                        return Ok(channel.name().to_string());
+                    }
+                    if let Ok(index) = name.parse::<usize>() {
+                        return channels.get(index).map(|channel| channel.name().to_string()).ok_or_else(|| {
+                            ProtocolError::Invalid(format!(
+                                "the dataset holds {} channels; no channel index {index} for {role}",
+                                channels.len()
+                            ))
+                        });
+                    }
+                    Err(ProtocolError::Invalid(format!(
+                        "the dataset holds no channel named {name} for {role}"
+                    )))
+                }
                 None => Ok(channels[0].name().to_string()),
             }
         };
         let primary = resolve(primary, "the preset")?;
         if preset == ProtocolPreset::CellTracking {
+            let lateral = 32.0 * spacing.x().min(spacing.y());
+            let depth = lateral.max(grana_object::RADIUS_PER_SIGMA * spacing.z());
             let seeds = set_of(
                 "seeds",
                 "Seeds",
                 [1.0, 0.9, 0.1],
                 source_of(
                     &primary,
-                    ObjectParams::Spots(SpotParams::new(grana_core::Reach::of([20.0; 3]), 0.6)),
+                    ObjectParams::Spots(SpotParams::new(
+                        grana_core::Reach::new(lateral, depth),
+                        0.6,
+                    )),
                 ),
                 None,
                 Vec::new(),
@@ -206,15 +218,7 @@ impl Protocol {
         let coloc = match preset {
             ProtocolPreset::Colocalization => {
                 let second = match secondary {
-                    Some(name) => channels
-                        .iter()
-                        .find(|channel| channel.name() == name)
-                        .map(|channel| channel.name().to_string())
-                        .ok_or_else(|| {
-                            ProtocolError::Invalid(format!(
-                                "the dataset holds no channel named {name} for the colocalization pair"
-                            ))
-                        })?,
+                    Some(name) => resolve(Some(name), "the colocalization pair")?,
                     None => channels
                         .iter()
                         .map(|channel| channel.name().to_string())

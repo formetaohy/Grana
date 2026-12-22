@@ -419,7 +419,8 @@ pub fn distance_profile(
     if object.kind() == ObjectKind::Spines {
         return Err(Fault::DistanceProfileKind { name }.into());
     }
-    if object.detected() == 0 {
+    if object.detected() == 0 || !(0..scene.frame_count()).any(|time| object.object_count(time) > 0)
+    {
         return Err(ReplayError::notice(Notice::NoObjectsToProfile(name)));
     }
     let names = scene

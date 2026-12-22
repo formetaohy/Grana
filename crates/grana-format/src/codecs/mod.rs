@@ -615,39 +615,41 @@ pub fn lerc_decode_limited(data: &[u8], max_bytes: usize) -> Result<Raster> {
 pub fn lzw_decode(data: &[u8], expected_len: usize) -> Result<Vec<u8>> {
     #[cfg(feature = "lzw")]
     {
-        let mut dec = weezl::decode::Decoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8);
-        let mut out = LimitedWriter {
-            buf: Vec::with_capacity(expected_len.min(MAX_PREALLOC)),
-            limit: output_limit(expected_len),
-        };
-        // Reuse a small per-thread staging buffer across TIFF strips. The bounded writer
-        // still stops decompression bombs, without zeroing weezl's default 16 MiB per strip.
-        thread_local! {
-            static BUFFER: std::cell::RefCell<Vec<u8>> =
-                std::cell::RefCell::new(vec![0; 64 << 10]);
-        }
-        BUFFER
-            .with_borrow_mut(|buffer| {
-                let mut stream = dec.into_stream(&mut out);
-                stream.set_buffer(buffer);
-                stream.decode_all(data).status
-            })
-            .or_else(|e| {
-                // A strip that ends without the end-of-information code (libtiff: "Strip not
-                // terminated with EOI code") keeps what it decoded, as libtiff and tifffile do;
-                // a short result is caught by the caller's length check.
-                if e.kind() == std::io::ErrorKind::UnexpectedEof && !out.buf.is_empty() {
-                    Ok(())
-                } else {
-                    Err(e)
-                }
-            })
-            .map_err(|e| CodecError::Decode {
+        let mut decoder = weezl::decode::Decoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8);
+        let out = if expected_len != 0 {
+            crate::lzw::decode(data, expected_len, "lzw").map_err(|detail| CodecError::Decode {
                 codec: "lzw",
-                detail: e.to_string(),
-            })?;
-        let out = out.buf;
-        if (expected_len != 0 && out.len() != expected_len) || out.len() >= MAX_UNSIZED_OUTPUT {
+                detail,
+            })?
+        } else {
+            let mut out = LimitedWriter {
+                buf: Vec::new(),
+                limit: MAX_UNSIZED_OUTPUT,
+            };
+            thread_local! {
+                static BUFFER: std::cell::RefCell<Vec<u8>> =
+                    std::cell::RefCell::new(vec![0; 64 << 10]);
+            }
+            BUFFER
+                .with_borrow_mut(|buffer| {
+                    let mut stream = decoder.into_stream(&mut out);
+                    stream.set_buffer(buffer);
+                    stream.decode_all(data).status
+                })
+                .or_else(|e| {
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof && !out.buf.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(e)
+                    }
+                })
+                .map_err(|e| CodecError::Decode {
+                    codec: "lzw",
+                    detail: e.to_string(),
+                })?;
+            out.buf
+        };
+        if out.len() >= MAX_UNSIZED_OUTPUT {
             return Err(CodecError::SizeMismatch {
                 codec: "lzw",
                 got: out.len(),

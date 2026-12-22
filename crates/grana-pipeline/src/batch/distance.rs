@@ -36,6 +36,7 @@ pub(super) fn write(
                     | ObjectKind::Filaments
                     | ObjectKind::Cells
             ) && set.detected() > 0
+                && (0..scene.frame_count()).any(|time| set.object_count(time) > 0)
         })
         .map(|set| {
             (

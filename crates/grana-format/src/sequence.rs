@@ -315,6 +315,39 @@ impl Dataset for SequenceDataset {
         Ok(report)
     }
 
+    fn check_headers(&mut self) -> Result<CheckReport> {
+        let mut report = CheckReport::new(self.path.display().to_string(), FORMAT_ID);
+        report.performed(format!(
+            "every frame header: {} numbered TIFF files, each read through the TIFF family reader",
+            self.frames.len()
+        ));
+        let mut first = true;
+        for time in 0..self.frames.len() as u32 {
+            let checked = self.with_frame(time, |dataset| dataset.check_headers())?;
+            if first {
+                report.checks_performed.extend(checked.checks_performed);
+                first = false;
+            }
+            for finding in checked.findings {
+                let message = format!(
+                    "{}: {}",
+                    self.frames[time as usize]
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    finding.message
+                );
+                report.push(Finding {
+                    severity: finding.severity,
+                    code: finding.code,
+                    message,
+                    offset: finding.offset,
+                });
+            }
+        }
+        Ok(report)
+    }
+
     fn member_files(&self) -> Vec<PathBuf> {
         self.frames
             .iter()

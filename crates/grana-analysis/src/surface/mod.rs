@@ -839,7 +839,7 @@ fn run_pass(
                         if refused {
                             return Ok(());
                         }
-                        assembler.push(index, *output)?;
+                        assembler.push(row_start + index, *output)?;
                         assembled += 1;
                         if (assembled - 1).is_multiple_of(4) || assembled == total {
                             (inputs.progress)(total + assembled, total * 2 + 1);
