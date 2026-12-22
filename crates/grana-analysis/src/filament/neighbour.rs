@@ -156,3 +156,32 @@ pub(super) fn neighbourhood(mask: &[u8], index: usize, stride: [usize; 3]) -> u3
     }
     neighbours
 }
+
+pub(super) fn simple(mask: &[u8], index: usize, stride: [usize; 3]) -> bool {
+    let neighbours = neighbourhood(mask, index, stride);
+    neighbours.count_ones() >= 2
+        && components(neighbours) == 1
+        && keeps_background(mask, index, neighbours, stride)
+}
+
+pub(super) fn keeps_background(
+    mask: &[u8],
+    index: usize,
+    neighbours: u32,
+    stride: [usize; 3],
+) -> bool {
+    let mut cavity = 0u32;
+    for (position, offset) in OFFSET.iter().enumerate() {
+        if neighbours & (1 << position) != 0 {
+            continue;
+        }
+        let target = (index as isize
+            + offset[0] * stride[0] as isize
+            + offset[1] * stride[1] as isize
+            + offset[2] * stride[2] as isize) as usize;
+        if mask[target] == 0 {
+            cavity |= 1 << position;
+        }
+    }
+    six_components(cavity) <= 1
+}

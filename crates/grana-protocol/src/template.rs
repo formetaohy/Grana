@@ -111,7 +111,7 @@ impl Protocol {
         let params = match preset {
             ProtocolPreset::Neurons => ObjectParams::Filaments(FilamentParams::new(
                 Threshold::local(0.05),
-                2.0,
+                0.5,
                 0.0,
                 f32::INFINITY,
             )),

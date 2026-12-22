@@ -256,7 +256,7 @@ impl FilamentScan {
         if skeleton::rejects_sheet(&self.mask, &self.grid, &self.distance) {
             return Err(Fault::FilamentSheet);
         }
-        skeleton::thin(&mut self.mask, &self.distance, &self.grid);
+        skeleton::thin(&mut self.mask, &self.grid);
         let traced = graph::trace(
             &self.mask,
             &self.distance,
