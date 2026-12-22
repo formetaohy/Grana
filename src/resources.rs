@@ -1,4 +1,43 @@
+use grana_core::Spacing;
+
 use crate::Error;
+
+pub(crate) fn spacing(
+    value: Option<&str>,
+    flag: &str,
+    hint: &'static str,
+) -> Result<Option<Spacing>, Error> {
+    let Some(text) = value else {
+        return Ok(None);
+    };
+    let fields = text.split(',').map(str::trim).collect::<Vec<_>>();
+    let parse = |field: &str| -> Result<f32, Error> {
+        field
+            .parse::<f32>()
+            .ok()
+            .filter(|number| number.is_finite() && Spacing::EDITABLE.contains(number))
+            .ok_or_else(|| {
+                Error::invalid_hint(
+                    format!("{flag} must list positive numbers in micrometres, got {field}"),
+                    hint,
+                )
+            })
+    };
+    let axes = match fields.as_slice() {
+        [single] => {
+            let number = parse(single)?;
+            [number; 3]
+        }
+        [x, y, z] => [parse(x)?, parse(y)?, parse(z)?],
+        _ => {
+            return Err(Error::invalid_hint(
+                format!("{flag} takes x,y,z or one value for all axes"),
+                hint,
+            ));
+        }
+    };
+    Ok(Some(Spacing::new(axes[0], axes[1], axes[2])))
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Limits {

@@ -67,6 +67,11 @@ fn execute(arguments: ProjectArgs) -> Result<String, Error> {
             .coded(Code::Input)
         })?;
     let series = arguments.series.unwrap_or(0);
+    let spacing = crate::resources::spacing(
+        arguments.spacing.as_deref(),
+        "--spacing",
+        "pass --spacing 0.2,0.2,1.0",
+    )?;
     let total = recipe.step_count();
     let recipe_digest = hex(&grana_file::sha256_bytes(text.as_bytes()));
     let input_fingerprint = if grana_image::is_remote(&arguments.input) {
@@ -93,6 +98,12 @@ fn execute(arguments: ProjectArgs) -> Result<String, Error> {
     let fingerprint = grana_artifact::plan::Fingerprint::new("project")
         .field("input", input_fingerprint)
         .field("series", series.to_string())
+        .field(
+            "spacing",
+            spacing
+                .map(|value| format!("{}:{}:{}", value.x(), value.y(), value.z()))
+                .unwrap_or_default(),
+        )
         .field("recipe", recipe_digest)
         .field("steps", total.to_string())
         .finish();
@@ -197,6 +208,7 @@ fn execute(arguments: ProjectArgs) -> Result<String, Error> {
             series,
             group.as_deref(),
             &selection,
+            spacing,
             &cancel,
         )
         .map_err(|fault| {

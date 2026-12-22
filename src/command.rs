@@ -221,6 +221,8 @@ pub(crate) struct InspectArgs {
     pub input: String,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
+    pub spacing: Option<String>,
     #[command(flatten)]
     pub selection: SelectionArgs,
 }
@@ -304,6 +306,8 @@ pub(crate) struct RenderArgs {
     pub plate: PlateFilterArgs,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
+    pub spacing: Option<String>,
     #[arg(long, help = "Output width in pixels")]
     pub width: Option<u32>,
     #[arg(long, help = "Output height in pixels")]
@@ -355,6 +359,8 @@ pub(crate) struct ProjectArgs {
     pub output: PathBuf,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
+    pub spacing: Option<String>,
     #[arg(long, help = "Resume from the verified project step checkpoint")]
     pub resume: bool,
     #[command(flatten)]
@@ -379,6 +385,8 @@ pub(crate) struct AnalyzeArgs {
     pub project: bool,
     #[arg(long, help = "Also export derived channels")]
     pub channels: bool,
+    #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
+    pub spacing: Option<String>,
     #[arg(
         long,
         help = "Resume from verified protocol step and stage checkpoints"
@@ -435,6 +443,8 @@ pub(crate) struct ValidateArgs {
         help = "Validate headers and structure only, skipping pixel decoding"
     )]
     pub headers_only: bool,
+    #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
+    pub spacing: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -518,6 +528,8 @@ pub(crate) struct ProtocolInitArgs {
     pub channel: Option<String>,
     #[arg(long, help = "Second channel of a colocalization pair")]
     pub secondary: Option<String>,
+    #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
+    pub spacing: Option<String>,
     #[arg(long, help = "Destination protocol file; stdout when omitted")]
     pub output: Option<PathBuf>,
     #[command(flatten)]

@@ -52,12 +52,14 @@ impl Image {
                 series,
                 group,
                 selection,
+                ..
             } => Reader::open_file(path, *series, group.as_deref(), selection)?,
             Source::Remote {
                 url,
                 series,
                 group,
                 selection,
+                ..
             } => Reader::open_remote(url, *series, group.as_deref(), selection)?,
         };
         let frames = reader.pyramid().frame_count();
@@ -66,7 +68,13 @@ impl Image {
         } else {
             vec![Warp::IDENTITY; frames as usize]
         };
-        let pyramid = extended(reader.pyramid());
+        let pyramid = match source.spacing() {
+            Some(spacing) => reader
+                .pyramid()
+                .rescaled(spacing, grana_core::Calibration::Declared),
+            None => reader.pyramid().clone(),
+        };
+        let pyramid = extended(&pyramid);
         let weak = identity(
             source,
             &geometry(&pyramid),
@@ -441,6 +449,7 @@ fn identity(source: &Source, geometry: &[u8], dataset: Option<u64>, content: u64
             series,
             group,
             selection,
+            ..
         } => {
             let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
             hash = mix(hash, resolved.to_string_lossy().as_bytes());
@@ -473,6 +482,7 @@ fn identity(source: &Source, geometry: &[u8], dataset: Option<u64>, content: u64
             series,
             group,
             selection,
+            ..
         } => {
             let mut hash = mix(hash, url.as_bytes());
             hash = mix(hash, &(*series as u64).to_le_bytes());

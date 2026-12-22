@@ -1185,13 +1185,18 @@ pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
                 let Some(plate) = plate_of_root(&root)? else {
                     return Ok(None);
                 };
-                return Ok(Some(Plate::from_zarr(&plate, Some(path.clone()), None)));
+                return Ok(Some(
+                    Plate::from_zarr(&plate, Some(path.clone()), None)
+                        .with_spacing(source.spacing()),
+                ));
             }
             if path.is_dir() || grana_format::readout::has_extension(path) {
                 let Some(dataset) = grana_format::readout::plate(path)? else {
                     return Ok(None);
                 };
-                return Ok(Some(Plate::from_hcs(path.clone(), dataset)?));
+                return Ok(Some(
+                    Plate::from_hcs(path.clone(), dataset)?.with_spacing(source.spacing()),
+                ));
             }
             Ok(None)
         }
@@ -1200,7 +1205,9 @@ pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
             let Some(plate) = plate_of_root(&root)? else {
                 return Ok(None);
             };
-            Ok(Some(Plate::from_zarr(&plate, None, Some(url.clone()))))
+            Ok(Some(
+                Plate::from_zarr(&plate, None, Some(url.clone())).with_spacing(source.spacing()),
+            ))
         }
     }
 }
@@ -1279,7 +1286,8 @@ pub fn resolve_series(source: &Source) -> Result<Source, Error> {
             Some(_) => Ok(source.clone()),
             None => Ok(match series_group(path, *series)? {
                 Some(group) => Source::file_group(path.clone(), *series, group)
-                    .with_selection(source.selection().clone()),
+                    .with_selection(source.selection().clone())
+                    .with_spacing(source.spacing()),
                 None => source.clone(),
             }),
         },
@@ -1289,7 +1297,8 @@ pub fn resolve_series(source: &Source) -> Result<Source, Error> {
             Some(_) => Ok(source.clone()),
             None => Ok(match remote_series_group(url, *series)? {
                 Some(group) => Source::remote_group(url.clone(), *series, group)
-                    .with_selection(source.selection().clone()),
+                    .with_selection(source.selection().clone())
+                    .with_spacing(source.spacing()),
                 None => source.clone(),
             }),
         },

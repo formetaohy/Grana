@@ -185,7 +185,10 @@ fn read_measure(stages: &stage::Stages) -> Result<MeasureSummary, Fault> {
         .map_err(|error| Fault::external(format!("failed to parse {}: {error}", path.display())))
 }
 
-fn open_reader(dataset: &DatasetEntry) -> Result<(Arc<Image>, Source), Fault> {
+fn open_reader(
+    dataset: &DatasetEntry,
+    spacing: Option<grana_core::Spacing>,
+) -> Result<(Arc<Image>, Source), Fault> {
     let path = dataset.image_path();
     let scene = dataset.image_scene();
     let selection = dataset.selection().clone();
@@ -205,6 +208,7 @@ fn open_reader(dataset: &DatasetEntry) -> Result<(Arc<Image>, Source), Fault> {
                 None => Source::remote_series(location.to_string(), scene),
             }
             .with_selection(selection)
+            .with_spacing(spacing)
         }
         _ => {
             let group = match dataset.image_group() {
@@ -219,6 +223,7 @@ fn open_reader(dataset: &DatasetEntry) -> Result<(Arc<Image>, Source), Fault> {
                 None => Source::file_series(path.to_path_buf(), scene),
             }
             .with_selection(selection)
+            .with_spacing(spacing)
         }
     };
     let reader = Arc::new(Image::open(&source).map_err(|error| Fault::Read {
@@ -295,7 +300,7 @@ fn restore_segment(
     dataset: &DatasetEntry,
     stages: &stage::Stages,
 ) -> Result<Segment, Fault> {
-    let (reader, _source) = open_reader(dataset)?;
+    let (reader, _source) = open_reader(dataset, task.spacing)?;
     let scene_name = reader.resolved_name().to_string();
     let mut scene = Scene::new(dataset_of(reader.format(), &scene_name, reader.pyramid()));
     let store =
@@ -342,7 +347,7 @@ fn run_segment(
     stages: &mut stage::Stages,
 ) -> Result<Segment, Fault> {
     task.protocol.check_plugins()?;
-    let (reader, source) = open_reader(dataset)?;
+    let (reader, source) = open_reader(dataset, task.spacing)?;
     let decode_before = reader.decode();
     let store =
         SpillStore::temporary(SPILL_BUDGET).map_err(|error| Fault::external(error.to_string()))?;

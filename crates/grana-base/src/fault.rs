@@ -1444,7 +1444,7 @@ impl Fault {
             } => format!(
                     "an export at level {level} waits for {waiting} of the {total} bricks it shows; lower the export width or zoom in"
                 ),
-            Self::TimeStillOnly => "--time names one frame, so it only applies to a still image, a figure or a lineage".to_string(),
+            Self::TimeStillOnly => "--frame names one frame, so it only applies to a still image, a figure or a lineage".to_string(),
             Self::LineageNoCamera => "--view names a camera, which a lineage page does not read".to_string(),
             Self::LineageNoTransparency => "--transparent applies to a rendered image, not a lineage page".to_string(),
             Self::LineageNoHeight => "a lineage page sizes itself to its tracks, so --height does not apply".to_string(),

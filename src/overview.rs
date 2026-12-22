@@ -34,19 +34,23 @@ struct Selection {
     cells: Vec<CellPlan>,
 }
 
-pub(crate) fn plate_of_input(input: &str) -> Result<Option<Plate>, Fault> {
+pub(crate) fn plate_of_input(
+    input: &str,
+    spacing: Option<grana_core::Spacing>,
+) -> Result<Option<Plate>, Fault> {
     if grana_image::is_remote(input) {
-        let source = grana_image::Source::remote_series(input.to_string(), 0);
+        let source = grana_image::Source::remote_series(input.to_string(), 0).with_spacing(spacing);
         return grana_image::plate(&source).map_err(|error| Fault::external(error.to_string()));
     }
     let path = Path::new(input);
     if !path.exists() {
         return Ok(None);
     }
-    grana_image::plate_at(path).map_err(|error| Fault::Read {
+    let plate = grana_image::plate_at(path).map_err(|error| Fault::Read {
         path: input.to_string(),
         detail: error.to_string(),
-    })
+    })?;
+    Ok(plate.map(|held| held.with_spacing(spacing)))
 }
 
 fn cell_size(request: &Request) -> Result<OutputSize, Fault> {
@@ -204,6 +208,13 @@ pub(crate) fn run(request: &Request, plate: Option<Plate>) -> Result<RenderRun, 
         .to_string();
     let fingerprint = grana_artifact::plan::Fingerprint::new("render")
         .field("plate", request.input.as_bytes())
+        .field(
+            "spacing",
+            request
+                .spacing
+                .map(|value| format!("{}:{}:{}", value.x(), value.y(), value.z()))
+                .unwrap_or_default(),
+        )
         .field("layout", layout.name())
         .field("wells", request.filter.describe().into_bytes())
         .field("cell", format!("{cell_width}x{cell_height}"))

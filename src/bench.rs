@@ -329,6 +329,7 @@ fn render_report(
                 filter: filter.clone(),
                 group: None,
                 selection: grana_image::Selection::new(),
+                spacing: None,
                 width: Some(arguments.width),
                 height: Some(arguments.height),
                 frame: arguments.frame,
@@ -535,6 +536,7 @@ fn analyze_report(
             memory: None,
             project: false,
             channels: false,
+            spacing: None,
             resume: index > 0,
             plate_report: grana_pipeline::PlateReportOptions {
                 layout: grana_figure::PlateLayout::Well,
@@ -825,6 +827,7 @@ fn stitch_report(
                 filter: crate::plate::PlateFilter::default(),
                 group: None,
                 selection: grana_image::Selection::new(),
+                spacing: None,
                 width: Some(128),
                 height: Some(128),
                 frame: Some(0),

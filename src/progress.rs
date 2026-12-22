@@ -53,10 +53,7 @@ impl Progress {
             return;
         }
         let milestone = percent / 10;
-        if self.milestone == u64::MAX
-            || milestone != self.milestone
-            || done == total && self.milestone < 10
-        {
+        if self.milestone == u64::MAX || milestone > self.milestone {
             self.milestone = milestone;
             grana_base::alert!("{label} {percent:>3}% ({done}/{total})");
         }

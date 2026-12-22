@@ -1,4 +1,4 @@
-use grana_core::{ChannelInfo, Spacing};
+use grana_core::{ChannelInfo, Level};
 use grana_measure::ColocSettings;
 use grana_object::TrackParams;
 use grana_object::{FilamentParams, SpotParams, SurfaceFilter, SurfaceParams, Threshold};
@@ -60,7 +60,7 @@ impl ProtocolPreset {
 impl Protocol {
     pub fn starter(
         channels: &[ChannelInfo],
-        spacing: Spacing,
+        level: Level,
         preset: ProtocolPreset,
         primary: Option<&str>,
         secondary: Option<&str>,
@@ -70,6 +70,7 @@ impl Protocol {
                 "the dataset holds no channel to build a protocol on".to_string(),
             ));
         }
+        let spacing = level.spacing();
         let channel_specs = channels
             .iter()
             .map(|channel| {
@@ -113,7 +114,16 @@ impl Protocol {
         };
         let primary = resolve(primary, "the preset")?;
         if preset == ProtocolPreset::CellTracking {
-            let lateral = 32.0 * spacing.x().min(spacing.y());
+            let channel = channels
+                .iter()
+                .find(|channel| channel.name() == primary)
+                .unwrap_or(&channels[0]);
+            let (threshold, contrast) = cell_tracking_settings(channel);
+            let voxel_diameter = match level.extent().z() > 1 {
+                true => 44.0,
+                false => 32.0,
+            };
+            let lateral = voxel_diameter * spacing.x().min(spacing.y());
             let depth = lateral.max(grana_object::RADIUS_PER_SIGMA * spacing.z());
             let seeds = set_of(
                 "seeds",
@@ -123,14 +133,14 @@ impl Protocol {
                     &primary,
                     ObjectParams::Spots(SpotParams::new(
                         grana_core::Reach::new(lateral, depth),
-                        0.6,
+                        contrast,
                     )),
                 ),
                 None,
                 Vec::new(),
             );
             let cells_params = SurfaceParams::new(
-                Threshold::local(0.05),
+                threshold,
                 grana_core::Reach::voxels(spacing, 3.0),
                 0.2,
                 10.0,
@@ -276,6 +286,21 @@ impl Protocol {
             disabled: Vec::new(),
         }
         .checked()
+    }
+}
+
+fn cell_tracking_settings(channel: &ChannelInfo) -> (Threshold, f32) {
+    let saturation = channel.histogram().map_or(0.0, |histogram| {
+        let intensity = channel.intensity();
+        let span = intensity.span();
+        if span <= 0.0 {
+            return 0.0;
+        }
+        (histogram.quantile(0.995) - intensity.min()) / span
+    });
+    match saturation >= 0.9 {
+        true => (Threshold::local(0.02), 0.6),
+        false => (Threshold::local(0.3), 0.25),
     }
 }
 

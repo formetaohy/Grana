@@ -491,7 +491,10 @@ pub fn track(scene: &Scene, set: ObjectSetId) -> Result<Option<Work>, ReplayErro
     let Some(object) = scene.objects.get(set) else {
         return Ok(None);
     };
-    if scene.frame_count() < 2 || object.detected() == 0 {
+    if object.detected() == 0 {
+        return Ok(None);
+    }
+    if scene.frame_count() < 2 && object.track_exports().is_empty() {
         return Ok(None);
     }
     let style = object.track_style();

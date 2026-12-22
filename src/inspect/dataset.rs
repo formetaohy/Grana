@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use grana_core::Spacing;
 use grana_image::{Image, Selection, Source};
 
 use crate::format::Table;
@@ -11,6 +12,7 @@ pub(super) fn source(
     series: usize,
     group: Option<&str>,
     selection: &Selection,
+    spacing: Option<Spacing>,
 ) -> Source {
     let source = if input.starts_with("s3://")
         || input.starts_with("http://")
@@ -23,6 +25,7 @@ pub(super) fn source(
     source
         .with_group(group.map(str::to_string))
         .with_selection(selection.clone())
+        .with_spacing(spacing)
 }
 
 pub(super) fn summary(
@@ -30,8 +33,9 @@ pub(super) fn summary(
     series: usize,
     group: Option<&str>,
     selection: &Selection,
+    spacing: Option<Spacing>,
 ) -> Result<String, String> {
-    let source = source(input, series, group, selection);
+    let source = source(input, series, group, selection, spacing);
     let inventory = grana_image::spatial_inventory(&source).map_err(|error| error.to_string())?;
     let image = match Image::open(&source) {
         Ok(image) => image,

@@ -59,6 +59,7 @@ Arguments:
 
 Options:
       --series <SERIES>  Zero-based series index
+      --spacing <XYZ>    Voxel spacing in um
       --group <GROUP>    Explicit zarr group path such as images/dapi
       --select <PATH>    Explicit element, table key or column path for an unlistable store;
                          repeatable
@@ -108,6 +109,7 @@ Options:
                                      repeatable
       --field <N>                    Restrict to a zero-based field index within each well
       --series <SERIES>              Zero-based series index
+      --spacing <XYZ>                Voxel spacing in um
       --width <WIDTH>                Output width in pixels
       --height <HEIGHT>              Output height in pixels
       --frame <FRAME>                Zero-based frame to render
@@ -146,6 +148,7 @@ Arguments:
 
 Options:
       --series <SERIES>  Zero-based series index
+      --spacing <XYZ>    Voxel spacing in um
       --resume           Resume from the verified project step checkpoint
       --dry-run          Print the validated plan and fingerprint without writing
       --group <GROUP>    Explicit zarr group path such as images/dapi
@@ -170,6 +173,7 @@ Options:
       --memory-budget <MIB>  Host memory budget in MiB
       --project              Also write a grana project per dataset
       --channels             Also export derived channels
+      --spacing <XYZ>        Voxel spacing in um
       --resume               Resume from verified protocol step and stage checkpoints
       --dry-run              Print the validated plan and fingerprint without writing
       --layout <LAYOUT>      Plate report layout: page per well or per field [possible values: well,
@@ -227,8 +231,9 @@ Arguments:
   <TARGET>  Protocol, OME-Zarr or SpatialData store, project, raw microscopy file or manifest
 
 Options:
-      --headers-only  Validate headers and structure only, skipping pixel decoding
-  -h, --help          Print help
+      --headers-only   Validate headers and structure only, skipping pixel decoding
+      --spacing <XYZ>  Voxel spacing in um
+  -h, --help           Print help
 
 Examples:
   grana validate protocol.toml
@@ -474,6 +479,7 @@ Options:
                                filaments, neurons, tracking, cell-tracking, colocalization]
       --channel <CHANNEL>      Channel the preset detects on
       --secondary <SECONDARY>  Second channel of a colocalization pair
+      --spacing <XYZ>          Voxel spacing in um
       --output <OUTPUT>        Destination protocol file; stdout when omitted
       --group <GROUP>          Explicit zarr group path such as images/dapi
       --select <PATH>          Explicit element, table key or column path for an unlistable store;

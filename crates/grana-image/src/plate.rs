@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use grana_core::Spacing;
 use grana_format::readout;
 use grana_format::zarr;
 
@@ -102,6 +103,7 @@ pub struct Plate {
     planes_missing: u64,
     complete: bool,
     location: Location,
+    spacing: Option<Spacing>,
 }
 
 impl Plate {
@@ -173,6 +175,11 @@ impl Plate {
         self.complete
     }
 
+    pub fn with_spacing(mut self, spacing: Option<Spacing>) -> Self {
+        self.spacing = spacing;
+        self
+    }
+
     pub fn field_source(&self, series: usize) -> Result<Source, Error> {
         let field = self.field(series).ok_or_else(|| Error::Resolved {
             detail: format!(
@@ -189,14 +196,22 @@ impl Plate {
                     })?
                     .to_string();
                 match (local, remote) {
-                    (Some(path), None) => Ok(Source::file_group(path.clone(), series, group)),
-                    (None, Some(url)) => Ok(Source::remote_group(url.clone(), series, group)),
+                    (Some(path), None) => {
+                        Ok(Source::file_group(path.clone(), series, group)
+                            .with_spacing(self.spacing))
+                    }
+                    (None, Some(url)) => {
+                        Ok(Source::remote_group(url.clone(), series, group)
+                            .with_spacing(self.spacing))
+                    }
                     _ => Err(Error::Resolved {
                         detail: "a zarr plate names no single location".to_string(),
                     }),
                 }
             }
-            Location::Hcs(path) => Ok(Source::file_series(path.clone(), series)),
+            Location::Hcs(path) => {
+                Ok(Source::file_series(path.clone(), series).with_spacing(self.spacing))
+            }
         }
     }
 
@@ -261,6 +276,7 @@ impl Plate {
             planes_missing: 0,
             complete: true,
             location: Location::Zarr { local, remote },
+            spacing: None,
         }
     }
 
@@ -331,6 +347,7 @@ impl Plate {
             planes_missing: summary.planes_missing,
             complete: summary.complete,
             location: Location::Hcs(path),
+            spacing: None,
         })
     }
 }

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use grana_core::Spacing;
 use grana_format::zarr::Selection;
 
 #[derive(Clone)]
@@ -9,12 +10,14 @@ pub enum Source {
         series: usize,
         group: Option<String>,
         selection: Selection,
+        spacing: Option<Spacing>,
     },
     Remote {
         url: String,
         series: usize,
         group: Option<String>,
         selection: Selection,
+        spacing: Option<Spacing>,
     },
 }
 
@@ -25,6 +28,7 @@ impl Source {
             series: 0,
             group: None,
             selection: Selection::new(),
+            spacing: None,
         }
     }
 
@@ -34,6 +38,7 @@ impl Source {
             series,
             group: None,
             selection: Selection::new(),
+            spacing: None,
         }
     }
 
@@ -43,6 +48,7 @@ impl Source {
             series,
             group: Some(group),
             selection: Selection::new(),
+            spacing: None,
         }
     }
 
@@ -52,6 +58,7 @@ impl Source {
             series: 0,
             group: None,
             selection: Selection::new(),
+            spacing: None,
         }
     }
 
@@ -61,6 +68,7 @@ impl Source {
             series,
             group: None,
             selection: Selection::new(),
+            spacing: None,
         }
     }
 
@@ -70,6 +78,7 @@ impl Source {
             series,
             group: Some(group),
             selection: Selection::new(),
+            spacing: None,
         }
     }
 
@@ -92,6 +101,15 @@ impl Source {
         self
     }
 
+    pub fn with_spacing(mut self, spacing: Option<Spacing>) -> Self {
+        match &mut self {
+            Self::File { spacing: held, .. } | Self::Remote { spacing: held, .. } => {
+                *held = spacing
+            }
+        }
+        self
+    }
+
     pub fn series(&self) -> usize {
         match self {
             Self::File { series, .. } | Self::Remote { series, .. } => *series,
@@ -107,6 +125,12 @@ impl Source {
     pub fn selection(&self) -> &Selection {
         match self {
             Self::File { selection, .. } | Self::Remote { selection, .. } => selection,
+        }
+    }
+
+    pub fn spacing(&self) -> Option<Spacing> {
+        match self {
+            Self::File { spacing, .. } | Self::Remote { spacing, .. } => *spacing,
         }
     }
 

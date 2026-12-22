@@ -182,6 +182,12 @@ fn fingerprint(output: &Path, dataset: &DatasetEntry, task: &Task<'_>) -> String
         .field("build", resume::build())
         .field("project", task.project.to_string())
         .field("channels", task.channels.to_string())
+        .field(
+            "spacing",
+            task.spacing
+                .map(|value| format!("{}:{}:{}", value.x(), value.y(), value.z()))
+                .unwrap_or_default(),
+        )
         .field("output", output.to_string_lossy().as_bytes())
         .field("dataset", dataset.label())
         .field("folder", dataset.folder().to_string_lossy().as_bytes())

@@ -14,13 +14,24 @@ const RAW_HINT: &str =
 
 pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
     let target = &arguments.target;
+    let spacing = crate::resources::spacing(
+        arguments.spacing.as_deref(),
+        "--spacing",
+        "pass --spacing 0.2,0.2,1.0",
+    )?;
     if grana_project::is_project(target) {
+        if spacing.is_some() {
+            return Err(spacing_target());
+        }
         if arguments.headers_only {
             return Err(headers_only_target());
         }
         return validate_project(target);
     }
     if is_zarr(target) {
+        if spacing.is_some() {
+            return Err(spacing_target());
+        }
         if arguments.headers_only {
             return Err(headers_only_target());
         }
@@ -36,7 +47,10 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         )
         .map_err(|error| Error::hinted(error.to_string(), RAW_HINT).coded(Code::Input))?
     {
-        return validate_raw(target, report);
+        return validate_raw(target, report, spacing);
+    }
+    if spacing.is_some() {
+        return Err(spacing_target());
     }
     match grana_artifact::locate(target) {
         Ok(located) => {
@@ -109,16 +123,21 @@ fn failed_report(
         .with_hint(Some(hint))
 }
 
-fn validate_raw(target: &Path, report: grana_format::validate::Report) -> Result<String, Error> {
+fn validate_raw(
+    target: &Path,
+    report: grana_format::validate::Report,
+    spacing: Option<grana_core::Spacing>,
+) -> Result<String, Error> {
     let state = match report.ok() {
         true => "ok",
         false => "failed",
     };
     let mut lines = vec![format!("{state} {} {}", report.format(), target.display())];
+    let override_spacing = spacing.map(grana_core::Spacing::axes);
     if let Some(summary) = report.summary() {
         lines.push(volume_line(
             summary.extent(),
-            summary.spacing(),
+            override_spacing.or_else(|| summary.spacing()),
             summary.channels(),
             summary.frames(),
             summary.levels(),
@@ -133,7 +152,7 @@ fn validate_raw(target: &Path, report: grana_format::validate::Report) -> Result
             false => String::new(),
         };
         lines.push(format!("  scenes {}{names}", summary.scenes()));
-    } else if let Some(facts) = image_facts(target) {
+    } else if let Some(facts) = image_facts(target, spacing) {
         lines.extend(facts);
     }
     if let Some(acquisition) = report.acquisition() {
@@ -213,8 +232,8 @@ fn volume_line(
     format!("  volume {}", parts.join(", "))
 }
 
-fn image_facts(target: &Path) -> Option<Vec<String>> {
-    let source = grana_image::Source::file_series(target.to_path_buf(), 0);
+fn image_facts(target: &Path, spacing: Option<grana_core::Spacing>) -> Option<Vec<String>> {
+    let source = grana_image::Source::file_series(target.to_path_buf(), 0).with_spacing(spacing);
     let image = grana_image::Image::open_stored_with_cache(&source, None).ok()?;
     let pyramid = image.pyramid();
     let extent = pyramid.level(0).extent();
@@ -280,6 +299,13 @@ fn headers_only_target() -> Error {
     Error::invalid_hint(
         "--headers-only applies to raw microscopy files",
         "pass --headers-only with a raw microscopy file",
+    )
+}
+
+fn spacing_target() -> Error {
+    Error::invalid_hint(
+        "--spacing applies to raw microscopy files",
+        "pass --spacing with a raw microscopy file",
     )
 }
 

@@ -5,7 +5,7 @@ use std::time::Instant;
 use crate::app::recipe::RenderParams;
 use crate::app::workspace::{Command, Workspace};
 use grana_base::fault::Fault;
-use grana_core::{Convention, Projection};
+use grana_core::{Convention, Projection, Spacing};
 use grana_display::{Camera, OutputSize};
 use grana_image::Selection;
 use grana_offscreen::{Offline, Outcome, Plan, Pose, Task};
@@ -27,6 +27,7 @@ pub(crate) struct Request {
     pub filter: crate::plate::PlateFilter,
     pub group: Option<String>,
     pub selection: Selection,
+    pub spacing: Option<Spacing>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub frame: Option<u32>,
@@ -135,6 +136,11 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         memory,
     };
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
+    let spacing = crate::resources::spacing(
+        arguments.spacing.as_deref(),
+        "--spacing",
+        "pass --spacing 0.2,0.2,1.0",
+    )?;
     let filter = crate::plate::PlateFilter::new(&arguments.plate.well, arguments.plate.field)?;
     let layout = arguments.layout.map(|layout| layout.layout());
     let request = Request {
@@ -146,6 +152,7 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         filter,
         group,
         selection,
+        spacing,
         width: arguments.width,
         height: arguments.height,
         frame: arguments.frame,
@@ -261,7 +268,7 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
         && !request.resume;
     let plate =
         if request.layout.is_some() || (auto_overview && !grana_image::is_remote(&request.input)) {
-            crate::overview::plate_of_input(&request.input)?
+            crate::overview::plate_of_input(&request.input, request.spacing)?
         } else {
             None
         };
@@ -323,6 +330,7 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
         request.series,
         request.group.as_deref(),
         &request.selection,
+        request.spacing,
         &cancel,
     )?;
     let opened = opening.elapsed();
@@ -522,6 +530,13 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
     let fingerprint = grana_artifact::plan::Fingerprint::new("render")
         .field("input", request.input.as_bytes())
         .field("series", request.series.to_string())
+        .field(
+            "spacing",
+            request
+                .spacing
+                .map(|value| format!("{}:{}:{}", value.x(), value.y(), value.z()))
+                .unwrap_or_default(),
+        )
         .field("kind", kind.name())
         .field(
             "budget",

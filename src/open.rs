@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use crate::app::workspace::Workspace;
 use grana_base::fault::Fault;
 use grana_base::sync::Cancel;
+use grana_core::Spacing;
 use grana_image::{Selection, Source};
 use grana_project::ViewState;
 
@@ -12,7 +13,7 @@ pub(crate) fn open_selected(
     group: Option<&str>,
     selection: &Selection,
 ) -> Result<Workspace, Fault> {
-    open(input, series, group, selection.clone(), None)
+    open(input, series, group, selection.clone(), None, None)
 }
 
 pub(crate) fn open_cancelled(
@@ -20,7 +21,7 @@ pub(crate) fn open_cancelled(
     series: usize,
     cancel: &Cancel,
 ) -> Result<Workspace, Fault> {
-    open(input, series, None, Selection::new(), Some(cancel))
+    open(input, series, None, Selection::new(), None, Some(cancel))
 }
 
 pub(crate) fn open_cancelled_selected(
@@ -28,9 +29,17 @@ pub(crate) fn open_cancelled_selected(
     series: usize,
     group: Option<&str>,
     selection: &Selection,
+    spacing: Option<Spacing>,
     cancel: &Cancel,
 ) -> Result<Workspace, Fault> {
-    open(input, series, group, selection.clone(), Some(cancel))
+    open(
+        input,
+        series,
+        group,
+        selection.clone(),
+        spacing,
+        Some(cancel),
+    )
 }
 
 fn open(
@@ -38,6 +47,7 @@ fn open(
     series: usize,
     group: Option<&str>,
     selection: Selection,
+    spacing: Option<Spacing>,
     cancel: Option<&Cancel>,
 ) -> Result<Workspace, Fault> {
     let fallback = Cancel::new();
@@ -50,7 +60,8 @@ fn open(
         return Workspace::open_source(
             Source::remote_series(input.to_string(), series)
                 .with_group(group.map(str::to_string))
-                .with_selection(selection),
+                .with_selection(selection)
+                .with_spacing(spacing),
             cancel,
         );
     }
@@ -60,11 +71,17 @@ fn open(
             path: input.to_string(),
         });
     }
-    if (series > 0 || selected) && grana_image::is_image(&path) {
+    if spacing.is_some() && grana_project::is_project(&path) {
+        return Err(Fault::external(
+            "--spacing applies to a dataset, not a project".to_string(),
+        ));
+    }
+    if (series > 0 || selected || spacing.is_some()) && grana_image::is_image(&path) {
         return Workspace::open_source(
             Source::file_series(path, series)
                 .with_group(group.map(str::to_string))
-                .with_selection(selection),
+                .with_selection(selection)
+                .with_spacing(spacing),
             cancel,
         );
     }

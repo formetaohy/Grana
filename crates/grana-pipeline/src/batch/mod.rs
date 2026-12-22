@@ -140,6 +140,7 @@ pub struct Plan {
     pub memory: Option<u64>,
     pub project: bool,
     pub channels: bool,
+    pub spacing: Option<grana_core::Spacing>,
     pub resume: bool,
     pub plate_report: PlateReportOptions,
     pub capture: Option<Arc<dyn Capture>>,
@@ -152,6 +153,12 @@ impl Plan {
             .field("protocol", self.protocol.digest().to_string())
             .field("project", self.project.to_string())
             .field("channels", self.channels.to_string())
+            .field(
+                "spacing",
+                self.spacing
+                    .map(|value| format!("{}:{}:{}", value.x(), value.y(), value.z()))
+                    .unwrap_or_default(),
+            )
             .field("plate_layout", self.plate_report.layout.name())
             .field("plate_wells", self.plate_report.wells.join(","))
             .field(
@@ -375,6 +382,7 @@ struct Task<'a> {
     index: usize,
     project: bool,
     channels: bool,
+    spacing: Option<grana_core::Spacing>,
     capture: Option<&'a dyn Capture>,
     events: &'a Sender<Event>,
     cancel: &'a Cancel,
@@ -561,6 +569,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel) {
                         index,
                         project: plan.project,
                         channels: plan.channels,
+                        spacing: plan.spacing,
                         capture: plan.capture.as_deref(),
                         events: &events,
                         cancel: &cancel,

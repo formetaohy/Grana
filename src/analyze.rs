@@ -17,6 +17,11 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         "pass --memory-budget 2048",
     )?;
     let protocol = Protocol::read(&arguments.protocol)?;
+    let spacing = crate::resources::spacing(
+        arguments.spacing.as_deref(),
+        "--spacing",
+        "pass --spacing 0.2,0.2,1.0",
+    )?;
     let filter = crate::plate::PlateFilter::new(&arguments.plate.well, arguments.plate.field)?;
     let layout = arguments
         .layout
@@ -92,6 +97,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         memory,
         project: arguments.project,
         channels: arguments.channels,
+        spacing,
         resume: arguments.resume,
         plate_report: grana_pipeline::PlateReportOptions {
             layout,

@@ -45,6 +45,11 @@ fn emit(protocol: &Protocol, output: Option<PathBuf>) -> Result<String, Error> {
 
 fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
     let series = arguments.series.unwrap_or(0);
+    let spacing = crate::resources::spacing(
+        arguments.spacing.as_deref(),
+        "--spacing",
+        "pass --spacing 0.2,0.2,1.0",
+    )?;
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let source = if arguments.input.starts_with("s3://")
         || arguments.input.starts_with("http://")
@@ -55,7 +60,8 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
         grana_image::Source::file_series(PathBuf::from(&arguments.input), series)
     }
     .with_group(group)
-    .with_selection(selection);
+    .with_selection(selection)
+    .with_spacing(spacing);
     let image = grana_image::Image::open(&source).map_err(|error| {
         Error::hinted(
             format!("failed to open {}: {error}", arguments.input),
@@ -67,7 +73,7 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
     let level = pyramid.level(0);
     let protocol = Protocol::starter(
         pyramid.channels(),
-        level.spacing(),
+        level,
         arguments.preset.preset(),
         arguments.channel.as_deref(),
         arguments.secondary.as_deref(),

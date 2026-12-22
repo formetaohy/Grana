@@ -796,6 +796,7 @@ fn project_source(source: &Source, resolved: &Source, scene: &Scene) -> Option<P
             series,
             group,
             selection,
+            ..
         } => {
             let _ = resolved;
             Some(ProjectSource::File {
@@ -811,6 +812,7 @@ fn project_source(source: &Source, resolved: &Source, scene: &Scene) -> Option<P
             series,
             group,
             selection,
+            ..
         } => Some(ProjectSource::Remote {
             name,
             url: url.clone(),

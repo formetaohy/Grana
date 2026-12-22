@@ -935,7 +935,7 @@ mod tests {
         );
         let protocol = Protocol::starter(
             &[channel],
-            Spacing::new(0.65, 0.65, 0.65),
+            Level::new(Extent::new(16, 16, 1), Spacing::new(0.65, 0.65, 0.65)),
             ProtocolPreset::CellTracking,
             None,
             None,
