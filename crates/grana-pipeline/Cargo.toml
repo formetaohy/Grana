@@ -61,7 +61,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 grana-plugin-host = { workspace = true }
-grana-plugin-reference = { workspace = true }
+grana-plugin-reference = { path = "../grana-plugin-reference" }
 serde_json = { workspace = true }
 zarrs = { workspace = true }
 

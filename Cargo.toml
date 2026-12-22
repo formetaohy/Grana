@@ -151,7 +151,6 @@ grana-weight = { version = "0.3.0", path = "crates/grana-weight" }
 grana-warp = { version = "0.3.0", path = "crates/grana-warp" }
 grana-plugin-api = { version = "0.3.0", path = "crates/grana-plugin-api" }
 grana-plugin-host = { version = "0.3.0", path = "crates/grana-plugin-host" }
-grana-plugin-reference = { version = "0.3.0", path = "crates/grana-plugin-reference" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

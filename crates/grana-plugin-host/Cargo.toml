@@ -24,7 +24,7 @@ wasmtime = { workspace = true }
 wasmtime-wasi = { workspace = true }
 
 [dev-dependencies]
-grana-plugin-reference = { workspace = true }
+grana-plugin-reference = { path = "../grana-plugin-reference" }
 
 [lints]
 workspace = true

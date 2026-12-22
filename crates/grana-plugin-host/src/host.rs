@@ -12,7 +12,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 mod abi {
     wasmtime::component::bindgen!({
-        path: "../grana-plugin-api/wit/plugin.wit",
+        path: "wit/plugin.wit",
         world: "plugin",
     });
 
