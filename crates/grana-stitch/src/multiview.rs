@@ -1292,8 +1292,25 @@ mod tests {
         Psf::theoretical(PsfParams::checked(1.4, 0.52, 1.33, 1.33, 0.0).unwrap())
     }
 
+    fn gpu_available() -> bool {
+        match Restorer::shared() {
+            Ok(_) => true,
+            Err(error)
+                if error.contains("no graphics adapter is available")
+                    || error.contains("cannot stream packed volume bricks") =>
+            {
+                eprintln!("skipping GPU deconvolution test: {error}");
+                false
+            }
+            Err(error) => panic!("deconvolution graphics failed to initialize: {error}"),
+        }
+    }
+
     #[test]
     fn deconvolve_scene_round_trips_real_bdv_views_and_restored() {
+        if !gpu_available() {
+            return;
+        }
         grana_log::memory::reset_peak();
         let root = workspace("scene");
         let xml = fixture(&root, [32, 8, 4], 1.0);
@@ -1341,6 +1358,9 @@ mod tests {
 
     #[test]
     fn deconvolve_scene_resumes_member_chunks_after_interruption() {
+        if !gpu_available() {
+            return;
+        }
         grana_log::memory::reset_peak();
         let root = workspace("scene-resume");
         let xml = fixture(&root, [320, 12, 8], 0.0);
@@ -1418,6 +1438,9 @@ mod tests {
 
     #[test]
     fn deconvolve_resumes_multichunk_bdv_after_interruption() {
+        if !gpu_available() {
+            return;
+        }
         grana_log::memory::reset_peak();
         let root = workspace("resume");
         let xml = fixture(&root, [320, 12, 8], 0.0);
@@ -1464,6 +1487,9 @@ mod tests {
 
     #[test]
     fn deconvolve_low_budgets_fail_with_over_budget_peaks() {
+        if !gpu_available() {
+            return;
+        }
         grana_log::memory::reset_peak();
         let root = workspace("budget");
         let xml = fixture(&root, [32, 8, 4], 0.0);
@@ -1514,6 +1540,9 @@ mod tests {
 
     #[test]
     fn deconvolve_filters_bdv_channel_selects_psf_and_round_trips_scene() {
+        if !gpu_available() {
+            return;
+        }
         grana_log::memory::reset_peak();
         let root = workspace("channels");
         let xml = multi_channel_fixture(&root, [32, 8, 4]);
@@ -1604,6 +1633,9 @@ mod tests {
 
     #[test]
     fn deconvolve_batches_channels_with_mapped_psfs_into_one_scene_and_image() {
+        if !gpu_available() {
+            return;
+        }
         grana_log::memory::reset_peak();
         let root = workspace("batch-channels");
         let xml = multi_channel_fixture(&root, [16, 8, 4]);
@@ -1686,6 +1718,9 @@ mod tests {
 
     #[test]
     fn deconvolve_theoretical_psf_uses_depth_band_layers() {
+        if !gpu_available() {
+            return;
+        }
         grana_log::memory::reset_peak();
         let root = workspace("theoretical-depth");
         let xml = fixture(&root, [8, 8, 8], 0.0);
@@ -1735,6 +1770,9 @@ mod tests {
 
     #[test]
     fn deconvolve_measured_psf_uses_depth_band_layers() {
+        if !gpu_available() {
+            return;
+        }
         grana_log::memory::reset_peak();
         let root = workspace("measured-depth");
         let xml = fixture(&root, [8, 8, 4], 0.0);
