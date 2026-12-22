@@ -432,6 +432,7 @@ pub fn parse(fs: &Fs, path: &Path) -> Result<HcsPlate> {
                         um(im.position_m[2]),
                     ],
                     exposure_ms: im.exposure_s.map(|s| s * 1000.0),
+                    ..PlaneFile::default()
                 }),
                 field_position_um: [um(offs.0), um(offs.1)],
             })?;

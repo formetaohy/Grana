@@ -60,9 +60,8 @@ fn observe(info: &FileInfo) -> Observations {
     if let Some(n) = a::note_with(info, "are not named by the index and are not read") {
         o.undecoded("unindexed plane files", &[], n.to_string());
     }
-    if let Some(n) = a::note_with(info, "tiles of one field are not stitched") {
+    if a::has_note(info, "stitched from") {
         o.feature(K::Layout, "tiled fields", &[Scope::Pixels]);
-        o.undecoded("partial field tiles", &[Scope::Pixels], n.to_string());
     }
     if let Some(n) = a::note_with(info, "planes that differ only in FlimID are not told apart") {
         o.undecoded("FLIM planes", &[Scope::Pixels], n.to_string());

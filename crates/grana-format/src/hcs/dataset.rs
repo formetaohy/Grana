@@ -73,15 +73,25 @@ pub fn cached(
     Ok(p)
 }
 
+fn path_of(root: &Path, name: &str) -> PathBuf {
+    let mut path = root.to_path_buf();
+    for part in name
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty() && *s != "..")
+    {
+        path.push(part);
+    }
+    path
+}
+
 /// Finish a freshly parsed plate: find which plane files exist (one listing of the plate
 /// folder, plus one per sub-folder the index names), and take the sample type from one plane
 /// file's header when the index does not say it.
-pub fn finish(mut plate: HcsPlate, fs: &Fs, plane_name_test: fn(&str) -> bool) -> HcsPlate {
-    // directories the plane names live in
+pub fn finish(mut plate: HcsPlate, fs: &Fs, plane_name_test: fn(&str) -> bool) -> Result<HcsPlate> {
     let mut dirs: BTreeSet<String> = BTreeSet::new();
     for f in &plate.fields {
         for s in &f.planes {
-            if let PlaneSlot::File(pf) = s {
+            for pf in s.files() {
                 dirs.insert(
                     pf.name
                         .rsplit_once('/')
@@ -104,23 +114,157 @@ pub fn finish(mut plate: HcsPlate, fs: &Fs, plane_name_test: fn(&str) -> bool) -
         }
     }
     mark_missing(&mut plate, &present);
-    // plane-looking files in the folder that the index does not name
     if plate.unindexed_files.is_empty() && !dirs.is_empty() {
-        let named: HashSet<&str> = plate
+        let named: HashSet<String> = plate
             .fields
             .iter()
             .flat_map(|f| f.planes.iter())
-            .filter_map(PlaneSlot::file_name)
+            .flat_map(|slot| slot.files())
+            .map(|pf| pf.name.clone())
             .collect();
         let mut extra: Vec<String> = listed_root
             .iter()
-            .filter(|n| plane_name_test(n) && !named.contains(n.as_str()))
+            .filter(|n| plane_name_test(n) && !named.contains(*n))
             .cloned()
             .collect();
         extra.sort();
         plate.unindexed_files = extra;
     }
-    // sample type and geometry from the first present plane file
+    let mut tiled_fields = 0u64;
+    let mut tile_files = 0u64;
+    let format_id = plate.format_id;
+    let root = plate.root.clone();
+    let pixel_size = plate.pixel_size_um;
+    let plate_width = plate.size_x;
+    let plate_height = plate.size_y;
+    for f in &mut plate.fields {
+        if !f.planes.iter().any(PlaneSlot::is_tiled) {
+            continue;
+        }
+        tiled_fields += 1;
+        let [Some(pixel_x), Some(pixel_y)] = pixel_size else {
+            return Err(Error::corrupt(
+                format_id,
+                "a tiled field needs the index's pixel size to place its tiles",
+            ));
+        };
+        if pixel_x <= 0.0 || pixel_y <= 0.0 {
+            return Err(Error::corrupt(
+                format_id,
+                "a tiled field has a non-positive pixel size",
+            ));
+        }
+        let mut tile_shape: Option<(u32, u32, PixelType)> = None;
+        let mut positions: Vec<[f64; 2]> = Vec::new();
+        for slot in &f.planes {
+            let PlaneSlot::Tiled { tiles, .. } = slot else {
+                continue;
+            };
+            for tile in tiles {
+                let [Some(x), Some(y), _] = tile.position_um else {
+                    return Err(Error::corrupt(
+                        format_id,
+                        format!(
+                            "a tile ({}) of a tiled field records no stage position",
+                            tile.name
+                        ),
+                    ));
+                };
+                positions.push([x, y]);
+                if tile_shape.is_none()
+                    && !tile.missing
+                    && let Ok(shape) = page_shape(fs, &path_of(&root, &tile.name), tile.page)
+                {
+                    tile_shape = Some((shape.width, shape.height, shape.pixel_type));
+                }
+            }
+        }
+        if positions.is_empty() {
+            continue;
+        }
+        let (tile_width, tile_height) = match tile_shape {
+            Some((w, h, _)) => (w, h),
+            None if plate_width > 0 && plate_height > 0 => (plate_width, plate_height),
+            None => {
+                return Err(Error::corrupt(
+                    format_id,
+                    "no tile file of a tiled field is readable and the plate records no tile size",
+                ));
+            }
+        };
+        let min_x = positions
+            .iter()
+            .map(|position| position[0])
+            .fold(f64::INFINITY, f64::min);
+        let max_y = positions
+            .iter()
+            .map(|position| position[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        let offset = |position: [f64; 2]| -> Result<[u32; 2]> {
+            let x = ((position[0] - min_x) / pixel_x).round();
+            let y = ((max_y - position[1]) / pixel_y).round();
+            let fit = |value: f64| -> Result<u32> {
+                if !value.is_finite() || value < 0.0 || value > f64::from(u32::MAX) {
+                    return Err(Error::corrupt(
+                        format_id,
+                        "tile stage positions cannot be placed on a pixel canvas with the index's pixel size",
+                    ));
+                }
+                Ok(value as u32)
+            };
+            Ok([fit(x)?, fit(y)?])
+        };
+        let mut canvas_width = 0u32;
+        let mut canvas_height = 0u32;
+        for slot in &f.planes {
+            let PlaneSlot::Tiled { tiles, .. } = slot else {
+                continue;
+            };
+            for tile in tiles {
+                let [Some(x), Some(y), _] = tile.position_um else {
+                    unreachable!("tile positions were checked above");
+                };
+                let [ox, oy] = offset([x, y])?;
+                let right = ox.checked_add(tile_width).ok_or_else(|| {
+                    Error::corrupt(format_id, "a stitched field is wider than u32")
+                })?;
+                let bottom = oy.checked_add(tile_height).ok_or_else(|| {
+                    Error::corrupt(format_id, "a stitched field is taller than u32")
+                })?;
+                canvas_width = canvas_width.max(right);
+                canvas_height = canvas_height.max(bottom);
+            }
+        }
+        for slot in &mut f.planes {
+            let PlaneSlot::Tiled {
+                width,
+                height,
+                tiles,
+            } = slot
+            else {
+                continue;
+            };
+            *width = canvas_width;
+            *height = canvas_height;
+            for tile in tiles.iter_mut() {
+                let [Some(x), Some(y), _] = tile.position_um else {
+                    unreachable!("tile positions were checked above");
+                };
+                tile.offset = offset([x, y])?;
+            }
+            tiles.sort_by(|a, b| {
+                (a.offset[1], a.offset[0], &a.name).cmp(&(b.offset[1], b.offset[0], &b.name))
+            });
+            tile_files += tiles.len() as u64;
+        }
+        f.size_x = canvas_width;
+        f.size_y = canvas_height;
+    }
+    if tiled_fields > 0 {
+        plate.notes.push(format!(
+            "{tiled_fields} tiled field(s) stitched from {tile_files} tile plane file(s)"
+        ));
+    }
     if plate.pixel_type.is_none()
         || plate.size_x == 0
         || plate
@@ -132,10 +276,9 @@ pub fn finish(mut plate: HcsPlate, fs: &Fs, plane_name_test: fn(&str) -> bool) -
             .fields
             .iter()
             .flat_map(|f| f.planes.iter())
-            .find_map(|s| match s {
-                PlaneSlot::File(pf) => Some(pf.clone()),
-                _ => None,
-            });
+            .flat_map(|slot| slot.files())
+            .find(|pf| !pf.missing)
+            .cloned();
         if let Some(pf) = first
             && let Ok(shape) = page_shape(fs, &plate.path_of(&pf.name), pf.page)
         {
@@ -158,7 +301,15 @@ pub fn finish(mut plate: HcsPlate, fs: &Fs, plane_name_test: fn(&str) -> bool) -
             "no plane file of the plate is on disk: the sample type is assumed to be uint16".into(),
         );
     }
-    plate
+    for field in &mut plate.fields {
+        if field.size_x == 0 {
+            field.size_x = plate.size_x;
+        }
+        if field.size_y == 0 {
+            field.size_y = plate.size_y;
+        }
+    }
+    Ok(plate)
 }
 
 /// An open plate.
@@ -208,6 +359,13 @@ impl HcsDataset {
             for s in &f.planes {
                 match s {
                     PlaneSlot::File(_) => c.present += 1,
+                    PlaneSlot::Tiled { tiles, .. } => {
+                        if tiles.iter().any(|tile| tile.missing) {
+                            c.missing += 1;
+                        } else {
+                            c.present += 1;
+                        }
+                    }
                     PlaneSlot::Missing { .. } => c.missing += 1,
                     PlaneSlot::NotRecorded => c.not_recorded += 1,
                     PlaneSlot::NotAcquired => c.not_acquired += 1,
@@ -222,7 +380,9 @@ impl HcsDataset {
         let p = &*self.plate;
         let f = &p.fields[i];
         let pt = p.pixel_type.unwrap_or(PixelType::Uint16);
-        let mut im = ImageInfo::new(i as u32, p.size_x, p.size_y, pt);
+        let width = if f.size_x > 0 { f.size_x } else { p.size_x };
+        let height = if f.size_y > 0 { f.size_y } else { p.size_y };
+        let mut im = ImageInfo::new(i as u32, width, height, pt);
         let well = well_name(f.row, f.column);
         im.name = Some(format!("{well} field {}", f.field));
         im.size_c = p.channels.len() as u32;
@@ -250,6 +410,21 @@ impl HcsDataset {
         ex.insert("column_index".into(), json!(f.column));
         ex.insert("field".into(), json!(f.field));
         ex.insert("field_index".into(), json!(f.field_index));
+        if f.planes.iter().any(PlaneSlot::is_tiled) {
+            let tiles = f
+                .planes
+                .iter()
+                .find_map(|slot| match slot {
+                    PlaneSlot::Tiled { tiles, .. } => Some(tiles.len()),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            ex.insert("tiled".into(), json!(true));
+            ex.insert("tiles_per_plane".into(), json!(tiles));
+            if p.size_x > 0 && p.size_y > 0 {
+                ex.insert("tile_size".into(), json!([p.size_x, p.size_y]));
+            }
+        }
         if let Some(x) = f.position_um[0] {
             ex.insert("position_x_um".into(), json!(x));
         }
@@ -263,12 +438,15 @@ impl HcsDataset {
             let (c, z, t) = p.plane_of(s);
             match slot {
                 PlaneSlot::Missing { .. } => missing.push(json!([c, z, t])),
+                PlaneSlot::Tiled { tiles, .. } if tiles.iter().any(|tile| tile.missing) => {
+                    missing.push(json!([c, z, t]));
+                }
                 PlaneSlot::NotRecorded => {
                     not_recorded += 1;
                     absent.push(json!([c, z, t]));
                 }
                 PlaneSlot::NotAcquired => absent.push(json!([c, z, t])),
-                PlaneSlot::File(_) => {}
+                PlaneSlot::File(_) | PlaneSlot::Tiled { .. } => {}
             }
         }
         if !missing.is_empty() {
@@ -541,6 +719,34 @@ impl Dataset for HcsDataset {
                 if matches!(slot, PlaneSlot::NotAcquired) {
                     continue;
                 }
+                if let PlaneSlot::Tiled {
+                    width,
+                    height,
+                    tiles,
+                } = slot
+                {
+                    for tile in tiles {
+                        out.push(LsEntry {
+                            kind: "plane-file".into(),
+                            name: tile.name.clone(),
+                            offset: None,
+                            size: None,
+                            image: Some(i as u32),
+                            details: json!({
+                                "well": well_name(f.row, f.column),
+                                "field": f.field,
+                                "c": c,
+                                "z": z,
+                                "t": t,
+                                "state": if tile.missing { "missing" } else { "present" },
+                                "tiled": true,
+                                "canvas": [width, height],
+                                "offset": tile.offset,
+                            }),
+                        });
+                    }
+                    continue;
+                }
                 out.push(LsEntry {
                     kind: "plane-file".into(),
                     name: slot.file_name().unwrap_or("").to_string(),
@@ -567,12 +773,24 @@ impl Dataset for HcsDataset {
     fn read_plane(&mut self, image: u32, index: PlaneIndex) -> Result<Plane> {
         let p = Arc::clone(&self.plate);
         let pt = p.pixel_type.unwrap_or(PixelType::Uint16);
-        match self.slot(image, index)? {
+        let slot = self.slot(image, index)?;
+        let field = &p.fields[image as usize];
+        let width = if field.size_x > 0 {
+            field.size_x
+        } else {
+            p.size_x
+        };
+        let height = if field.size_y > 0 {
+            field.size_y
+        } else {
+            p.size_y
+        };
+        match slot {
             PlaneSlot::File(pf) => {
                 let path = p.path_of(&pf.name);
                 let plane = read_file_plane(&self.fs, &path, pf.page)?;
-                if plane.width != p.size_x
-                    || plane.height != p.size_y
+                if plane.width != width
+                    || plane.height != height
                     || plane.pixel_type != pt
                     || plane.samples_per_pixel != 1
                 {
@@ -586,23 +804,100 @@ impl Dataset for HcsDataset {
                             plane.height,
                             plane.pixel_type.ome_name(),
                             plane.samples_per_pixel,
-                            p.size_x,
-                            p.size_y,
+                            width,
+                            height,
                             pt.ome_name()
                         ),
                     ));
                 }
                 Ok(plane)
             }
+            PlaneSlot::Tiled {
+                width: canvas_width,
+                height: canvas_height,
+                tiles,
+            } => {
+                if let Some(tile) = tiles.iter().find(|tile| tile.missing) {
+                    let path = p.path_of(&tile.name);
+                    return Err(Error::io(
+                        path,
+                        std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            format!(
+                                "the tile file {} of {} is not on disk: this copy of the plate is incomplete (`grana validate` reports every missing file)",
+                                tile.name,
+                                self.where_is(image, index)
+                            ),
+                        ),
+                    ));
+                }
+                let mut out = blank_plane(*canvas_width, *canvas_height, pt)?;
+                let sample_bytes = pt.bytes_per_sample();
+                let out_row = out.row_bytes();
+                for tile in tiles {
+                    let plane = read_file_plane(&self.fs, &p.path_of(&tile.name), tile.page)?;
+                    if plane.width != p.size_x
+                        || plane.height != p.size_y
+                        || plane.pixel_type != pt
+                        || plane.samples_per_pixel != 1
+                    {
+                        return Err(Error::corrupt(
+                            p.format_id,
+                            format!(
+                                "tile file {} ({}) is {}x{} {} x{}, expected a {}x{} {} tile of the {}x{} field",
+                                tile.name,
+                                self.where_is(image, index),
+                                plane.width,
+                                plane.height,
+                                plane.pixel_type.ome_name(),
+                                plane.samples_per_pixel,
+                                p.size_x,
+                                p.size_y,
+                                pt.ome_name(),
+                                canvas_width,
+                                canvas_height
+                            ),
+                        ));
+                    }
+                    let right = tile.offset[0].checked_add(plane.width);
+                    let bottom = tile.offset[1].checked_add(plane.height);
+                    if right.is_none_or(|right| right > *canvas_width)
+                        || bottom.is_none_or(|bottom| bottom > *canvas_height)
+                    {
+                        return Err(Error::corrupt(
+                            p.format_id,
+                            format!(
+                                "tile file {} at offset {:?} falls outside its {}x{} field canvas",
+                                tile.name, tile.offset, canvas_width, canvas_height
+                            ),
+                        ));
+                    }
+                    let row_bytes = plane.row_bytes();
+                    for row in 0..plane.height as usize {
+                        let source = if let Some(end) = (row + 1).checked_mul(row_bytes) {
+                            &plane.data[row * row_bytes..end]
+                        } else {
+                            return Err(Error::corrupt(
+                                p.format_id,
+                                format!("tile file {} has a short pixel buffer", tile.name),
+                            ));
+                        };
+                        let target_row = tile.offset[1] as usize + row;
+                        let target = target_row * out_row + tile.offset[0] as usize * sample_bytes;
+                        out.data[target..target + row_bytes].copy_from_slice(source);
+                    }
+                }
+                Ok(out)
+            }
             PlaneSlot::NotAcquired | PlaneSlot::NotRecorded => {
-                if p.size_x == 0 || p.size_y == 0 {
+                if width == 0 || height == 0 {
                     return Err(Error::unsupported(
                         p.format_id,
                         "a blank plane of a plate whose image size is unknown",
                         "No plane file of this plate is on disk and the index records no image size.",
                     ));
                 }
-                blank_plane(p.size_x, p.size_y, pt)
+                blank_plane(width, height, pt)
             }
             PlaneSlot::Missing { name } => {
                 let path = name
@@ -635,69 +930,73 @@ impl Dataset for HcsDataset {
         let mut failed = 0u64;
         for field in &p.fields {
             for slot in &field.planes {
-                let PlaneSlot::File(file) = slot else {
-                    continue;
-                };
-                match read_file_plane(&self.fs, &p.path_of(&file.name), file.page) {
-                    Ok(plane) => {
-                        let geometry_ok = want.is_none_or(|(width, height, pixel_type)| {
-                            plane.width == width
-                                && plane.height == height
-                                && plane.pixel_type == pixel_type
-                        }) && plane.samples_per_pixel == 1;
-                        let expected = (plane.width as usize)
-                            .checked_mul(plane.height as usize)
-                            .and_then(|pixels| pixels.checked_mul(plane.samples_per_pixel as usize))
-                            .and_then(|samples| {
-                                samples.checked_mul(plane.pixel_type.bytes_per_sample())
-                            });
-                        if !geometry_ok || expected != Some(plane.data.len()) {
+                for file in slot.files() {
+                    if file.missing {
+                        continue;
+                    }
+                    match read_file_plane(&self.fs, &p.path_of(&file.name), file.page) {
+                        Ok(plane) => {
+                            let geometry_ok = want.is_none_or(|(width, height, pixel_type)| {
+                                plane.width == width
+                                    && plane.height == height
+                                    && plane.pixel_type == pixel_type
+                            }) && plane.samples_per_pixel == 1;
+                            let expected = (plane.width as usize)
+                                .checked_mul(plane.height as usize)
+                                .and_then(|pixels| {
+                                    pixels.checked_mul(plane.samples_per_pixel as usize)
+                                })
+                                .and_then(|samples| {
+                                    samples.checked_mul(plane.pixel_type.bytes_per_sample())
+                                });
+                            if !geometry_ok || expected != Some(plane.data.len()) {
+                                failed += 1;
+                                if failed <= 50 {
+                                    report.push(Finding::error(
+                                        "plane_decode_mismatch",
+                                        format!(
+                                            "{} (well {} field {}): decoded pixels measure {}x{} {} x{} and {} bytes, where the plate geometry expects {}x{} {} x1 and {:?} bytes",
+                                            file.name,
+                                            well_name(field.row, field.column),
+                                            field.field,
+                                            plane.width,
+                                            plane.height,
+                                            plane.pixel_type.ome_name(),
+                                            plane.samples_per_pixel,
+                                            plane.data.len(),
+                                            p.size_x,
+                                            p.size_y,
+                                            p.pixel_type.map_or("(unknown)", |pt| pt.ome_name()),
+                                            expected
+                                        ),
+                                    ));
+                                }
+                            } else {
+                                decoded += 1;
+                                bytes += plane.data.len() as u64;
+                            }
+                        }
+                        Err(error) => {
                             failed += 1;
                             if failed <= 50 {
-                                report.push(Finding::error(
-                                    "plane_decode_mismatch",
+                                let offset = match &error {
+                                    crate::core::Error::Corrupt { offset, .. } => *offset,
+                                    _ => None,
+                                };
+                                let mut finding = Finding::error(
+                                    "plane_decode_failed",
                                     format!(
-                                        "{} (well {} field {}): decoded pixels measure {}x{} {} x{} and {} bytes, where the plate geometry expects {}x{} {} x1 and {:?} bytes",
+                                        "{} (well {} field {}): pixel blocks failed to decode: {error}",
                                         file.name,
                                         well_name(field.row, field.column),
-                                        field.field,
-                                        plane.width,
-                                        plane.height,
-                                        plane.pixel_type.ome_name(),
-                                        plane.samples_per_pixel,
-                                        plane.data.len(),
-                                        p.size_x,
-                                        p.size_y,
-                                        p.pixel_type.map_or("(unknown)", |pt| pt.ome_name()),
-                                        expected
+                                        field.field
                                     ),
-                                ));
+                                );
+                                if let Some(offset) = offset {
+                                    finding = finding.at(offset);
+                                }
+                                report.push(finding);
                             }
-                        } else {
-                            decoded += 1;
-                            bytes += plane.data.len() as u64;
-                        }
-                    }
-                    Err(error) => {
-                        failed += 1;
-                        if failed <= 50 {
-                            let offset = match &error {
-                                crate::core::Error::Corrupt { offset, .. } => *offset,
-                                _ => None,
-                            };
-                            let mut finding = Finding::error(
-                                "plane_decode_failed",
-                                format!(
-                                    "{} (well {} field {}): pixel blocks failed to decode: {error}",
-                                    file.name,
-                                    well_name(field.row, field.column),
-                                    field.field
-                                ),
-                            );
-                            if let Some(offset) = offset {
-                                finding = finding.at(offset);
-                            }
-                            report.push(finding);
                         }
                     }
                 }
@@ -743,12 +1042,31 @@ impl Dataset for HcsDataset {
             let mut per_well: BTreeMap<(u32, u32), (u64, Vec<String>)> = BTreeMap::new();
             for f in &p.fields {
                 for s in &f.planes {
-                    if let PlaneSlot::Missing { name } = s {
-                        let e = per_well.entry((f.row, f.column)).or_default();
-                        e.0 += 1;
-                        if e.1.len() < 3 {
-                            e.1.push(name.clone().unwrap_or_else(|| format!("field {}", f.field)));
+                    match s {
+                        PlaneSlot::Missing { name } => {
+                            let e = per_well.entry((f.row, f.column)).or_default();
+                            e.0 += 1;
+                            if e.1.len() < 3 {
+                                e.1.push(
+                                    name.clone().unwrap_or_else(|| format!("field {}", f.field)),
+                                );
+                            }
                         }
+                        PlaneSlot::Tiled { tiles, .. } => {
+                            let missing: Vec<&str> = tiles
+                                .iter()
+                                .filter(|tile| tile.missing)
+                                .map(|tile| tile.name.as_str())
+                                .collect();
+                            if !missing.is_empty() {
+                                let e = per_well.entry((f.row, f.column)).or_default();
+                                e.0 += 1;
+                                for name in missing.into_iter().take(3 - e.1.len().min(3)) {
+                                    e.1.push(name.to_string());
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -832,7 +1150,10 @@ impl Dataset for HcsDataset {
         let mut bad = 0u64;
         for f in &p.fields {
             for s in &f.planes {
-                if let PlaneSlot::File(pf) = s {
+                for pf in s.files() {
+                    if pf.missing {
+                        continue;
+                    }
                     let problems = check_file(&self.fs, &p.path_of(&pf.name), pf.page, want);
                     if !problems.is_empty() {
                         bad += 1;
@@ -889,8 +1210,10 @@ impl Dataset for HcsDataset {
         let mut out: Vec<PathBuf> = p.sidecars.clone();
         for f in &p.fields {
             for s in &f.planes {
-                if let PlaneSlot::File(pf) = s {
-                    out.push(p.path_of(&pf.name));
+                for pf in s.files() {
+                    if !pf.missing {
+                        out.push(p.path_of(&pf.name));
+                    }
                 }
             }
         }
@@ -928,7 +1251,22 @@ impl Dataset for HcsDataset {
             if let Some(n) = slot.file_name() {
                 rec.insert("file".into(), json!(n));
             }
-            if let PlaneSlot::File(pf) = slot {
+            let files = slot.files();
+            if let PlaneSlot::Tiled {
+                width,
+                height,
+                tiles,
+            } = slot
+            {
+                rec.insert("tiled".into(), json!(true));
+                rec.insert("tiles".into(), json!(tiles.len()));
+                rec.insert("canvas".into(), json!([width, height]));
+                rec.insert(
+                    "tile_files".into(),
+                    json!(tiles.iter().map(|t| &t.name).collect::<Vec<_>>()),
+                );
+            }
+            if let Some(pf) = files.first() {
                 let (mut at, mut pos, mut exp) =
                     (pf.acquired_at.clone(), pf.position_um, pf.exposure_ms);
                 if p.format_id == crate::hcs::imagexpress::IMAGEXPRESS_FORMAT_ID
@@ -1087,6 +1425,12 @@ impl Dataset for HcsDataset {
                         missing += 1;
                         w.planes_missing += 1;
                     }
+                    PlaneSlot::Tiled { tiles, .. } => {
+                        if tiles.iter().any(|tile| tile.missing) {
+                            missing += 1;
+                            w.planes_missing += 1;
+                        }
+                    }
                     PlaneSlot::NotAcquired | PlaneSlot::NotRecorded => absent += 1,
                     PlaneSlot::File(_) => {}
                 }
@@ -1144,7 +1488,7 @@ mod tests {
     use super::*;
     use crate::hcs::model::HcsField;
 
-    fn tiny_tiff(path: &Path) {
+    fn tiny_tiff_with(path: &Path, values: [u16; 16]) {
         let data_offset = 8 + 2 + 10 * 12 + 4;
         let mut bytes = Vec::new();
         bytes.extend(*b"II");
@@ -1173,11 +1517,15 @@ mod tests {
         entry(&mut bytes, 279, 4, 32);
         entry(&mut bytes, 339, 3, 1);
         bytes.extend(0u32.to_le_bytes());
-        for value in 0..16u16 {
-            bytes.extend((value + 1).to_le_bytes());
+        for value in values {
+            bytes.extend(value.to_le_bytes());
         }
         assert_eq!(bytes.len(), data_offset + 32);
         std::fs::write(path, bytes).unwrap();
+    }
+
+    fn tiny_tiff(path: &Path) {
+        tiny_tiff_with(path, std::array::from_fn(|index| index as u16 + 1));
     }
 
     #[test]
@@ -1217,6 +1565,8 @@ mod tests {
                     name: "plane.tif".to_string(),
                     ..crate::hcs::model::PlaneFile::default()
                 })],
+                size_x: 4,
+                size_y: 4,
             }],
             ..HcsPlate::default()
         };
@@ -1268,6 +1618,8 @@ mod tests {
                 position_um: [None; 2],
                 acquired_at: None,
                 planes: Vec::new(),
+                size_x: 0,
+                size_y: 0,
             }],
             ..HcsPlate::default()
         };
@@ -1292,5 +1644,97 @@ mod tests {
                 .iter()
                 .all(|finding| finding.code != "incomplete_plane_grid")
         );
+    }
+
+    #[test]
+    fn tiled_planes_stitch_into_one_canvas_by_stage_position() {
+        let root = std::env::temp_dir().join(format!(
+            "grana-hcs-tiles-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let tile = |name: &str, base: u16, x: f64, y: f64| {
+            let path = root.join(name);
+            tiny_tiff_with(&path, std::array::from_fn(|index| base + index as u16));
+            PlaneSlot::File(crate::hcs::model::PlaneFile {
+                name: name.to_string(),
+                position_um: [Some(x), Some(y), Some(0.0)],
+                ..crate::hcs::model::PlaneFile::default()
+            })
+        };
+        let tiles = [
+            tile("br.tif", 300, 4.0, 0.0),
+            tile("tl.tif", 0, 0.0, 4.0),
+            tile("bl.tif", 200, 0.0, 0.0),
+            tile("tr.tif", 100, 4.0, 4.0),
+        ];
+        let files: Vec<_> = tiles
+            .iter()
+            .map(|slot| match slot {
+                PlaneSlot::File(file) => file.clone(),
+                _ => unreachable!(),
+            })
+            .collect();
+        let plate = HcsPlate {
+            format_id: "test",
+            source: root.join("Index.idx.xml"),
+            root: root.clone(),
+            rows: 1,
+            columns: 1,
+            size_z: 1,
+            size_t: 1,
+            size_x: 4,
+            size_y: 4,
+            pixel_size_um: [Some(1.0), Some(1.0)],
+            pixel_type: Some(PixelType::Uint16),
+            channels: vec![crate::core::ChannelInfo::default()],
+            fields: vec![HcsField {
+                row: 0,
+                column: 0,
+                field: 1,
+                field_index: 0,
+                position_um: [Some(0.0), Some(0.0)],
+                acquired_at: None,
+                planes: vec![PlaneSlot::Tiled {
+                    width: 0,
+                    height: 0,
+                    tiles: files,
+                }],
+                size_x: 0,
+                size_y: 0,
+            }],
+            ..HcsPlate::default()
+        };
+        let plate = finish(plate, &Fs::local(), |_| false).unwrap();
+        assert_eq!((plate.fields[0].size_x, plate.fields[0].size_y), (8, 8));
+        let descriptor =
+            <crate::hcs::HarmonyReader as crate::core::reader::FormatReader>::descriptor(
+                &crate::hcs::HarmonyReader,
+            );
+        let mut dataset = HcsDataset::new(Arc::new(plate), Fs::local(), descriptor);
+        let plane = dataset
+            .read_plane(0, PlaneIndex { c: 0, z: 0, t: 0 })
+            .unwrap();
+        assert_eq!((plane.width, plane.height), (8, 8));
+        let values: Vec<u16> = plane
+            .data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|bytes: &[u8; 2]| u16::from_le_bytes(*bytes))
+            .collect();
+        let pixel = |x: usize, y: usize| values[x + y * 8];
+        assert_eq!(pixel(0, 0), 0);
+        assert_eq!(pixel(3, 0), 3);
+        assert_eq!(pixel(4, 0), 100);
+        assert_eq!(pixel(0, 4), 200);
+        assert_eq!(pixel(4, 4), 300);
+        assert_eq!(pixel(7, 7), 315);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

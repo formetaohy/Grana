@@ -37,6 +37,15 @@ pub enum PlaneSlot {
     },
     /// On disk.
     File(PlaneFile),
+    /// A stitched field plane made of several tile files.
+    Tiled {
+        /// Stitched width in pixels.
+        width: u32,
+        /// Stitched height in pixels.
+        height: u32,
+        /// Tile files with their placement on the stitched canvas.
+        tiles: Vec<PlaneFile>,
+    },
 }
 
 impl PlaneSlot {
@@ -48,6 +57,13 @@ impl PlaneSlot {
             PlaneSlot::NotRecorded => "not_recorded",
             PlaneSlot::Missing { .. } => "missing",
             PlaneSlot::File(_) => "present",
+            PlaneSlot::Tiled { tiles, .. } => {
+                if tiles.iter().any(|tile| tile.missing) {
+                    "missing"
+                } else {
+                    "present"
+                }
+            }
         }
     }
     /// The file name, when one is known.
@@ -55,7 +71,30 @@ impl PlaneSlot {
         match self {
             PlaneSlot::File(f) => Some(&f.name),
             PlaneSlot::Missing { name } => name.as_deref(),
+            PlaneSlot::Tiled { tiles, .. } => tiles.first().map(|tile| tile.name.as_str()),
             _ => None,
+        }
+    }
+
+    /// True for a plane assembled from several tiles.
+    pub fn is_tiled(&self) -> bool {
+        matches!(self, PlaneSlot::Tiled { .. })
+    }
+
+    /// The stitched canvas size of a tiled plane.
+    pub fn canvas(&self) -> Option<(u32, u32)> {
+        match self {
+            PlaneSlot::Tiled { width, height, .. } => Some((*width, *height)),
+            _ => None,
+        }
+    }
+
+    /// Every file the slot refers to (one file, or every tile of a tiled plane).
+    pub fn files(&self) -> Vec<&PlaneFile> {
+        match self {
+            PlaneSlot::File(f) => vec![f],
+            PlaneSlot::Tiled { tiles, .. } => tiles.iter().collect(),
+            _ => Vec::new(),
         }
     }
 }
@@ -73,6 +112,10 @@ pub struct PlaneFile {
     pub position_um: [Option<f64>; 3],
     /// Exposure time in ms, when the index records one per plane.
     pub exposure_ms: Option<f64>,
+    /// Pixel offset of a tile on its stitched field canvas.
+    pub offset: [u32; 2],
+    /// True when a tile file named by the index is not on disk.
+    pub missing: bool,
 }
 
 /// One plane record as a reader parsed it, before sorting.
@@ -113,6 +156,10 @@ pub struct HcsField {
     pub acquired_at: Option<String>,
     /// One slot per plane, index `c + size_c * (z + size_z * t)`.
     pub planes: Vec<PlaneSlot>,
+    /// Stitched field width in pixels (0 means the plate's image size).
+    pub size_x: u32,
+    /// Stitched field height in pixels (0 means the plate's image size).
+    pub size_y: u32,
 }
 
 /// A parsed plate.
@@ -312,6 +359,8 @@ impl PlateBuilder {
                 position_um: [None, None],
                 acquired_at: None,
                 planes: vec![PlaneSlot::NotAcquired; per_field],
+                size_x: 0,
+                size_y: 0,
             });
         }
         let mut duplicates = 0u64;
@@ -328,19 +377,60 @@ impl PlateBuilder {
             if f.position_um[0].is_none() {
                 f.position_um = p.field_position_um;
             }
-            if let PlaneSlot::File(pf) = &p.slot
-                && let Some(ts) = &pf.acquired_at
-                && f.acquired_at.as_ref().is_none_or(|cur| earlier(ts, cur))
-            {
-                f.acquired_at = Some(ts.clone());
+            for pf in p.slot.files() {
+                if let Some(ts) = &pf.acquired_at
+                    && f.acquired_at.as_ref().is_none_or(|cur| earlier(ts, cur))
+                {
+                    f.acquired_at = Some(ts.clone());
+                }
             }
             let cur = &mut f.planes[slot];
             match cur {
                 PlaneSlot::NotAcquired => *cur = p.slot,
-                PlaneSlot::File(_) => duplicates += 1,
+                PlaneSlot::File(_) => match p.slot {
+                    PlaneSlot::File(new) => {
+                        let PlaneSlot::File(old) = cur else {
+                            unreachable!("the slot is a single file");
+                        };
+                        let placed = |file: &PlaneFile| {
+                            file.position_um[0].is_some() && file.position_um[1].is_some()
+                        };
+                        if old.name == new.name && old.page == new.page
+                            || !placed(old)
+                            || !placed(&new)
+                            || old.position_um == new.position_um
+                        {
+                            duplicates += 1;
+                        } else {
+                            let tiles = vec![old.clone(), new];
+                            *cur = PlaneSlot::Tiled {
+                                width: 0,
+                                height: 0,
+                                tiles,
+                            };
+                        }
+                    }
+                    _ => duplicates += 1,
+                },
+                PlaneSlot::Tiled { tiles, .. } => match p.slot {
+                    PlaneSlot::File(new) => {
+                        if tiles.iter().any(|tile| {
+                            tile.name == new.name
+                                && tile.page == new.page
+                                && tile.position_um == new.position_um
+                        }) || new.position_um[0].is_none()
+                            || new.position_um[1].is_none()
+                        {
+                            duplicates += 1;
+                        } else {
+                            tiles.push(new);
+                        }
+                    }
+                    _ => duplicates += 1,
+                },
                 _ => {
                     duplicates += 1;
-                    if matches!(p.slot, PlaneSlot::File(_)) {
+                    if matches!(p.slot, PlaneSlot::File(_) | PlaneSlot::Tiled { .. }) {
                         *cur = p.slot;
                     }
                 }
@@ -387,13 +477,28 @@ pub fn mark_missing<S: std::hash::BuildHasher>(
     let mut n = 0;
     for f in &mut plate.fields {
         for s in &mut f.planes {
-            if let PlaneSlot::File(pf) = s
-                && !present.contains(&pf.name)
-            {
-                *s = PlaneSlot::Missing {
-                    name: Some(pf.name.clone()),
-                };
-                n += 1;
+            match s {
+                PlaneSlot::File(pf) => {
+                    if !present.contains(&pf.name) {
+                        *s = PlaneSlot::Missing {
+                            name: Some(pf.name.clone()),
+                        };
+                        n += 1;
+                    }
+                }
+                PlaneSlot::Tiled { tiles, .. } => {
+                    let mut any = false;
+                    for tile in tiles {
+                        if !present.contains(&tile.name) {
+                            tile.missing = true;
+                            any = true;
+                        }
+                    }
+                    if any {
+                        n += 1;
+                    }
+                }
+                _ => {}
             }
         }
     }

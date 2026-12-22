@@ -713,6 +713,7 @@ fn build(
                 acquired_at: r.abs_time.clone(),
                 position_um: [r.pos_um[0], r.pos_um[1], r.pos_um[2]],
                 exposure_ms: r.exposure_s.map(|s| s * 1000.0),
+                ..PlaneFile::default()
             }),
         };
         b.push(RawPlane {

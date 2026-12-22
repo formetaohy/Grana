@@ -198,7 +198,7 @@ impl FormatReader for HarmonyReader {
                 p.parent().map(Path::to_path_buf).unwrap_or_default()
             };
             let plate = dataset::cached(HARMONY_FORMAT_ID, &fs, p, &root, || {
-                flex::parse(&fs, p).map(|pl| dataset::finish(pl, &fs, |_| false))
+                flex::parse(&fs, p).and_then(|pl| dataset::finish(pl, &fs, |_| false))
             })?;
             return Ok(Box::new(HcsDataset::new(plate, fs, self.descriptor())));
         }
@@ -211,7 +211,7 @@ impl FormatReader for HarmonyReader {
         })?;
         let root = idx.parent().map(Path::to_path_buf).unwrap_or_default();
         let plate = dataset::cached(HARMONY_FORMAT_ID, &fs, &idx, &root, || {
-            harmony::parse(&fs, &idx).map(|p| dataset::finish(p, &fs, harmony::is_plane_name))
+            harmony::parse(&fs, &idx).and_then(|p| dataset::finish(p, &fs, harmony::is_plane_name))
         })?;
         Ok(Box::new(HcsDataset::new(plate, fs, self.descriptor())))
     }
@@ -301,7 +301,7 @@ impl FormatReader for ImageXpressReader {
             p.parent().map(Path::to_path_buf).unwrap_or_default()
         };
         let plate = dataset::cached(IMAGEXPRESS_FORMAT_ID, &fs, &p, &root, || {
-            imagexpress::parse(&fs, &p).map(|pl| dataset::finish(pl, &fs, |_| false))
+            imagexpress::parse(&fs, &p).and_then(|pl| dataset::finish(pl, &fs, |_| false))
         })?;
         Ok(Box::new(HcsDataset::new(plate, fs, self.descriptor())))
     }
@@ -346,7 +346,6 @@ impl FormatReader for CellVoyagerReader {
             can_write: false,
             confidence: assurance::CELLVOYAGER.confidence,
             known_gaps: vec![
-                "Tiled fields (several PartialTileIndex values) are not stitched".into(),
                 "The objective's numerical aperture is not recorded in the files read".into(),
                 "Excitation is reported only for channels with a single laser; the emission band comes from the filter name (BP<centre>/<width>)".into(),
                 "Correction files (shading, geometry, crosstalk) are listed, not applied".into(),
@@ -399,7 +398,7 @@ impl FormatReader for CellVoyagerReader {
         let root = mlf.parent().map(Path::to_path_buf).unwrap_or_default();
         let plate = dataset::cached(CELLVOYAGER_FORMAT_ID, &fs, &mlf, &root, || {
             cellvoyager::parse(&fs, &mlf)
-                .map(|p| dataset::finish(p, &fs, cellvoyager::is_plane_name))
+                .and_then(|p| dataset::finish(p, &fs, cellvoyager::is_plane_name))
         })?;
         Ok(Box::new(HcsDataset::new(plate, fs, self.descriptor())))
     }

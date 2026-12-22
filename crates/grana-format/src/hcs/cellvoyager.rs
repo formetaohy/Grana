@@ -616,7 +616,7 @@ pub fn parse(fs: &Fs, mlf: &Path) -> Result<HcsPlate> {
     let mut b = PlateBuilder::new(CELLVOYAGER_FORMAT_ID);
     let mut other_types: BTreeMap<String, u64> = BTreeMap::new();
     let mut skipped = 0u64;
-    let mut tiles = BTreeSet::new();
+    let mut partial_tile_records = 0u64;
     for r in &recs {
         let kind = r.kind.as_deref().unwrap_or("IMG");
         if kind != "IMG" {
@@ -631,8 +631,8 @@ pub fn parse(fs: &Fs, mlf: &Path) -> Result<HcsPlate> {
             skipped += 1;
             continue;
         }
-        if let Some(t) = r.tile {
-            tiles.insert(t);
+        if r.tile.is_some() {
+            partial_tile_records += 1;
         }
         let slot = if r.file.is_empty() {
             PlaneSlot::NotRecorded
@@ -643,6 +643,7 @@ pub fn parse(fs: &Fs, mlf: &Path) -> Result<HcsPlate> {
                 acquired_at: r.time.clone(),
                 position_um: [r.x, r.y, r.zpos],
                 exposure_ms: None,
+                ..PlaneFile::default()
             })
         };
         b.push(RawPlane {
@@ -670,12 +671,6 @@ pub fn parse(fs: &Fs, mlf: &Path) -> Result<HcsPlate> {
     for (k, n) in &other_types {
         plate.notes.push(format!(
             "{n} records of type {k} are not images and are left out"
-        ));
-    }
-    if tiles.len() > 1 {
-        plate.notes.push(format!(
-            "fields are tiled ({} partial tiles); tiles of one field are not stitched and the first record of each plane is used",
-            tiles.len()
         ));
     }
     b.finish(&mut plate)?;
@@ -728,6 +723,9 @@ pub fn parse(fs: &Fs, mlf: &Path) -> Result<HcsPlate> {
         }
     }
     ex.insert("records".into(), json!(recs.len()));
+    if partial_tile_records > 0 {
+        ex.insert("partial_tile_records".into(), json!(partial_tile_records));
+    }
     plate.plate_extra = ex;
     let mut vendor = Map::new();
     vendor.insert("MeasurementDetail".into(), to_json(&d.root));

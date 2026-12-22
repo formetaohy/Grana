@@ -777,18 +777,48 @@ pub fn parse(fs: &Fs, entry: &Path) -> Result<HcsPlate> {
     };
     plate.declared_wells = wells.clone();
     let mut b = PlateBuilder::new(IMAGEXPRESS_FORMAT_ID);
-    let mut found: HashMap<(u32, u32, u32, u32, u32, u32), String> = HashMap::new();
+    type PlaneKey = (u32, u32, u32, u32, u32, u32);
+    let mut found: HashMap<PlaneKey, Vec<String>> = HashMap::new();
     for (name, p, t, z) in &planes {
         found
             .entry((p.row, p.column, p.site, p.wave, *z, *t))
-            .or_insert_with(|| name.clone());
+            .or_default()
+            .push(name.clone());
     }
-    let mut placed: std::collections::HashSet<(u32, u32, u32, u32, u32, u32)> =
-        std::collections::HashSet::new();
-    let push = |b: &mut PlateBuilder,
-                key: (u32, u32, u32, u32, u32, u32),
-                slot: PlaneSlot|
-     -> Result<()> {
+    for files in found.values_mut() {
+        files.sort();
+        files.dedup();
+    }
+    let mut placed: std::collections::HashSet<PlaneKey> = std::collections::HashSet::new();
+    let push_file =
+        |b: &mut PlateBuilder, key: PlaneKey, name: String, tiled: bool| -> Result<()> {
+            let (row, column, site, wave, z, t) = key;
+            let Some(&channel) = wave_index.get(&wave) else {
+                return Ok(());
+            };
+            let (acquired_at, position_um, exposure_ms) = if tiled {
+                plane_meta(fs, &base.join(&name)).unwrap_or((None, [None; 3], None))
+            } else {
+                (None, [None; 3], None)
+            };
+            b.push(RawPlane {
+                row,
+                column,
+                field: site,
+                channel,
+                z,
+                t,
+                slot: PlaneSlot::File(PlaneFile {
+                    name,
+                    acquired_at,
+                    position_um,
+                    exposure_ms,
+                    ..PlaneFile::default()
+                }),
+                field_position_um: [position_um[0], position_um[1]],
+            })
+        };
+    let push_missing = |b: &mut PlateBuilder, key: PlaneKey| -> Result<()> {
         let (row, column, site, wave, z, t) = key;
         let Some(&channel) = wave_index.get(&wave) else {
             return Ok(());
@@ -800,7 +830,7 @@ pub fn parse(fs: &Fs, entry: &Path) -> Result<HcsPlate> {
             channel,
             z,
             t,
-            slot,
+            slot: PlaneSlot::Missing { name: None },
             field_position_um: [None, None],
         })
     };
@@ -811,17 +841,16 @@ pub fn parse(fs: &Fs, entry: &Path) -> Result<HcsPlate> {
                     for &z in &zsteps {
                         for &t in &times {
                             let key = (r, c, s, w, z, t);
-                            let slot = match found.get(&key) {
-                                Some(n) => {
+                            match found.get(&key) {
+                                Some(files) => {
                                     placed.insert(key);
-                                    PlaneSlot::File(PlaneFile {
-                                        name: n.clone(),
-                                        ..PlaneFile::default()
-                                    })
+                                    let tiled = files.len() > 1;
+                                    for name in files {
+                                        push_file(&mut b, key, name.clone(), tiled)?;
+                                    }
                                 }
-                                None => PlaneSlot::Missing { name: None },
-                            };
-                            push(&mut b, key, slot)?;
+                                None => push_missing(&mut b, key)?,
+                            }
                         }
                     }
                 }
@@ -829,21 +858,17 @@ pub fn parse(fs: &Fs, entry: &Path) -> Result<HcsPlate> {
         }
     }
     let mut outside = 0u64;
-    for (key, n) in &found {
+    for (key, files) in &found {
         if placed.contains(key) {
             continue;
         }
         if htd.is_some() {
             outside += 1;
         }
-        push(
-            &mut b,
-            *key,
-            PlaneSlot::File(PlaneFile {
-                name: n.clone(),
-                ..PlaneFile::default()
-            }),
-        )?;
+        let tiled = files.len() > 1;
+        for name in files {
+            push_file(&mut b, *key, name.clone(), tiled)?;
+        }
     }
     if b.is_empty() {
         return Err(Error::corrupt(

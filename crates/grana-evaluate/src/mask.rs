@@ -131,10 +131,20 @@ fn open_store(
 ) -> Result<Vec<Mask>, Error> {
     let source = Source::file_series(path.to_path_buf(), 0);
     let labels = match Image::open_stored_with_cache(&source, None) {
-        Ok(image) => image.labels().map_err(|error| Error::Read {
-            path: path.display().to_string(),
-            detail: error.to_string(),
-        })?,
+        Ok(image) => {
+            let labels = image.labels().map_err(|error| Error::Read {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            })?;
+            if labels.images().is_empty() {
+                grana_image::Labels::read_archive(path).map_err(|error| Error::Read {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
+                })?
+            } else {
+                labels
+            }
+        }
         Err(_) => grana_image::Labels::read_archive(path).map_err(|error| Error::Read {
             path: path.display().to_string(),
             detail: error.to_string(),

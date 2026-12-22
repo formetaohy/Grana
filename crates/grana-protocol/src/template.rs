@@ -118,43 +118,48 @@ impl Protocol {
                 .iter()
                 .find(|channel| channel.name() == primary)
                 .unwrap_or(&channels[0]);
-            let (threshold, contrast) = cell_tracking_settings(channel);
-            let voxel_diameter = match level.extent().z() > 1 {
+            let volume = level.extent().z() > 1;
+            let settings = cell_tracking_settings(channel, volume);
+            let voxel_diameter = match volume {
                 true => 44.0,
                 false => 32.0,
             };
             let lateral = voxel_diameter * spacing.x().min(spacing.y());
             let depth = lateral.max(grana_object::RADIUS_PER_SIGMA * spacing.z());
-            let seeds = set_of(
-                "seeds",
-                "Seeds",
-                [1.0, 0.9, 0.1],
-                source_of(
-                    &primary,
-                    ObjectParams::Spots(SpotParams::new(
-                        grana_core::Reach::new(lateral, depth),
-                        contrast,
-                    )),
-                ),
-                None,
-                Vec::new(),
-            );
             let cells_params = SurfaceParams::new(
-                threshold,
+                settings.threshold,
                 grana_core::Reach::voxels(spacing, 3.0),
                 0.2,
                 10.0,
                 SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
             );
             let style = ObjectKind::Surfaces.track_style(spacing);
-            let cells = set_of(
+            let mut sets = Vec::new();
+            if settings.seeded {
+                sets.push(set_of(
+                    "seeds",
+                    "Seeds",
+                    [1.0, 0.9, 0.1],
+                    source_of(
+                        &primary,
+                        ObjectParams::Spots(SpotParams::new(
+                            grana_core::Reach::new(lateral, depth),
+                            settings.contrast,
+                        )),
+                    ),
+                    None,
+                    Vec::new(),
+                ));
+            }
+            let seed_source = settings.seeded.then_some("seeds");
+            sets.push(set_of(
                 "cells",
                 "Cells",
                 [0.2, 0.7, 1.0],
-                surfaces_source(&primary, cells_params, Some("seeds")),
+                surfaces_source(&primary, cells_params, seed_source),
                 Some(track_of(style.params(), style.thickness(), style.visible())),
                 vec![TrackExportSpec::Ctc],
-            );
+            ));
             return Protocol {
                 origin: None,
                 stitch: None,
@@ -169,7 +174,7 @@ impl Protocol {
                 annotations: Vec::new(),
                 profiles: Vec::new(),
                 distance_profiles: Vec::new(),
-                sets: vec![seeds, cells],
+                sets,
                 relations: Vec::new(),
                 coloc: None,
                 composition: None,
@@ -289,8 +294,15 @@ impl Protocol {
     }
 }
 
-fn cell_tracking_settings(channel: &ChannelInfo) -> (Threshold, f32) {
-    let saturation = channel.histogram().map_or(0.0, |histogram| {
+struct CellTrackingSettings {
+    threshold: Threshold,
+    contrast: f32,
+    seeded: bool,
+}
+
+fn cell_tracking_settings(channel: &ChannelInfo, volume: bool) -> CellTrackingSettings {
+    let histogram = channel.histogram();
+    let saturation = histogram.map_or(0.0, |histogram| {
         let intensity = channel.intensity();
         let span = intensity.span();
         if span <= 0.0 {
@@ -298,9 +310,29 @@ fn cell_tracking_settings(channel: &ChannelInfo) -> (Threshold, f32) {
         }
         (histogram.quantile(0.995) - intensity.min()) / span
     });
-    match saturation >= 0.9 {
-        true => (Threshold::local(0.02), 0.6),
-        false => (Threshold::local(0.3), 0.25),
+    if saturation >= 0.9 {
+        return CellTrackingSettings {
+            threshold: Threshold::local(0.02),
+            contrast: 0.6,
+            seeded: true,
+        };
+    }
+    if volume {
+        let coverage = histogram.map_or(1.0, |histogram| {
+            histogram.above(histogram.background() * 2.0)
+        });
+        if coverage < 0.08 {
+            return CellTrackingSettings {
+                threshold: Threshold::local(1.0),
+                contrast: 0.25,
+                seeded: false,
+            };
+        }
+    }
+    CellTrackingSettings {
+        threshold: Threshold::local(0.3),
+        contrast: 0.25,
+        seeded: true,
     }
 }
 
