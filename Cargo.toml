@@ -139,7 +139,6 @@ edition.workspace = true
 description.workspace = true
 license.workspace = true
 repository.workspace = true
-exclude = ["assets/data"]
 
 [[bin]]
 name = "grana"
