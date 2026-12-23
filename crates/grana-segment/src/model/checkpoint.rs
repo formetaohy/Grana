@@ -157,7 +157,8 @@ impl Linear {
         Ok(Self {
             weight: checkpoint
                 .tensor(weight, &[rows, columns], device)?
-                .permute([1, 0]),
+                .permute([1, 0])
+                .reshape([columns, rows]),
             bias: checkpoint.vector(bias, rows, device)?,
         })
     }

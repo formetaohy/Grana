@@ -46,7 +46,7 @@ zarrs = { version = "0.23", default-features = false, features = ["filesystem", 
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 blosc-src = "0.3"
 openh264 = "0.9"
-burn = { version = "0.22.1", default-features = false, features = ["std", "wgpu", "vulkan", "cubecl", "pytorch"] }
+burn = { version = "0.22.1", default-features = false, features = ["std", "wgpu", "vulkan", "cubecl", "pytorch", "fusion"] }
 burn-cubecl = { version = "0.22.1", default-features = false }
 cubek = { version = "0.3.1", features = ["convolution", "matmul"] }
 hdf5-pure = "0.47"

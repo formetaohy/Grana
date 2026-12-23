@@ -112,26 +112,21 @@ fn thin_volume(mask: &mut [u8], grid: &Grid) {
             + direction[2] * stride[2] as isize
     });
     let mut pixels = foreground(mask);
-    let mut doomed = Vec::new();
     loop {
         let mut changed = false;
         for offset in offsets {
-            doomed.clear();
             for &index in &pixels {
+                if mask[index] == 0 {
+                    continue;
+                }
                 let neighbour_index = (index as isize + offset) as usize;
                 if mask[neighbour_index] != 0 {
                     continue;
                 }
                 if neighbour::simple(mask, index, stride) {
-                    doomed.push(index);
+                    mask[index] = 0;
+                    changed = true;
                 }
-            }
-            if doomed.is_empty() {
-                continue;
-            }
-            changed = true;
-            for index in doomed.drain(..) {
-                mask[index] = 0;
             }
         }
         if !changed {

@@ -307,6 +307,30 @@ impl Slicer<'_> {
         else {
             return Ok(None);
         };
+        let origin = [
+            assembly.ranges[0].start,
+            assembly.ranges[1].start,
+            assembly.ranges[2].start,
+        ];
+        let extent = [
+            assembly.ranges[0].end - assembly.ranges[0].start,
+            assembly.ranges[1].end - assembly.ranges[1].start,
+            assembly.ranges[2].end - assembly.ranges[2].start,
+        ];
+        let maximum = assembly.volume.labels().iter().copied().max().unwrap_or(0) as usize;
+        let mut slot_of = vec![0u32; maximum + 1];
+        for (slot, source) in set.sources().iter().enumerate() {
+            slot_of[*source as usize] = (slot + 1) as u32;
+        }
+        let map = grana_object::VoxelLabels::from_labels(
+            set.level(),
+            origin,
+            extent,
+            assembly.volume.labels(),
+            set.object_count() as u32,
+            &slot_of,
+        );
+        let set = set.with_label_map(std::sync::Arc::new(map));
         Ok(Some(
             ObjectFrame::Surfaces(set).committed(&self.request.ids),
         ))

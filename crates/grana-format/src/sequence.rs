@@ -18,12 +18,22 @@ const EXTENSIONS: [&str; 5] = ["tif", "tiff", "tf2", "tf8", "btf"];
 
 pub struct SequenceReader;
 
-fn frames(fs: &Fs, dir: &Path) -> Option<Vec<PathBuf>> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Axis {
+    Time,
+    Depth,
+}
+
+struct Layout {
+    files: Vec<PathBuf>,
+    pure_numeric_prefix: bool,
+}
+
+fn frames(fs: &Fs, dir: &Path) -> Option<Layout> {
     struct Frame {
         name: String,
         prefix: String,
         number: u32,
-        digits: usize,
     }
     let mut found = Vec::new();
     for entry in fs.read_dir(dir).ok()?.flatten() {
@@ -44,43 +54,39 @@ fn frames(fs: &Fs, dir: &Path) -> Option<Vec<PathBuf>> {
             .map_or(0, |at| at + 1);
         let prefix = &stem[..at];
         let digits = &stem[at..];
-        if digits.is_empty() || digits.len() > 9 || prefix.bytes().any(|byte| byte.is_ascii_digit())
-        {
+        if digits.is_empty() || digits.len() > 10 {
             return None;
         }
         found.push(Frame {
             name,
             prefix: prefix.to_string(),
             number: digits.parse().ok()?,
-            digits: digits.len(),
         });
     }
     if found.len() < 2 {
         return None;
     }
     let prefix = found[0].prefix.clone();
-    let digits = found[0].digits;
-    if found
-        .iter()
-        .any(|frame| frame.prefix != prefix || frame.digits != digits)
-    {
+    if found.iter().any(|frame| frame.prefix != prefix) {
         return None;
     }
     found.sort_by_key(|frame| frame.number);
-    let first = found[0].number;
-    if first > 1
-        || found
-            .windows(2)
-            .any(|pair| pair[1].number != pair[0].number + 1)
+    if found
+        .windows(2)
+        .any(|pair| pair[1].number != pair[0].number + 1)
     {
         return None;
     }
-    Some(
-        found
+    let pure_numeric_prefix = prefix
+        .trim_matches(|character: char| character == '_' || character == '-')
+        .is_empty();
+    Some(Layout {
+        files: found
             .into_iter()
             .map(|frame| dir.join(frame.name))
             .collect(),
-    )
+        pure_numeric_prefix,
+    })
 }
 
 fn folder_name(path: &Path) -> String {
@@ -98,6 +104,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub struct SequenceDataset {
     path: PathBuf,
     frames: Vec<PathBuf>,
+    axis: Axis,
+    file_z: u32,
     info: FileInfo,
     geometry: ImageInfo,
     opened: Mutex<Vec<Option<Box<dyn Dataset>>>>,
@@ -107,18 +115,19 @@ impl SequenceDataset {
     fn open(input: &Input, reader: &SequenceReader) -> Result<Self> {
         let fs = input.fs();
         let path = input.path().to_path_buf();
-        let frames = frames(fs, &path).ok_or_else(|| {
+        let layout = frames(fs, &path).ok_or_else(|| {
             Error::Unsupported {
                 format: FORMAT_ID,
                 feature: "a folder of numbered TIFF frames".into(),
                 hint: Some(
-                    "Name the frames with one prefix and a contiguous zero-padded counter, such as t000.tif, t001.tif.".into(),
+                    "Name the files with one shared prefix and contiguous integer counters, such as t000.tif, t001.tif or 1.tif, 2.tif.".into(),
                 ),
             }
         })?;
+        let frames = layout.files;
         let count = u32::try_from(frames.len()).map_err(|_| Error::Unsupported {
             format: FORMAT_ID,
-            feature: "more time points than a sequence holds".into(),
+            feature: "more planes than a sequence holds".into(),
             hint: None,
         })?;
         let mut size_bytes = 0u64;
@@ -138,7 +147,7 @@ impl SequenceDataset {
                         format: FORMAT_ID,
                         feature: "a frame that already holds a time axis".into(),
                         hint: Some(
-                            "Open the multi-page file itself; a sequence folder combines single-timepoint frames.".into(),
+                            "Open the multi-timepoint file itself; a sequence folder combines single-timepoint files.".into(),
                         ),
                     });
                 }
@@ -147,44 +156,81 @@ impl SequenceDataset {
             }
         }
         let (dataset, mut info, mut image) = first.expect("a sequence holds frames");
-        if count > 1 {
-            info.notes
-                .push(format!("{count} TIFF frames form the time axis"));
+        let axis = if image.size_z > 1 || !layout.pure_numeric_prefix {
+            Axis::Time
+        } else {
+            Axis::Depth
+        };
+        let file_z = image.size_z;
+        match axis {
+            Axis::Time => {
+                info.notes
+                    .push(format!("{count} TIFF frames form the time axis"));
+                image.size_t = count;
+                image.time_increment_s = None;
+            }
+            Axis::Depth => {
+                info.notes
+                    .push(format!("{count} single-plane TIFF files form the z axis"));
+                image.size_z = count;
+                image.physical_size.z = None;
+            }
         }
         info.path = path.display().to_string();
         info.size_bytes = size_bytes;
         info.format = reader.descriptor();
         info.format_version = None;
         image.name = Some(folder_name(&path));
-        image.size_t = count;
-        image.time_increment_s = None;
         info.images = vec![image.clone()];
         info.tables.clear();
         info.spectra.clear();
         info.traces.clear();
         info.plane_count = u64::from(image.size_z)
             .saturating_mul(u64::from(image.size_c))
-            .saturating_mul(u64::from(count));
+            .saturating_mul(u64::from(image.size_t));
         let mut opened = (0..frames.len()).map(|_| None).collect::<Vec<_>>();
         opened[0] = Some(dataset);
         Ok(Self {
             path,
             frames,
+            axis,
+            file_z,
             info,
             geometry: image,
             opened: Mutex::new(opened),
         })
     }
 
+    fn target(&self, index: PlaneIndex) -> (u32, PlaneIndex) {
+        match self.axis {
+            Axis::Time => (
+                index.t,
+                PlaneIndex {
+                    c: index.c,
+                    z: index.z,
+                    t: 0,
+                },
+            ),
+            Axis::Depth => (
+                index.z,
+                PlaneIndex {
+                    c: index.c,
+                    z: 0,
+                    t: 0,
+                },
+            ),
+        }
+    }
+
     fn with_frame<T>(
         &self,
-        time: u32,
+        slot: u32,
         read: impl FnOnce(&mut dyn Dataset) -> Result<T>,
     ) -> Result<T> {
-        let index = time as usize;
+        let index = slot as usize;
         if index >= self.frames.len() {
             return Err(Error::Usage(format!(
-                "the sequence holds {} frames; frame {time} was requested",
+                "the sequence holds {} files; slot {slot} was requested",
                 self.frames.len()
             )));
         }
@@ -200,7 +246,7 @@ impl SequenceDataset {
             if image.size_t != 1
                 || image.size_x != self.geometry.size_x
                 || image.size_y != self.geometry.size_y
-                || image.size_z != self.geometry.size_z
+                || image.size_z != self.file_z
                 || image.size_c != self.geometry.size_c
                 || image.pixel_type != self.geometry.pixel_type
                 || image.samples_per_pixel != self.geometry.samples_per_pixel
@@ -208,10 +254,10 @@ impl SequenceDataset {
                 return Err(Error::Unsupported {
                     format: FORMAT_ID,
                     feature: format!(
-                        "frame {} disagrees on its geometry or sample type with the first frame",
+                        "file {} disagrees on its geometry or sample type with the first file",
                         self.frames[index].display()
                     ),
-                    hint: Some("Keep every frame the same size and sample type.".into()),
+                    hint: Some("Keep every file the same size and sample type.".into()),
                 });
             }
             opened[index] = Some(dataset);
@@ -240,7 +286,11 @@ impl Dataset for SequenceDataset {
 
     fn provenance(&self) -> ProvenanceMap {
         let mut map = ProvenanceMap::default();
-        map.entry("images[].size_t".into())
+        let key = match self.axis {
+            Axis::Time => "images[].size_t",
+            Axis::Depth => "images[].size_z",
+        };
+        map.entry(key.into())
             .or_insert(crate::core::provenance::Source::Inferred);
         map
     }
@@ -259,7 +309,10 @@ impl Dataset for SequenceDataset {
                 offset: None,
                 size: std::fs::metadata(path).ok().map(|meta| meta.len()),
                 image: Some(0),
-                details: json!({ "t": index }),
+                details: match self.axis {
+                    Axis::Time => json!({ "t": index }),
+                    Axis::Depth => json!({ "z": index }),
+                },
             })
             .collect())
     }
@@ -270,16 +323,8 @@ impl Dataset for SequenceDataset {
                 "the sequence holds image 0; image {image} was requested"
             )));
         }
-        self.with_frame(index.t, |dataset| {
-            dataset.read_plane(
-                0,
-                PlaneIndex {
-                    c: index.c,
-                    z: index.z,
-                    t: 0,
-                },
-            )
-        })
+        let (slot, local) = self.target(index);
+        self.with_frame(slot, |dataset| dataset.read_plane(0, local))
     }
 
     fn check(&mut self) -> Result<CheckReport> {
@@ -362,17 +407,8 @@ impl Dataset for SequenceDataset {
                 "the sequence holds image 0; image {image} was requested"
             )));
         }
-        self.with_frame(index.t, |dataset| {
-            dataset.read_plane_level(
-                0,
-                PlaneIndex {
-                    c: index.c,
-                    z: index.z,
-                    t: 0,
-                },
-                level,
-            )
-        })
+        let (slot, local) = self.target(index);
+        self.with_frame(slot, |dataset| dataset.read_plane_level(0, local, level))
     }
 
     fn read_region(
@@ -387,18 +423,8 @@ impl Dataset for SequenceDataset {
                 "the sequence holds image 0; image {image} was requested"
             )));
         }
-        self.with_frame(index.t, |dataset| {
-            dataset.read_region(
-                0,
-                PlaneIndex {
-                    c: index.c,
-                    z: index.z,
-                    t: 0,
-                },
-                level,
-                region,
-            )
-        })
+        let (slot, local) = self.target(index);
+        self.with_frame(slot, |dataset| dataset.read_region(0, local, level, region))
     }
 
     fn stored_areas(
@@ -413,17 +439,9 @@ impl Dataset for SequenceDataset {
                 "the sequence holds image 0; image {image} was requested"
             )));
         }
-        self.with_frame(index.t, |dataset| {
-            dataset.stored_areas(
-                0,
-                PlaneIndex {
-                    c: index.c,
-                    z: index.z,
-                    t: 0,
-                },
-                level,
-                region,
-            )
+        let (slot, local) = self.target(index);
+        self.with_frame(slot, |dataset| {
+            dataset.stored_areas(0, local, level, region)
         })
     }
 }
@@ -440,8 +458,9 @@ impl FormatReader for SequenceReader {
             can_write: false,
             confidence: crate::core::provenance::Confidence::Low,
             known_gaps: vec![
-                "Only frames named <prefix><digits> with one shared prefix and contiguous, equal-width numbers form a sequence; other multi-file layouts are opened frame by frame".into(),
-                "The frame interval is not recorded; the time axis uses one second per frame".into(),
+                "Files named <prefix><digits> with one shared prefix and contiguous integer counters form a sequence; unpadded counters are ordered numerically".into(),
+                "Multi-page files and prefixed single-page files combine along time; unpadded or pure-numeric single-plane slices combine along z".into(),
+                "The frame interval is not recorded; a time axis uses one second per frame".into(),
             ],
         }
     }
@@ -463,12 +482,12 @@ impl FormatReader for SequenceReader {
         if !fs.is_dir(path) {
             return None;
         }
-        frames(fs, path).map(|frames| Detection {
+        frames(fs, path).map(|layout| Detection {
             format_id: FORMAT_ID,
             confidence: DetectConfidence::Likely,
             note: Some(format!(
-                "{} numbered TIFF frames read as one time series",
-                frames.len()
+                "{} numbered TIFF files read as one sequence",
+                layout.files.len()
             )),
         })
     }
@@ -539,6 +558,38 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    #[test]
+    fn unpadded_numeric_slices_form_one_depth_stack() {
+        let root = std::env::temp_dir().join(format!(
+            "grana-zstack-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        for index in 1..=12u16 {
+            write_frame(&root.join(format!("{index}.tif")), index);
+        }
+        let mut dataset = SequenceReader.open(&root).unwrap();
+        let info = dataset.info().unwrap();
+        assert_eq!(info.images[0].size_z, 12);
+        assert_eq!(info.images[0].size_t, 1);
+        let slice = dataset
+            .read_plane(0, PlaneIndex { c: 0, z: 10, t: 0 })
+            .unwrap();
+        let values: Vec<u16> = slice
+            .data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        assert_eq!(values, vec![11u16; 16]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

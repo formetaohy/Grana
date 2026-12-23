@@ -67,6 +67,8 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
     let mut buffer = Vec::new();
     let mut root = false;
     let mut pixel_units = false;
+    let mut seconds_units = false;
+    let mut interval_s = 1.0f32;
     let mut in_spots = false;
     let mut frame = None;
     let mut spots = Vec::new();
@@ -84,6 +86,12 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
                     b"Model" => {
                         pixel_units = attribute(&start, b"spatialunits", path)?
                             .is_some_and(|units| units.to_ascii_lowercase().contains("pixel"));
+                        seconds_units = attribute(&start, b"timeunits", path)?
+                            .is_some_and(|units| !units.eq_ignore_ascii_case("frame"));
+                    }
+                    b"ImageData" => {
+                        interval_s = number(&start, b"timeinterval", path, Some(1.0))?
+                            .max(f32::MIN_POSITIVE);
                     }
                     b"AllSpots" => in_spots = true,
                     b"SpotsInFrame" => {
@@ -113,6 +121,12 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
                     b"Model" => {
                         pixel_units = attribute(&start, b"spatialunits", path)?
                             .is_some_and(|units| units.to_ascii_lowercase().contains("pixel"));
+                        seconds_units = attribute(&start, b"timeunits", path)?
+                            .is_some_and(|units| !units.eq_ignore_ascii_case("frame"));
+                    }
+                    b"ImageData" => {
+                        interval_s = number(&start, b"timeinterval", path, Some(1.0))?
+                            .max(f32::MIN_POSITIVE);
                     }
                     b"Spot" if in_spots => {
                         let spot = parse_spot(&start, frame, fallback, path)?;
@@ -165,6 +179,11 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
     } else {
         1.0
     };
+    let divisor = if seconds_units { interval_s } else { 1.0 };
+    let time_of = |spot: &Spot| -> u32 {
+        spot.frame
+            .unwrap_or_else(|| (spot.position_t / divisor).max(0.0).round() as u32)
+    };
     let visible = spots
         .iter()
         .filter(|spot| spot.visible)
@@ -177,7 +196,7 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
     }
     let mut detections = Vec::with_capacity(visible.len());
     let mut order = spots.iter().filter(|spot| spot.visible).collect::<Vec<_>>();
-    order.sort_by_key(|spot| (spot.time, spot.id));
+    order.sort_by_key(|spot| (time_of(spot), spot.id));
     for spot in order {
         let position = scale(spot.position);
         if !position.iter().all(|value| value.is_finite()) {
@@ -188,7 +207,7 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
         let radius = (spot.radius * radius_scale).max(MINIMUM_RADIUS);
         detections.push(Detection::new(
             spot.id,
-            spot.time,
+            time_of(spot),
             position,
             [radius; 3],
             spot.quality,
@@ -223,7 +242,7 @@ pub fn write(path: &Path, lineage: &Lineage, axes: &Axes) -> Result<(), Error> {
     let mut text = String::with_capacity(lineage.len() * 128);
     text.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     text.push_str(&format!("<TrackMate version=\"{VERSION}\">\n"));
-    text.push_str("<Model spatialunits=\"um\" timeunits=\"frame\">\n");
+    text.push_str("<Model spatialunits=\"um\" timeunits=\"sec\">\n");
     text.push_str(&declarations());
     text.push_str(&format!("  <AllSpots nspots=\"{}\">\n", lineage.len()));
     let detections = lineage.detections();
@@ -236,10 +255,11 @@ pub fn write(path: &Path, lineage: &Lineage, axes: &Axes) -> Result<(), Error> {
             let [x, y, z] = detection.position();
             let radius = detection.radii().into_iter().fold(0.0f32, f32::max);
             text.push_str(&format!(
-                "      <Spot ID=\"{}\" name=\"ID{}\" QUALITY=\"{}\" FRAME=\"{time}\" POSITION_T=\"{time}\" POSITION_X=\"{x}\" POSITION_Y=\"{y}\" POSITION_Z=\"{z}\" RADIUS=\"{radius}\" VISIBILITY=\"1\" />\n",
+                "      <Spot ID=\"{}\" name=\"ID{}\" QUALITY=\"{}\" FRAME=\"{time}\" POSITION_T=\"{:.6}\" POSITION_X=\"{x}\" POSITION_Y=\"{y}\" POSITION_Z=\"{z}\" RADIUS=\"{radius}\" VISIBILITY=\"1\" />\n",
                 detection.id(),
                 detection.id(),
                 detection.quality(),
+                time as f32 * axes.interval,
             ));
             index += 1;
         }
@@ -268,16 +288,21 @@ pub fn write(path: &Path, lineage: &Lineage, axes: &Axes) -> Result<(), Error> {
                     > detections[slots[&edge.source()]].time() + 1
             })
             .count();
+        let start_s = detections[slots[&first.source()]].time() as f32 * axes.interval;
+        let stop_s = detections[slots[&last.target()]].time() as f32 * axes.interval;
         text.push_str(&format!(
-            "    <Track TRACK_ID=\"{track_id}\" name=\"Track {track_id}\" NUMBER_SPOTS=\"{}\" NUMBER_GAPS=\"{gaps}\" TRACK_START=\"{}\" TRACK_STOP=\"{}\">\n",
+            "    <Track TRACK_ID=\"{track_id}\" name=\"Track {track_id}\" NUMBER_SPOTS=\"{}\" NUMBER_GAPS=\"{gaps}\" TRACK_START=\"{start_s:.6}\" TRACK_STOP=\"{stop_s:.6}\">\n",
             track.edges.len() + 1,
-            detections[slots[&first.source()]].time(),
-            detections[slots[&last.target()]].time(),
         ));
         for index in &track.edges {
             let edge = &edges[*index];
+            let source = detections[slots[&edge.source()]].position();
+            let target = detections[slots[&edge.target()]].position();
+            let cost = (0..3)
+                .map(|axis| (target[axis] - source[axis]).powi(2))
+                .sum::<f32>();
             text.push_str(&format!(
-                "      <Edge SPOT_SOURCE_ID=\"{}\" SPOT_TARGET_ID=\"{}\" />\n",
+                "      <Edge SPOT_SOURCE_ID=\"{}\" SPOT_TARGET_ID=\"{}\" LINK_COST=\"{cost:.4}\" />\n",
                 edge.source(),
                 edge.target(),
             ));
@@ -378,21 +403,21 @@ fn parse_spot(
     let id = id_text.parse::<i64>().map_err(|error| Error::Format {
         detail: format!("the TrackMate spot ID is not an integer: {error}"),
     })? as u64;
-    let time = match attribute(start, b"FRAME", path)? {
-        Some(text) => parse_frame(&text)?,
-        None => match frame {
-            Some(frame) => frame,
-            None => {
-                let time = number(start, b"POSITION_T", path, None)?;
-                if !time.is_finite() || time < 0.0 {
-                    return Err(Error::Format {
-                        detail: format!("the TrackMate spot {id} has an invalid frame"),
-                    });
-                }
-                time.round() as u32
-            }
-        },
+    let frame_value = match attribute(start, b"FRAME", path)? {
+        Some(text) => Some(parse_frame(&text)?),
+        None => frame,
     };
+    let position_t = number(
+        start,
+        b"POSITION_T",
+        path,
+        frame_value.map(|value| value as f32),
+    )?;
+    if !position_t.is_finite() || position_t < 0.0 {
+        return Err(Error::Format {
+            detail: format!("the TrackMate spot {id} has an invalid frame"),
+        });
+    }
     let position = [
         number(start, b"POSITION_X", path, None)?,
         number(start, b"POSITION_Y", path, None)?,
@@ -428,7 +453,8 @@ fn parse_spot(
     };
     Ok(Spot {
         id,
-        time,
+        frame: frame_value,
+        position_t,
         position,
         radius,
         quality,
@@ -473,7 +499,8 @@ fn parse_edge(start: &BytesStart, path: &Path) -> Result<Option<(u64, u64)>, Err
 
 struct Spot {
     id: u64,
-    time: u32,
+    frame: Option<u32>,
+    position_t: f32,
     position: [f32; 3],
     radius: f32,
     quality: f32,

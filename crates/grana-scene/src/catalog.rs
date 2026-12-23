@@ -77,6 +77,7 @@ fn object_catalog(meta: &Meta<'_>) -> Vec<Column> {
         Column::new("frame", "frame", Unit::Count, 0),
         Column::new("time", "time_s", Unit::Second, 3),
         Column::new("object", OBJECT_KEY, Unit::Count, 0),
+        Column::new("label", "label", Unit::Count, 0),
         Column::new("track", "track", Unit::Count, 0),
     ];
     let measured = measurements(meta.kind, channels.len(), meta.contours);

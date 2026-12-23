@@ -383,6 +383,9 @@ impl Tile<'_> {
     fn cut(&self, voxel: [u32; 3], reach: u32) -> bool {
         let plan = self.pass.plan;
         for axis in 0..3 {
+            if plan.region[axis].end - plan.region[axis].start <= 1 {
+                continue;
+            }
             if voxel[axis] <= plan.region[axis].start || voxel[axis] + 1 >= plan.region[axis].end {
                 return true;
             }

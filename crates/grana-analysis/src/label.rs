@@ -295,6 +295,9 @@ pub fn truncated_objects(
                 }
                 let cell = [origin[0] + x, origin[1] + y, origin[2] + z];
                 let open = NEIGHBOURS.iter().any(|offset| {
+                    if (0..3).any(|axis| offset[axis] != 0 && core[axis] <= 1) {
+                        return false;
+                    }
                     let mut neighbour = [0u32; 3];
                     for axis in 0..3 {
                         let value = i64::from(cell[axis]) + offset[axis];

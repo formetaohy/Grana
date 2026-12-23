@@ -5,12 +5,14 @@ const MINIMUM_VOLUME_LIMIT: f32 = 1_000.0;
 const ROUNDING_TOLERANCE: f64 = 1.0e-6;
 const MAXIMUM_CELLS: f64 = usize::MAX as f64;
 const DENSITY_LIMIT: f32 = 10_000.0;
+const FLOW_THRESHOLD_DEFAULT: f32 = 0.4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     foreground_threshold: f32,
     density_threshold: f32,
     minimum_volume: f32,
+    flow_threshold: f32,
 }
 
 impl Settings {
@@ -38,6 +40,7 @@ impl Settings {
             foreground_threshold,
             density_threshold,
             minimum_volume,
+            flow_threshold: FLOW_THRESHOLD_DEFAULT,
         })
     }
 
@@ -51,6 +54,19 @@ impl Settings {
 
     pub fn minimum_volume(self) -> f32 {
         self.minimum_volume
+    }
+
+    pub fn flow_threshold(self) -> f32 {
+        self.flow_threshold
+    }
+
+    pub fn with_flow_threshold(mut self, threshold: f32) -> Self {
+        assert!(
+            threshold.is_finite() && threshold >= 0.0,
+            "a flow threshold is a finite non-negative number"
+        );
+        self.flow_threshold = threshold;
+        self
     }
 
     pub(crate) fn minimum_voxel_count(self, cell_measure: f64) -> usize {

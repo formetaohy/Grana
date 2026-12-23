@@ -159,124 +159,193 @@ impl TrackMateRequest {
     }
 }
 
-pub fn export_ctc(scene: &Scene, set: ObjectSetId, folder: &Path) -> Result<(), Fault> {
+struct CtcSegment {
+    id: u32,
+    original: u32,
+    track: grana_object::TrackId,
+    begin: u32,
+    end: u32,
+    parent: u32,
+}
+
+pub fn export_ctc(
+    scene: &Scene,
+    set: ObjectSetId,
+    folder: &Path,
+    cancel: &Cancel,
+) -> Result<(), Fault> {
     let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
     let tracks = object.tracks().ok_or(Fault::ObjectTracksMissing)?;
     std::fs::create_dir_all(folder).map_err(|error| Fault::Create {
         path: folder.display().to_string(),
         detail: error.to_string(),
     })?;
-    grana_interop::ctc::write(&folder.join(grana_interop::ctc::NAME), tracks.set())
-        .map_err(|error| Fault::external(error.to_string()))?;
     let source = object.source();
-    let pyramid = scene.dataset.pyramid();
-    let level = pyramid.level(0);
+    let level = scene.dataset.pyramid().level(0);
     let extent = level.extent();
     let sizes = [extent.x(), extent.y(), extent.z()];
-    let ranges = [0..sizes[0], 0..sizes[1], 0..sizes[2]];
-    for time in 0..scene.frame_count() {
+    let frame_count = scene.frame_count();
+    let mut slot_tracks = Vec::with_capacity(frame_count as usize);
+    for time in 0..frame_count {
+        if cancel.cancelled() {
+            return Err(Fault::Cancelled);
+        }
         let frame = source.frame(time)?.ok_or_else(|| {
             Fault::external(format!(
                 "the tracking set holds no frame {time} for the CTC export"
             ))
         })?;
+        let mut held = vec![0u32; frame.object_count()];
+        for (index, value) in held.iter_mut().enumerate() {
+            if !source.visible_object(time, index)? {
+                continue;
+            }
+            if let Some(id) = frame.id_of(index)
+                && let Some(track) = tracks.set().track_at(time, id)
+            {
+                *value = track.raw();
+            }
+        }
+        slot_tracks.push(held);
+    }
+    let render = |time: u32, assign: &[u32]| -> Result<Vec<u32>, Fault> {
+        let frame = source.frame(time)?.ok_or_else(|| {
+            Fault::external(format!(
+                "the tracking set holds no frame {time} for CTC export"
+            ))
+        })?;
+        if let Some(map) = frame.label_map() {
+            return Ok(map.render([0, 0, 0], sizes, assign));
+        }
         let shape = frame
             .shape()
             .map_err(|error| Fault::external(error.to_string()))?;
         let raster = grana_object::LabelRaster::new(&shape, level);
-        let visible = (0..frame.object_count())
-            .map(|index| source.visible_object(time, index))
-            .collect::<Result<Vec<_>, _>>()?;
-        let labels = (0..frame.object_count())
-            .map(|index| {
-                frame
-                    .id_of(index)
-                    .and_then(|id| tracks.set().track_at(time, id))
-                    .map_or(0, |track| track.raw())
-            })
-            .collect::<Vec<_>>();
-        let data = raster.render_visible_with(
-            Some(&visible),
-            &|object| labels.get(object).copied().unwrap_or(0),
-            ranges[0].clone(),
-            ranges[1].clone(),
-            ranges[2].clone(),
-        );
-        let path = folder.join(format!("mask{time:03}.tif"));
-        write_mask_tiff(scene, level, &path, &data)?;
+        Ok(raster.render_visible_with(
+            None,
+            &|slot| assign[slot],
+            0..sizes[0],
+            0..sizes[1],
+            0..sizes[2],
+        ))
+    };
+    let mut present = Vec::with_capacity(frame_count as usize);
+    for time in 0..frame_count {
+        if cancel.cancelled() {
+            return Err(Fault::Cancelled);
+        }
+        let data = render(time, &slot_tracks[time as usize])?;
+        let labels = data
+            .into_iter()
+            .filter(|value| *value != 0)
+            .collect::<std::collections::BTreeSet<u32>>();
+        present.push(labels);
     }
-    Ok(())
-}
-
-fn write_mask_tiff(
-    scene: &Scene,
-    level: grana_core::Level,
-    path: &Path,
-    labels: &[u32],
-) -> Result<(), Fault> {
-    let maximum = labels.iter().copied().max().unwrap_or(0);
-    if maximum > u32::from(u16::MAX) {
-        return Err(Fault::external(format!(
-            "the CTC mask cannot store the track label {maximum} in uint16"
-        )));
-    }
-    let data = labels.iter().map(|value| *value as u16).collect::<Vec<_>>();
-    let extent = level.extent();
-    let fill = move |block: grana_format::archive::Block| -> Result<grana_core::VoxelData, String> {
-        let mut values = Vec::with_capacity(block.voxels());
-        for z in 0..block.extent[2] {
-            for y in 0..block.extent[1] {
-                for x in 0..block.extent[0] {
-                    let at = [
-                        block.origin[0] + x,
-                        block.origin[1] + y,
-                        block.origin[2] + z,
-                    ];
-                    let index = at[0] as usize
-                        + extent.x() as usize
-                            * (at[1] as usize + extent.y() as usize * at[2] as usize);
-                    values.push(data[index]);
+    let mut segments = Vec::<CtcSegment>::new();
+    for track in tracks.set().tracks() {
+        let raw = track.id().raw();
+        let mut begin = None;
+        for time in 0..=frame_count {
+            let found = time < frame_count && present[time as usize].contains(&raw);
+            match (begin, found) {
+                (None, true) => begin = Some(time),
+                (Some(start), false) => {
+                    segments.push(CtcSegment {
+                        id: 0,
+                        original: raw,
+                        track: track.id(),
+                        begin: start,
+                        end: time - 1,
+                        parent: 0,
+                    });
+                    begin = None;
                 }
+                _ => {}
             }
         }
-        Ok(grana_core::VoxelData::U16(values))
-    };
-    let channel = grana_format::archive::Channel {
-        name: "labels",
-        tint: [1.0, 1.0, 1.0],
-        data: grana_core::Intensity::new(0.0, f32::from(u16::MAX)),
-        window: grana_core::Intensity::new(1.0, f32::from(u16::MAX)),
-        background: 0.0,
-        color_table: None,
-        illumination: None,
-        appearance: None,
-        no_data: grana_core::NoData::U16(0),
-        semantics: grana_core::VoxelSemantics::Scalar,
-    };
-    let cancel = grana_base::sync::Cancel::new();
-    let mut progress = |_: usize, _: usize| {};
-    let mut spec = grana_format::archive::ImageSpec {
-        name: "mask",
-        channels: std::slice::from_ref(&channel),
-        levels: std::slice::from_ref(&level),
-        placement: scene.dataset.pyramid().placement(),
-        frames: 1,
-        interval: Some(1.0),
-        sample: grana_core::VoxelFormat::U16,
-        calibration: scene.dataset.pyramid().calibration(),
-        orientations: [None; 3],
-        fill: grana_format::archive::Fill::EveryLevel(&fill),
-        cancel: &cancel,
-        progress: &mut progress,
-        sidecar: None,
-        metadata: &[],
-    };
-    grana_format::tiff::write_archive(path, &mut spec)
-        .map_err(|error| Fault::Write {
-            path: path.display().to_string(),
-            detail: error.to_string(),
-        })
-        .map(|_| ())
+    }
+    segments.sort_by_key(|segment| (segment.begin, segment.original));
+    for (index, segment) in segments.iter_mut().enumerate() {
+        segment.id = u32::try_from(index + 1).expect("CTC segment count fits u32");
+    }
+    if segments.len() > usize::from(u16::MAX) {
+        return Err(Fault::external(format!(
+            "the CTC export holds {} track segments where uint16 labels hold at most {}",
+            segments.len(),
+            u16::MAX
+        )));
+    }
+    let mut daughters = vec![0usize; segments.len()];
+    for child in 0..segments.len() {
+        let mut links = tracks.set().parents(segments[child].track);
+        let pair = match (links.next(), links.next()) {
+            (Some(link), None) if link.kind() == grana_object::Link::Division => {
+                Some(link.parent().raw())
+            }
+            _ => None,
+        };
+        let Some(parent_raw) = pair else {
+            continue;
+        };
+        let Some(pindex) = segments.iter().position(|candidate| {
+            candidate.original == parent_raw
+                && candidate.end.checked_add(1) == Some(segments[child].begin)
+        }) else {
+            continue;
+        };
+        if daughters[pindex] >= 2 {
+            continue;
+        }
+        segments[child].parent = segments[pindex].id;
+        daughters[pindex] += 1;
+    }
+    let rows = segments
+        .iter()
+        .map(|segment| (segment.id, segment.begin, segment.end, segment.parent))
+        .collect::<Vec<_>>();
+    grana_interop::ctc::write(&folder.join(grana_interop::ctc::NAME), &rows)
+        .map_err(|error| Fault::external(error.to_string()))?;
+    let mut active = vec![std::collections::HashMap::<u32, u32>::new(); frame_count as usize];
+    for segment in &segments {
+        for time in segment.begin..=segment.end {
+            active[time as usize].insert(segment.original, segment.id);
+        }
+    }
+    for time in 0..frame_count {
+        if cancel.cancelled() {
+            return Err(Fault::Cancelled);
+        }
+        let assign = slot_tracks[time as usize]
+            .iter()
+            .map(|raw| active[time as usize].get(raw).copied().unwrap_or(0))
+            .collect::<Vec<_>>();
+        let data = render(time, &assign)?;
+        let expected = present[time as usize]
+            .iter()
+            .map(|raw| active[time as usize][raw])
+            .collect::<std::collections::BTreeSet<u32>>();
+        let actual = data
+            .iter()
+            .copied()
+            .filter(|value| *value != 0)
+            .collect::<std::collections::BTreeSet<u32>>();
+        if actual != expected {
+            return Err(Fault::external(format!(
+                "CTC frame {time} label support changed between passes"
+            )));
+        }
+        let labels = data
+            .into_iter()
+            .map(|value| u16::try_from(value).expect("checked CTC label fits uint16"))
+            .collect::<Vec<_>>();
+        let path = folder.join(format!("mask{time:03}.tif"));
+        grana_format::tiff::write_label_pages(&path, sizes[0], sizes[1], sizes[2], &labels)
+            .map_err(|error| Fault::Write {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            })?;
+    }
+    Ok(())
 }
 
 struct FrameRow {
@@ -446,7 +515,9 @@ fn objects(
                 continue;
             }
             shapes.push(shape(&row.frame, geometry.as_deref(), object)?);
-            sources.push(row.frame.source(object));
+            sources.push(Some(
+                u32::try_from(object + 1).expect("segment label fits u32"),
+            ));
             if complete {
                 intensities.push(
                     (0..channels)

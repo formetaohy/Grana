@@ -235,11 +235,22 @@ impl Protocol {
             };
             let params = match preset {
                 ProtocolPreset::Neurons => ObjectParams::Filaments(FilamentParams::new(
-                    Threshold::local(0.05),
-                    0.5,
+                    Threshold::local(0.9),
+                    4.0,
                     0.0,
                     f32::INFINITY,
                 )),
+                ProtocolPreset::Spots | ProtocolPreset::Tracking => {
+                    let mut params = kind.default_params(spacing);
+                    if let ObjectParams::Spots(spot) = &mut params
+                        && let Some(lateral) =
+                            diameter.filter(|value| value.is_finite() && *value > 0.0)
+                    {
+                        let _ = spot.set_field(0, lateral);
+                        let _ = spot.set_field(1, lateral);
+                    }
+                    params
+                }
                 _ => kind.default_params(spacing),
             };
             let source = source_of(&primary, params);
@@ -435,6 +446,7 @@ fn set_of(
         measure: None,
         meshes: Vec::new(),
         track_exports,
+        export_swc: key == "neurons",
         spatial: false,
     }
 }

@@ -9,7 +9,7 @@ use grana_geometry::lod::{ClusterLod, LodMesh, LodView, SharedLod, worth};
 use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe, SurfaceShape};
 use grana_store::SpillStore;
 
-use crate::{IntensityTable, ObjectId, ObjectIds};
+use crate::{IntensityTable, ObjectId, ObjectIds, VoxelLabels};
 
 pub use edit::{SurfaceEdit, SurfaceEditKind};
 
@@ -249,6 +249,7 @@ pub struct SurfaceSet {
     leaves: Vec<Vec<u32>>,
     removed: Vec<u32>,
     lod: Arc<SharedLod>,
+    labels: Option<Arc<VoxelLabels>>,
 }
 
 impl SurfaceSet {
@@ -362,7 +363,27 @@ impl SurfaceSet {
             leaves,
             removed,
             lod,
+            labels: None,
         }
+    }
+
+    fn carry_labels(mut self, labels: Option<Arc<VoxelLabels>>) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    pub fn with_label_map(mut self, labels: Arc<VoxelLabels>) -> Self {
+        assert_eq!(
+            labels.slots() as usize,
+            self.objects.len(),
+            "a source label map names every surface slot"
+        );
+        self.labels = Some(labels);
+        self
+    }
+
+    pub fn label_map(&self) -> Option<&Arc<VoxelLabels>> {
+        self.labels.as_ref()
     }
 
     pub fn reidentified(&self, ids: ObjectIds) -> Self {
@@ -385,6 +406,7 @@ impl SurfaceSet {
                 lod: Arc::clone(&self.lod),
             },
         )
+        .carry_labels(self.labels.clone())
     }
 
     pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_geometry::Error> {
@@ -414,7 +436,8 @@ impl SurfaceSet {
                 removed: self.removed.clone(),
                 lod: Arc::new(SharedLod::new()),
             },
-        ))
+        )
+        .carry_labels(self.labels.clone()))
     }
 
     pub fn rebased(&self, reframe: &Reframe<'_>) -> Result<Self, grana_geometry::Error> {
@@ -614,7 +637,8 @@ impl SurfaceSet {
             + topology
             + (self.ids.len() * size_of::<ObjectId>()) as u64
             + (self.objects.len() * size_of::<SurfaceStatistics>()) as u64
-            + self.intensities.bytes())
+            + self.intensities.bytes()
+            + self.labels.as_ref().map_or(0, |labels| labels.bytes()))
     }
 
     pub fn objects(&self) -> &[SurfaceStatistics] {
@@ -700,20 +724,28 @@ impl SurfaceSet {
             removed.sort_unstable();
             removed.dedup();
         }
-        Ok(Some(Self::from_parts(
-            self.level,
-            SurfaceParts {
-                ids,
-                geometry,
-                objects,
-                intensities,
-                sources,
-                topology: self.topology.clone(),
-                leaves,
-                removed,
-                lod: Arc::new(SharedLod::new()),
-            },
-        )))
+        let keep: Vec<bool> = (0..self.objects.len()).map(|slot| slot != object).collect();
+        Ok(Some(
+            Self::from_parts(
+                self.level,
+                SurfaceParts {
+                    ids,
+                    geometry,
+                    objects,
+                    intensities,
+                    sources,
+                    topology: self.topology.clone(),
+                    leaves,
+                    removed,
+                    lod: Arc::new(SharedLod::new()),
+                },
+            )
+            .carry_labels(
+                self.labels
+                    .as_ref()
+                    .map(|labels| Arc::new(labels.retain(&keep))),
+            ),
+        ))
     }
 
     pub fn retain(&self, keep: &[bool]) -> Result<Self, grana_geometry::Error> {
@@ -765,6 +797,11 @@ impl SurfaceSet {
                 removed,
                 lod: Arc::new(SharedLod::new()),
             },
+        )
+        .carry_labels(
+            self.labels
+                .as_ref()
+                .map(|labels| Arc::new(labels.retain(keep))),
         ))
     }
 
@@ -966,6 +1003,7 @@ impl PartialEq for SurfaceSet {
             && self.sources == other.sources
             && self.leaves == other.leaves
             && self.removed == other.removed
+            && self.labels == other.labels
     }
 }
 

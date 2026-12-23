@@ -20,6 +20,7 @@ pub(crate) fn run(arguments: MorphArgs) -> Result<String, Error> {
         "neuron",
         "nodes",
         "length_um",
+        "diameter_um",
         "tips",
         "branches",
         "junctions",
@@ -35,20 +36,41 @@ pub(crate) fn run(arguments: MorphArgs) -> Result<String, Error> {
         "junctions",
         "stems",
     ]);
+    let mut stem_counts = std::collections::HashMap::new();
+    for file in &files {
+        let stem = file
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_string();
+        *stem_counts.entry(stem).or_insert(0usize) += 1;
+    }
     for file in &files {
         let neuron = grana_interop::Neuron::read(file).map_err(|error| {
             Error::failed(error.to_string())
                 .coded(Code::Input)
                 .with_hint(Some("check the SWC records and parent links"))
         })?;
-        let name = file
+        let stem = file
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or_default();
+        let name = if stem_counts.get(stem).copied().unwrap_or(0) > 1 {
+            let parent = file
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            format!("{parent}/{stem}")
+        } else {
+            stem.to_string()
+        };
+        let name = name.as_str();
         table.push([
             name.to_string(),
             neuron.nodes().to_string(),
             format!("{:.3}", neuron.length()),
+            format!("{:.3}", neuron.diameter()),
             neuron.tips().to_string(),
             neuron.branches().to_string(),
             neuron.junctions().to_string(),
@@ -78,6 +100,12 @@ pub(crate) fn run(arguments: MorphArgs) -> Result<String, Error> {
     Ok(format!("morph {noun}\n{}", table.render()))
 }
 
+fn is_swc(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("swc"))
+}
+
 fn collect(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), Error> {
     if path.is_dir() {
         let mut entries = std::fs::read_dir(path)
@@ -92,15 +120,19 @@ fn collect(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), Error> {
             })?;
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
-            collect(&entry.path(), files)?;
+            let child = entry.path();
+            if child.is_dir() {
+                if entry.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
+                collect(&child, files)?;
+            } else if is_swc(&child) {
+                files.push(child);
+            }
         }
         return Ok(());
     }
-    if path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("swc"))
-    {
+    if is_swc(path) {
         files.push(path.to_path_buf());
         return Ok(());
     }
@@ -108,4 +140,47 @@ fn collect(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), Error> {
         format!("morph reads SWC files, not {}", path.display()),
         "pass an .swc file or a folder that contains .swc files",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directory_collection_skips_non_swc_and_hidden_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "grana-morph-collect-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join(".hidden")).unwrap();
+        grana_file::write(
+            &root.join("a/one.swc"),
+            b"1 3 0 0 0 1 -1
+",
+        )
+        .unwrap();
+        grana_file::write(
+            &root.join("notes.toml"),
+            b"x = 1
+",
+        )
+        .unwrap();
+        grana_file::write(
+            &root.join(".hidden/two.swc"),
+            b"1 3 0 0 0 1 -1
+",
+        )
+        .unwrap();
+        let mut files = Vec::new();
+        collect(&root, &mut files).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].ends_with("one.swc"));
+        assert!(collect(&root.join("notes.toml"), &mut files).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

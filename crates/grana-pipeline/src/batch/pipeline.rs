@@ -819,18 +819,29 @@ fn measure_stage(
         grana_page::write_page(&page, &work.join(format!("{stem}.svg")))?;
         pages.push(page);
     }
-    if scene.objects.iter().any(|set| {
-        matches!(
-            set.kind(),
-            ObjectKind::Surfaces | ObjectKind::Spots | ObjectKind::Filaments | ObjectKind::Cells
-        ) && set.detected() > 0
-            && (0..scene.frame_count()).any(|time| set.object_count(time) > 0)
-    }) {
+    if !task.protocol.distance_profiles().is_empty()
+        && scene.objects.iter().any(|set| {
+            matches!(
+                set.kind(),
+                ObjectKind::Surfaces
+                    | ObjectKind::Spots
+                    | ObjectKind::Filaments
+                    | ObjectKind::Cells
+            ) && set.detected() > 0
+                && (0..scene.frame_count()).any(|time| set.object_count(time) > 0)
+        })
+    {
         let _ = task.events.send(Event::Step {
             index: task.index,
             label: Stage::DistanceProfile(dataset.title()),
         });
-        pages.extend(distance::write(scene, channels, work, task.cancel)?);
+        pages.extend(distance::write(
+            scene,
+            channels,
+            work,
+            task.cancel,
+            task.protocol.distance_profiles(),
+        )?);
     }
     if task.protocol.coloc().is_some() {
         let channel_names = scene
@@ -1002,6 +1013,7 @@ fn export_stage(
         dataset.image_path(),
         task.cancel,
     )?;
+    write_swc_exports(scene, sets, task.protocol, work, task.cancel)?;
     let mut labels = Vec::new();
     let label_sets = scene
         .objects
@@ -1537,7 +1549,9 @@ fn dataset_of(format: Option<Format>, name: &str, pyramid: &Pyramid) -> Dataset 
         Some(Format::Lif) => Dataset::lif(name, pyramid),
         Some(Format::Mrc) => Dataset::mrc(name, pyramid),
         Some(Format::Ims) => Dataset::ims(name, pyramid),
-        Some(Format::Readout | Format::Sequence | Format::Png) => Dataset::readout(name, pyramid),
+        Some(Format::Readout | Format::Sequence | Format::Png | Format::Bmp) => {
+            Dataset::readout(name, pyramid)
+        }
         None => Dataset::synthetic(name, pyramid),
     }
 }
@@ -1609,6 +1623,46 @@ fn number(value: Option<f64>) -> String {
     value.map_or_else(|| "\u{2014}".to_string(), |value| format!("{value:.3}"))
 }
 
+fn write_swc_exports(
+    scene: &Scene,
+    sets: &[ObjectSetId],
+    protocol: &Protocol,
+    folder: &Path,
+    cancel: &grana_base::sync::Cancel,
+) -> Result<(), Fault> {
+    for (index, spec) in protocol.sets().iter().enumerate() {
+        if !spec.export_swc() {
+            continue;
+        }
+        let object = scene.objects.get(sets[index]).ok_or(Fault::SetLeft)?;
+        let source = object.source();
+        for time in 0..scene.frame_count() {
+            if cancel.cancelled() {
+                return Err(Fault::Cancelled);
+            }
+            let Some(frame) = source.frame(time)? else {
+                continue;
+            };
+            let grana_scene::ObjectFrame::Filaments(filaments) = frame.as_ref() else {
+                continue;
+            };
+            let mut kept = Vec::new();
+            for (slot, skeleton) in filaments.skeletons().iter().enumerate() {
+                if source.visible_object(time, slot)? {
+                    kept.push(skeleton.clone());
+                }
+            }
+            if kept.is_empty() {
+                continue;
+            }
+            let path = folder.join(format!("{}-t{time:04}.swc", spec.key()));
+            grana_interop::swc::write(&path, &kept)
+                .map_err(|error| Fault::external(error.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
 fn write_track_exports(
     scene: &Scene,
     sets: &[ObjectSetId],
@@ -1637,7 +1691,7 @@ fn write_track_exports(
                 }
                 grana_scene::TrackExport::Ctc => {
                     let path = folder.join(format!("{}-ctc", spec.key()));
-                    crate::interop::export_ctc(scene, set, &path)?;
+                    crate::interop::export_ctc(scene, set, &path, cancel)?;
                 }
             }
         }

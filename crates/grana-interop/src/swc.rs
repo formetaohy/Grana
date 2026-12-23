@@ -215,6 +215,75 @@ fn number(value: &str, line: usize, name: &str) -> Result<f64, Error> {
     }
 }
 
+pub fn text(skeletons: &[Skeleton]) -> String {
+    let mut out = String::new();
+    let mut next_id = 1u32;
+    for skeleton in skeletons {
+        let nodes = skeleton.nodes();
+        let count = nodes.len();
+        if count == 0 {
+            continue;
+        }
+        let mut adjacency = vec![Vec::<u32>::new(); count];
+        for edge in skeleton.edges() {
+            let a = edge[0];
+            let b = edge[1];
+            if a != b && (a as usize) < count && (b as usize) < count {
+                adjacency[a as usize].push(b);
+                adjacency[b as usize].push(a);
+            }
+        }
+        for neighbours in &mut adjacency {
+            neighbours.sort_unstable();
+            neighbours.dedup();
+        }
+        let mut visited = vec![false; count];
+        for pass in 0..2 {
+            for root in 0..count {
+                if visited[root] {
+                    continue;
+                }
+                if pass == 0 && adjacency[root].len() > 1 {
+                    continue;
+                }
+                visited[root] = true;
+                let root_id = next_id;
+                next_id += 1;
+                let node = nodes[root];
+                out.push_str(&format!(
+                    "{root_id} 3 {:.4} {:.4} {:.4} {:.4} -1\n",
+                    node[0], node[1], node[2], node[3]
+                ));
+                let mut queue = std::collections::VecDeque::from([(root, root_id)]);
+                while let Some((current, current_id)) = queue.pop_front() {
+                    for neighbour in &adjacency[current] {
+                        let child = *neighbour as usize;
+                        if visited[child] {
+                            continue;
+                        }
+                        visited[child] = true;
+                        let child_id = next_id;
+                        next_id += 1;
+                        let node = nodes[child];
+                        out.push_str(&format!(
+                            "{child_id} 3 {:.4} {:.4} {:.4} {:.4} {current_id}\n",
+                            node[0], node[1], node[2], node[3]
+                        ));
+                        queue.push_back((child, child_id));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn write(path: &Path, skeletons: &[Skeleton]) -> Result<(), Error> {
+    grana_file::write(path, text(skeletons).as_bytes()).map_err(|error| Error::Write {
+        detail: format!("`{}`: {error}", path.display()),
+    })
+}
+
 fn invalid(line: usize, detail: &str) -> Error {
     Error::Reconstruction {
         detail: format!("line {line}: {detail}"),
@@ -224,6 +293,32 @@ fn invalid(line: usize, detail: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skeleton_export_orients_forest_and_breaks_cycles() {
+        let fork = Skeleton::new(
+            vec![
+                [0.0, 0.0, 0.0, 0.5],
+                [1.0, 0.0, 0.0, 0.5],
+                [2.0, 1.0, 0.0, 0.4],
+                [2.0, -1.0, 0.0, 0.4],
+            ],
+            vec![[2, 1], [1, 0], [3, 1]],
+        );
+        let cycle = Skeleton::new(
+            vec![
+                [10.0, 0.0, 0.0, 0.5],
+                [11.0, 0.0, 0.0, 0.5],
+                [10.0, 1.0, 0.0, 0.5],
+            ],
+            vec![[0, 1], [1, 2], [2, 0]],
+        );
+        let text = text(&[fork, cycle]);
+        let neuron = Neuron::parse(&text).unwrap();
+        assert_eq!(neuron.nodes(), 7);
+        assert_eq!(neuron.roots().len(), 2);
+        assert!(neuron.length() > 0.0);
+    }
 
     #[test]
     fn swc_tree_measures_length_and_terminal_tips() {

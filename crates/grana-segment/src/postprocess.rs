@@ -21,13 +21,14 @@ pub(crate) fn labels(
     prediction: &Prediction,
     foreground_threshold: f32,
     density_threshold: f32,
+    flow_threshold: f32,
 ) -> Vec<u32> {
     let width = prediction.width;
     let height = prediction.height;
     let area = width * height;
     let probability = &prediction.channels[0];
-    let flow_y = &prediction.channels[1];
-    let flow_x = &prediction.channels[2];
+    let raw_flow_y = &prediction.channels[1];
+    let raw_flow_x = &prediction.channels[2];
     let threshold = logit(foreground_threshold);
     let foreground = probability
         .iter()
@@ -38,6 +39,14 @@ pub(crate) fn labels(
     if foreground.is_empty() {
         return vec![0; area];
     }
+    let mut flow_y = raw_flow_y.clone();
+    let mut flow_x = raw_flow_x.clone();
+    for index in 0..area {
+        if probability[index] <= threshold {
+            flow_y[index] = 0.0;
+            flow_x[index] = 0.0;
+        }
+    }
     let padded_width = width + 2 * PADDING;
     let padded_height = height + 2 * PADDING;
     let padded_area = padded_width * padded_height;
@@ -45,7 +54,7 @@ pub(crate) fn labels(
     let mut target = vec![0u32; foreground.len()];
     let ends = foreground
         .par_iter()
-        .map(|index| trace(*index as usize, width, height, flow_x, flow_y))
+        .map(|index| trace(*index as usize, width, height, &flow_x, &flow_y))
         .collect::<Vec<_>>();
     for (slot, [x, y]) in ends.iter().enumerate() {
         let column = (x.floor() as usize + PADDING).min(padded_width - 1);
@@ -138,8 +147,134 @@ pub(crate) fn labels(
         }
     }
     renumber(&mut labels);
+    remove_bad_flow_masks(&mut labels, width, raw_flow_x, raw_flow_y, flow_threshold);
+    renumber(&mut labels);
     fill_holes(&mut labels, width, height);
     labels
+}
+
+fn remove_bad_flow_masks(
+    labels: &mut [u32],
+    width: usize,
+    flow_x: &[f32],
+    flow_y: &[f32],
+    threshold: f32,
+) {
+    if threshold <= 0.0 {
+        return;
+    }
+    let maximum = labels.iter().copied().max().unwrap_or(0) as usize;
+    if maximum == 0 {
+        return;
+    }
+    let mut pixels = vec![Vec::<usize>::new(); maximum + 1];
+    let mut bounds = vec![(usize::MAX, usize::MAX, 0usize, 0usize); maximum + 1];
+    for (index, label) in labels.iter().enumerate() {
+        if *label == 0 {
+            continue;
+        }
+        pixels[*label as usize].push(index);
+        let x = index % width;
+        let y = index / width;
+        let entry = &mut bounds[*label as usize];
+        entry.0 = entry.0.min(x);
+        entry.1 = entry.1.min(y);
+        entry.2 = entry.2.max(x);
+        entry.3 = entry.3.max(y);
+    }
+    let bad: Vec<bool> = (0..=maximum)
+        .into_par_iter()
+        .map(|label| {
+            if label == 0 || pixels[label].is_empty() {
+                return false;
+            }
+            let (left, top, right, bottom) = bounds[label];
+            flow_mismatch(
+                &pixels[label],
+                [left, top, right, bottom],
+                width,
+                flow_x,
+                flow_y,
+            ) > f64::from(threshold)
+        })
+        .collect();
+    for label in labels.iter_mut() {
+        if *label > 0 && bad[*label as usize] {
+            *label = 0;
+        }
+    }
+}
+
+fn flow_mismatch(
+    pixels: &[usize],
+    bounds: [usize; 4],
+    width: usize,
+    flow_x: &[f32],
+    flow_y: &[f32],
+) -> f64 {
+    let [left, top, right, bottom] = bounds;
+    let pw = right - left + 3;
+    let ph = bottom - top + 3;
+    let mut occupied = vec![false; pw * ph];
+    let mut local = Vec::with_capacity(pixels.len());
+    let mut sum_x = 0.0f64;
+    let mut sum_y = 0.0f64;
+    for index in pixels {
+        let px = index % width - left + 1;
+        let py = index / width - top + 1;
+        occupied[py * pw + px] = true;
+        sum_x += px as f64;
+        sum_y += py as f64;
+        local.push((px, py));
+    }
+    let count = pixels.len();
+    let mx = (sum_x / count as f64).round() as usize;
+    let my = (sum_y / count as f64).round() as usize;
+    let med = if occupied[my * pw + mx] {
+        my * pw + mx
+    } else {
+        local
+            .iter()
+            .map(|(px, py)| {
+                let dx = *px as isize - mx as isize;
+                let dy = *py as isize - my as isize;
+                (dx * dx + dy * dy, py * pw + px)
+            })
+            .min_by_key(|entry| entry.0)
+            .map(|entry| entry.1)
+            .expect("a label holds pixels")
+    };
+    let mut current = vec![0.0f64; pw * ph];
+    let mut next = vec![0.0f64; pw * ph];
+    let iterations = 2 * ((right - left + 1) + (bottom - top + 1) + 2);
+    for _ in 0..iterations {
+        current[med] += 1.0;
+        for &(px, py) in &local {
+            let mut sum = 0.0f64;
+            for dy in -1isize..=1 {
+                for dx in -1isize..=1 {
+                    let ny = (py as isize + dy) as usize;
+                    let nx = (px as isize + dx) as usize;
+                    if occupied[ny * pw + nx] {
+                        sum += current[ny * pw + nx];
+                    }
+                }
+            }
+            next[py * pw + px] = sum / 9.0;
+        }
+        std::mem::swap(&mut current, &mut next);
+    }
+    let mut error = 0.0f64;
+    for &(px, py) in &local {
+        let dy = current[(py + 1) * pw + px] - current[(py - 1) * pw + px];
+        let dx = current[py * pw + px + 1] - current[py * pw + px - 1];
+        let norm = (dy * dy + dx * dx).sqrt() + 1.0e-60;
+        let index = (top + py - 1) * width + (left + px - 1);
+        let fy = dy / norm - f64::from(flow_y[index]) / 5.0;
+        let fx = dx / norm - f64::from(flow_x[index]) / 5.0;
+        error += fy * fy + fx * fx;
+    }
+    error / count as f64
 }
 
 fn logit(probability: f32) -> f32 {
@@ -374,5 +509,35 @@ impl Filler<'_> {
         }
         reachable[cell] = 1;
         queue.push_back(cell);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flow_qc_removes_masks_whose_flow_points_away_from_center() {
+        let width = 30;
+        let height = 30;
+        let area = width * height;
+        let mut flow_x = vec![0.0f32; area];
+        let mut flow_y = vec![0.0f32; area];
+        for y in 0..height {
+            for x in 0..width {
+                flow_x[y * width + x] = (x as f32 - 14.5) * 5.0;
+                flow_y[y * width + x] = (y as f32 - 14.5) * 5.0;
+            }
+        }
+        let mut labels = vec![0u32; area];
+        for y in 10..20 {
+            for x in 10..20 {
+                labels[y * width + x] = 1;
+            }
+        }
+        let before = labels.iter().filter(|value| **value == 1).count();
+        assert_eq!(before, 100);
+        remove_bad_flow_masks(&mut labels, width, &flow_x, &flow_y, 0.4);
+        assert_eq!(labels.iter().filter(|value| **value == 1).count(), 0);
     }
 }

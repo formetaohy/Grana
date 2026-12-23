@@ -302,6 +302,13 @@ impl ColorModel {
         }
     }
 
+    pub(crate) fn label_color_table(&self) -> Option<ColorTable> {
+        match self {
+            Self::Palette { color_map } if color_map.monotonic_gray() => None,
+            _ => self.color_table(),
+        }
+    }
+
     pub(crate) fn converts(&self) -> bool {
         matches!(self, Self::Cmyk | Self::YCbCr { .. } | Self::Lab(_))
     }
@@ -466,6 +473,13 @@ impl ColorMap {
 
     fn color_table(&self) -> ColorTable {
         ColorTable::new(self.entries.clone())
+    }
+
+    fn monotonic_gray(&self) -> bool {
+        self.entries
+            .iter()
+            .all(|entry| entry[0] == entry[1] && entry[1] == entry[2])
+            && self.entries.windows(2).all(|pair| pair[1][0] >= pair[0][0])
     }
 }
 

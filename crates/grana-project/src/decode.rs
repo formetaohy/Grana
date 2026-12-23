@@ -2856,6 +2856,33 @@ impl Decode for SurfaceSet {
             }
             _ => return Err(FAULT_TAG),
         };
+        let set = match reader.u8()? {
+            0 => set,
+            1 => {
+                let label_level = reader.count(1)?;
+                let label_origin = [reader.u32()?, reader.u32()?, reader.u32()?];
+                let label_extent = [reader.u32()?, reader.u32()?, reader.u32()?];
+                let slots = reader.u32()?;
+                if slots as usize != set.objects().len() {
+                    return Err(FAULT_SHAPE);
+                }
+                let count = reader.count(16)?;
+                let mut runs = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    runs.push([reader.u32()?, reader.u32()?, reader.u32()?, reader.u32()?]);
+                }
+                let labels = grana_object::VoxelLabels::from_parts(
+                    label_level,
+                    label_origin,
+                    label_extent,
+                    slots,
+                    runs,
+                )
+                .ok_or(FAULT_VALUE)?;
+                set.with_label_map(std::sync::Arc::new(labels))
+            }
+            _ => return Err(FAULT_TAG),
+        };
         Ok(set)
     }
 }

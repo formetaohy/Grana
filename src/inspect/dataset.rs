@@ -89,8 +89,9 @@ pub(super) fn image_summary(output: &mut String, image: &Image) {
         true => format!(", dt {}", number(pyramid.frame_interval())),
         false => String::new(),
     };
+    let calibration = pyramid.calibration();
     output.push_str(&format!(
-        "  volume {}x{}x{} voxels, {}, spacing {}x{}x{}, levels {}/{}\n",
+        "  volume {}x{}x{} voxels, {}, spacing {}x{}x{}, {} calibration, levels {}/{}\n",
         extent.x(),
         extent.y(),
         extent.z(),
@@ -98,9 +99,15 @@ pub(super) fn image_summary(output: &mut String, image: &Image) {
         number(spacing.x()),
         number(spacing.y()),
         number(spacing.z()),
+        grana_format::zarr::calibration_name(calibration),
         pyramid.level_count(),
         pyramid.stored(),
     ));
+    if calibration == grana_core::Calibration::Assumed && extent.z() > 1 {
+        output.push_str(
+            "  hint z spacing is assumed from xy; pass --spacing X,Y,Z with the recorded axial step\n",
+        );
+    }
     let orientations = pyramid.orientations();
     if orientations.iter().any(Option::is_some) {
         let label = |orientation: Option<grana_core::Orientation>| {

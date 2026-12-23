@@ -393,6 +393,7 @@ enum ObjectCell {
     Frame,
     Time,
     Object,
+    Label,
     Track,
     Measure(Measurement),
     Relation { index: usize, field: RelationField },
@@ -412,6 +413,7 @@ impl ObjectCell {
             Self::Frame => Column::new("frame", "frame", Unit::Count, 0),
             Self::Time => Column::new("time", "time_s", Unit::Second, 3),
             Self::Object => Column::new("object", "object", Unit::Count, 0),
+            Self::Label => Column::new("label", "label", Unit::Count, 0),
             Self::Track => Column::new("track", "track", Unit::Count, 0),
             Self::Measure(measurement) => measurement.column(channels, keys).with_unit(space),
             Self::Relation { index, field } => {
@@ -442,6 +444,7 @@ impl ObjectCell {
             Self::Frame => f64::from(frame.time() + 1),
             Self::Time => f64::from(frame.time()) * f64::from(frame_interval),
             Self::Object => f64::from(id.raw()),
+            Self::Label => (object + 1) as f64,
             Self::Track => tracks
                 .and_then(|set| set.track_at(frame.time(), id))
                 .map_or(0.0, |track| f64::from(track.raw())),
@@ -2028,6 +2031,7 @@ fn object_table(
         ObjectCell::Frame,
         ObjectCell::Time,
         ObjectCell::Object,
+        ObjectCell::Label,
         ObjectCell::Track,
     ];
     cells.extend(

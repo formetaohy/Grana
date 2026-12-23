@@ -61,9 +61,12 @@ impl Attention {
         let query = part(0);
         let key = part(1);
         let value = part(2);
-        let scores = (query.clone() * (HEAD_DIM as f32).powf(-0.5)).matmul(key.permute([0, 2, 1]))
+        let heads = batch * HEADS;
+        let scores = (query.clone() * (HEAD_DIM as f32).powf(-0.5)).matmul(key.permute([0, 2, 1]));
+        let scores = (scores.reshape([heads, TOKENS, TOKENS, TOKENS, TOKENS])
             + self.relative_height(&query, batch)
-            + self.relative_width(&query, batch);
+            + self.relative_width(&query, batch))
+        .reshape([heads, TOKENS * TOKENS, TOKENS * TOKENS]);
         let attended = softmax(scores, 2).matmul(value);
         let merged = attended
             .reshape([batch, HEADS, height, width, HEAD_DIM])
@@ -74,54 +77,34 @@ impl Attention {
             .reshape([batch, height, width, DIMENSION])
     }
 
-    fn relative_height(&self, query: &Tensor<3>, batch: usize) -> Tensor<3> {
+    fn relative_height(&self, query: &Tensor<3>, batch: usize) -> Tensor<5> {
         let heads = batch * HEADS;
         let grid = query.clone().reshape([heads, TOKENS, TOKENS, HEAD_DIM]);
-        let mut rows = Vec::with_capacity(TOKENS);
-        for axis in 0..TOKENS {
-            let plane = grid
-                .clone()
-                .narrow(1, axis, 1)
-                .reshape([heads, TOKENS, HEAD_DIM]);
-            let gathered = self
-                .relative_h
-                .clone()
-                .narrow(0, axis, 1)
-                .reshape([TOKENS, HEAD_DIM]);
-            let product = plane.matmul(gathered.permute([1, 0]).expand([heads, HEAD_DIM, TOKENS]));
-            rows.push(product.reshape([heads, 1, TOKENS, TOKENS]));
-        }
-        Tensor::cat(rows, 1)
+        let table = self
+            .relative_h
+            .clone()
+            .permute([0, 2, 1])
+            .reshape([1, TOKENS, HEAD_DIM, TOKENS])
+            .expand([heads, TOKENS, HEAD_DIM, TOKENS]);
+        grid.matmul(table)
             .reshape([heads, TOKENS, TOKENS, TOKENS, 1])
-            .expand([heads, TOKENS, TOKENS, TOKENS, TOKENS])
-            .reshape([heads, TOKENS * TOKENS, TOKENS * TOKENS])
     }
 
-    fn relative_width(&self, query: &Tensor<3>, batch: usize) -> Tensor<3> {
+    fn relative_width(&self, query: &Tensor<3>, batch: usize) -> Tensor<5> {
         let heads = batch * HEADS;
         let grid = query
             .clone()
             .reshape([heads, TOKENS, TOKENS, HEAD_DIM])
             .permute([0, 2, 1, 3]);
-        let mut rows = Vec::with_capacity(TOKENS);
-        for axis in 0..TOKENS {
-            let plane = grid
-                .clone()
-                .narrow(1, axis, 1)
-                .reshape([heads, TOKENS, HEAD_DIM]);
-            let gathered = self
-                .relative_w
-                .clone()
-                .narrow(0, axis, 1)
-                .reshape([TOKENS, HEAD_DIM]);
-            let product = plane.matmul(gathered.permute([1, 0]).expand([heads, HEAD_DIM, TOKENS]));
-            rows.push(product.reshape([heads, 1, TOKENS, TOKENS]));
-        }
-        Tensor::cat(rows, 1)
+        let table = self
+            .relative_w
+            .clone()
+            .permute([0, 2, 1])
+            .reshape([1, TOKENS, HEAD_DIM, TOKENS])
+            .expand([heads, TOKENS, HEAD_DIM, TOKENS]);
+        grid.matmul(table)
             .permute([0, 2, 1, 3])
             .reshape([heads, TOKENS, TOKENS, 1, TOKENS])
-            .expand([heads, TOKENS, TOKENS, TOKENS, TOKENS])
-            .reshape([heads, TOKENS * TOKENS, TOKENS * TOKENS])
     }
 }
 

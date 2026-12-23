@@ -380,7 +380,7 @@ impl Graph {
         }
         let vertices = Vec::new();
         let mut indices = Vec::new();
-        let skeleton = centreline(&shaped);
+        let skeleton = centreline(&paths, &shaped, self.nodes.len());
         let measures = skeleton.measures();
         let (length, diameter) = (measures.length(), measures.diameter());
         if diameter < f64::from(min_diameter) || diameter > f64::from(max_diameter) {
@@ -469,21 +469,44 @@ impl Graph {
     }
 }
 
-fn centreline(paths: &[Vec<Point>]) -> Skeleton {
+fn centreline(paths: &[Vec<u32>], shaped: &[Vec<Point>], node_count: usize) -> Skeleton {
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
-    for path in paths {
-        let base = nodes.len() as u32;
-        for (index, point) in path.iter().enumerate() {
-            nodes.push([
-                point.position[0],
-                point.position[1],
-                point.position[2],
-                point.radius,
-            ]);
-            if index > 0 {
-                edges.push([base + index as u32 - 1, base + index as u32]);
+    let mut shared = vec![u32::MAX; node_count];
+    for (originals, points) in paths.iter().zip(shaped) {
+        let mut chain = Vec::with_capacity(points.len());
+        for (index, point) in points.iter().enumerate() {
+            let endpoint = if index == 0 {
+                Some(originals[0])
+            } else if index + 1 == points.len() {
+                Some(originals[originals.len() - 1])
+            } else {
+                None
+            };
+            let node = match endpoint {
+                Some(original) if shared[original as usize] != u32::MAX => {
+                    shared[original as usize]
+                }
+                _ => {
+                    let node = nodes.len() as u32;
+                    nodes.push([
+                        point.position[0],
+                        point.position[1],
+                        point.position[2],
+                        point.radius,
+                    ]);
+                    if let Some(original) = endpoint {
+                        shared[original as usize] = node;
+                    }
+                    node
+                }
+            };
+            if let Some(&previous) = chain.last()
+                && previous != node
+            {
+                edges.push([previous, node]);
             }
+            chain.push(node);
         }
     }
     Skeleton::new(nodes, edges)

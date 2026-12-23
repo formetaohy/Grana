@@ -91,7 +91,7 @@ pub(super) fn mask(request: MaskRequest<'_>) {
     let noise = rank(&absolute, total / 2, spread, HISTOGRAM_BINS) * 1.4826;
     let signal = rank(
         &histogram,
-        (total as f64 * 0.995) as u64,
+        (total as f64 * 0.999) as u64,
         maximum,
         HISTOGRAM_BINS,
     );

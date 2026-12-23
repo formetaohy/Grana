@@ -25,6 +25,7 @@ mod spot_page;
 mod surface;
 mod sweep;
 mod track;
+mod voxel_labels;
 mod weight;
 
 pub use algorithm::Algorithm;
@@ -67,4 +68,5 @@ pub use track::{
     Link, LinkConfidence, SolvedConfidence, Track, TrackDetection, TrackLink, TrackNode, TrackSet,
     TrackStatistics, grouped_tracks,
 };
+pub use voxel_labels::VoxelLabels;
 pub use weight::{SpotWeight, SpotWeightSampler};

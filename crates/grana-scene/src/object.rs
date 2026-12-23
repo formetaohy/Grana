@@ -391,7 +391,7 @@ impl ObjectKind {
         let (voxels, thickness, division) = match self {
             Self::Spots => (SPOT_STEP, SPOT_THICKNESS, true),
             Self::Surfaces | Self::Cells => (SURFACE_STEP, SURFACE_THICKNESS, true),
-            Self::Filaments => (FILAMENT_STEP, FILAMENT_THICKNESS, true),
+            Self::Filaments => (FILAMENT_STEP, FILAMENT_THICKNESS, false),
             Self::Spines => (SPINE_STEP, SPINE_THICKNESS, false),
         };
         let step = Reach::voxels(spacing, voxels);
@@ -593,6 +593,14 @@ impl ObjectFrame {
 
     pub fn source(&self, object: usize) -> Option<u32> {
         self.sources().get(object).copied()
+    }
+
+    pub fn label_map(&self) -> Option<&std::sync::Arc<grana_object::VoxelLabels>> {
+        match self {
+            Self::Surfaces(set) => set.label_map(),
+            Self::Cells(set) => set.bodies().label_map(),
+            Self::Spots(_) | Self::Filaments(_) | Self::Spines(_) => None,
+        }
     }
 
     pub fn id_of(&self, object: usize) -> Option<ObjectId> {

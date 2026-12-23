@@ -24,6 +24,7 @@ pub struct CtcEvaluation {
     pub truth_edges: u64,
     pub predicted_edges: u64,
     pub matched_nodes: u64,
+    pub matched_pred: u64,
     pub fp_nodes: u64,
     pub fn_nodes: u64,
     pub ns_nodes: u64,
@@ -68,6 +69,7 @@ impl Graph {
         }
         let mut nodes = HashMap::new();
         let mut keys = Vec::new();
+        let mut node_track = Vec::new();
         let mut by_id = HashMap::new();
         for row in rows {
             if row.id == 0 {
@@ -93,6 +95,7 @@ impl Graph {
                 nodes.entry(key).or_insert_with(|| {
                     let index = keys.len();
                     keys.push(key);
+                    node_track.push(row.id);
                     index
                 });
             }
@@ -129,16 +132,10 @@ impl Graph {
                 edges.insert((source, target));
             }
         }
-        let mut out_degree = vec![0usize; keys.len()];
-        let mut in_degree = vec![0usize; keys.len()];
-        for &(source, target) in &edges {
-            out_degree[source] += 1;
-            in_degree[target] += 1;
-        }
         let intertrack = edges
             .iter()
             .copied()
-            .filter(|(source, target)| out_degree[*source] >= 2 || in_degree[*target] >= 2)
+            .filter(|(source, target)| node_track[*source] != node_track[*target])
             .collect();
         Ok(Self {
             nodes,
@@ -470,7 +467,11 @@ fn resolve_truth(path: &Path) -> Result<(PathBuf, Option<PathBuf>), Error> {
     Ok((path.to_path_buf(), None))
 }
 
-pub fn evaluate(prediction: &Path, truth: &Path) -> Result<CtcEvaluation, Error> {
+pub fn evaluate(
+    prediction: &Path,
+    truth: &Path,
+    penalize_extra: bool,
+) -> Result<CtcEvaluation, Error> {
     let (truth_dir, seg_dir) = resolve_truth(truth)?;
     let predicted = load_sequence(prediction, &["res_track.txt"], &["mask"])?;
     let expected = load_sequence(
@@ -549,8 +550,9 @@ pub fn evaluate(prediction: &Path, truth: &Path) -> Result<CtcEvaluation, Error>
         + EC_WEIGHT * ws_edges as f64;
     let aogm0 = FN_WEIGHT * truth_nodes as f64 + EA_WEIGHT * truth_edges as f64;
     let tra = normalize(aogm, aogm0);
+    let fp_weight = if penalize_extra { FP_WEIGHT } else { 0.0 };
     let aogmd =
-        NS_WEIGHT * ns_nodes as f64 + FN_WEIGHT * fn_nodes as f64 + FP_WEIGHT * fp_nodes as f64;
+        NS_WEIGHT * ns_nodes as f64 + FN_WEIGHT * fn_nodes as f64 + fp_weight * fp_nodes as f64;
     let aogmd0 = FN_WEIGHT * truth_nodes as f64;
     let det = normalize(aogmd, aogmd0);
     Ok(CtcEvaluation {
@@ -565,6 +567,7 @@ pub fn evaluate(prediction: &Path, truth: &Path) -> Result<CtcEvaluation, Error>
         truth_edges,
         predicted_edges,
         matched_nodes: matching.matched_gt,
+        matched_pred: matching.matched_pred,
         fp_nodes,
         fn_nodes,
         ns_nodes,
@@ -763,41 +766,50 @@ fn accumulate_seg(
     Ok(())
 }
 
+fn prediction_slice<'a>(
+    mask: Option<&'a Mask>,
+    slice: Option<u32>,
+    frame: u32,
+) -> Result<Option<std::borrow::Cow<'a, Mask>>, Error> {
+    match (mask, slice) {
+        (Some(mask), Some(slice)) => {
+            if mask.depth() == 1 {
+                if slice != 0 {
+                    return Err(Error::Invalid {
+                        detail: format!(
+                            "the SEG slice {slice} of frame {frame} has no plane in the prediction"
+                        ),
+                    });
+                }
+                Ok(Some(std::borrow::Cow::Borrowed(mask)))
+            } else if slice < mask.depth() {
+                Ok(Some(std::borrow::Cow::Owned(mask.plane(slice))))
+            } else {
+                Err(Error::Invalid {
+                    detail: format!(
+                        "the SEG slice {slice} of frame {frame} lies beyond the prediction depth {}",
+                        mask.depth()
+                    ),
+                })
+            }
+        }
+        (Some(mask), None) => Ok(Some(std::borrow::Cow::Borrowed(mask))),
+        (None, _) => Ok(None),
+    }
+}
+
 fn evaluate_seg(predicted: &Sequence, seg_dir: &Path) -> Result<(f64, u64), Error> {
     let annotations = open_seg_annotated(seg_dir, &["man_seg", "seg", "mask"])?;
     let mut sum = 0.0;
     let mut count = 0u64;
-    for annotation in annotations {
-        let reference = mask::open_single(&annotation.path)?;
-        let frame = predicted.frames.get(annotation.frame)?;
-        let prepared = match (frame, annotation.slice) {
-            (Some(mask), Some(slice)) => {
-                if mask.depth() == 1 {
-                    if slice != 0 {
-                        return Err(Error::Invalid {
-                            detail: format!(
-                                "the SEG slice {slice} of frame {} has no plane in the prediction",
-                                annotation.frame
-                            ),
-                        });
-                    }
-                    Some(mask)
-                } else if slice < mask.depth() {
-                    Some(mask.plane(slice))
-                } else {
-                    return Err(Error::Invalid {
-                        detail: format!(
-                            "the SEG slice {slice} of frame {} lies beyond the prediction depth {}",
-                            annotation.frame,
-                            mask.depth()
-                        ),
-                    });
-                }
-            }
-            (Some(mask), None) => Some(mask),
-            (None, _) => None,
-        };
-        accumulate_seg(&reference, prepared.as_ref(), &mut sum, &mut count)?;
+    for group in annotations.chunk_by(|left, right| left.frame == right.frame) {
+        let frame_index = group[0].frame;
+        let frame = predicted.frames.get(frame_index)?;
+        for annotation in group {
+            let reference = mask::open_single(&annotation.path)?;
+            let prepared = prediction_slice(frame.as_ref(), annotation.slice, frame_index)?;
+            accumulate_seg(&reference, prepared.as_deref(), &mut sum, &mut count)?;
+        }
     }
     Ok(match count {
         0 => (1.0, 0),
@@ -811,55 +823,135 @@ fn evaluate_seg_from_tracking(
 ) -> Result<(f64, u64), Error> {
     let mut sum = 0.0;
     let mut count = 0u64;
-    let mut frames: HashSet<u32> = HashSet::new();
-    frames.extend(expected.frames.frames());
-    for frame in frames {
+    for frame in expected.frames.frames() {
         let reference = expected.frames.get(frame)?;
-        let prediction = predicted.frames.get(frame)?;
-        let (Some(reference), Some(prediction)) = (reference, prediction) else {
+        let Some(reference) = reference else {
             continue;
         };
-        if reference.extent() != prediction.extent() {
-            return Err(Error::Invalid {
-                detail: format!(
-                    "frame {frame} has extent {:?} in the truth and {:?} in the prediction",
-                    reference.extent(),
-                    prediction.extent()
-                ),
-            });
-        }
-        let reference_areas = reference.areas();
-        let predicted_areas = prediction.areas();
-        let mut overlaps: HashMap<(u32, u32), u64> = HashMap::new();
-        for (&truth, &value) in reference.labels().iter().zip(prediction.labels()) {
-            if truth != 0 && value != 0 {
-                *overlaps.entry((truth, value)).or_insert(0) += 1;
-            }
-        }
-        let mut best: HashMap<u32, (u32, u64)> = HashMap::new();
-        for ((truth, value), intersection) in overlaps {
-            let area = reference_areas[&truth] as f64;
-            if intersection as f64 > 0.5 * area {
-                best.entry(truth)
-                    .and_modify(|held| {
-                        if intersection > held.1 {
-                            *held = (value, intersection);
-                        }
-                    })
-                    .or_insert((value, intersection));
-            }
-        }
-        for (truth, area) in &reference_areas {
-            count += 1;
-            if let Some((value, intersection)) = best.get(truth) {
-                let predicted_area = predicted_areas[value] as f64;
-                let union = *area as f64 + predicted_area - *intersection as f64;
-                sum += *intersection as f64 / union;
-            }
-        }
+        let prediction = predicted.frames.get(frame)?;
+        accumulate_seg(&reference, prediction.as_ref(), &mut sum, &mut count)?;
     }
     Ok(match count {
         0 => (1.0, 0),
         count => (sum / count as f64, count),
     })
+}
+
+pub struct SegEvaluation {
+    pub seg: f64,
+    pub seg_objects: u64,
+    pub annotations: u64,
+    pub frames: u64,
+}
+
+enum SegSource {
+    Frames(Frames),
+    List(Vec<Mask>),
+}
+
+impl SegSource {
+    fn open(path: &Path, label: Option<&str>) -> Result<Self, Error> {
+        if path.is_dir()
+            && !["zarr.json", ".zgroup"]
+                .iter()
+                .any(|name| path.join(name).is_file())
+        {
+            let prefixed = std::fs::read_dir(path)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .any(|entry| {
+                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                    name.starts_with("mask") || name.starts_with("man_track")
+                });
+            if prefixed {
+                return Ok(Self::Frames(Frames::open(path, &["mask", "man_track"])?));
+            }
+        }
+        Ok(Self::List(mask::open(path, label)?))
+    }
+
+    fn get(&self, frame: u32) -> Result<Option<Mask>, Error> {
+        match self {
+            Self::Frames(frames) => frames.get(frame),
+            Self::List(masks) => Ok(masks.get(frame as usize).cloned()),
+        }
+    }
+}
+
+pub fn evaluate_seg_only(
+    prediction: &Path,
+    truth: &Path,
+    label: Option<&str>,
+) -> Result<SegEvaluation, Error> {
+    let seg_dir = if truth.join("SEG").is_dir() {
+        truth.join("SEG")
+    } else {
+        truth.to_path_buf()
+    };
+    let annotations = open_seg_annotated(&seg_dir, &["man_seg", "seg", "mask", "man_track"])?;
+    let source = SegSource::open(prediction, label)?;
+    let mut sum = 0.0;
+    let mut count = 0u64;
+    let mut frames = std::collections::BTreeSet::new();
+    for group in annotations.chunk_by(|left, right| left.frame == right.frame) {
+        let frame_index = group[0].frame;
+        frames.insert(frame_index);
+        let predicted = source.get(frame_index)?;
+        for annotation in group {
+            let reference = mask::open_single(&annotation.path)?;
+            let prepared = prediction_slice(predicted.as_ref(), annotation.slice, frame_index)?;
+            accumulate_seg(&reference, prepared.as_deref(), &mut sum, &mut count)?;
+        }
+    }
+    let annotations = annotations.len() as u64;
+    let seg = match count {
+        0 => 1.0,
+        count => sum / count as f64,
+    };
+    Ok(SegEvaluation {
+        seg,
+        seg_objects: count,
+        annotations,
+        frames: frames.len() as u64,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_daughter_parent_link_is_an_intertrack_edge() {
+        let rows = [
+            TrackRow {
+                id: 1,
+                start: 0,
+                end: 0,
+                parent: 0,
+            },
+            TrackRow {
+                id: 2,
+                start: 1,
+                end: 1,
+                parent: 1,
+            },
+            TrackRow {
+                id: 3,
+                start: 2,
+                end: 3,
+                parent: 0,
+            },
+        ];
+        let graph = Graph::build(&rows).unwrap();
+        assert_eq!(graph.edges.len(), 2);
+        assert_eq!(graph.intertrack.len(), 1);
+        let cross = nodes_index(&graph, (0, 1), (1, 2));
+        assert!(graph.intertrack.contains(&cross));
+    }
+
+    fn nodes_index(graph: &Graph, a: (u32, u32), b: (u32, u32)) -> (usize, usize) {
+        (graph.nodes[&a], graph.nodes[&b])
+    }
 }

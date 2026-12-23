@@ -4,7 +4,7 @@ use std::sync::Arc;
 use grana_base::fault::Fault;
 use grana_base::sync::{Cancel, Mutex};
 use grana_core::{Calibration, Level};
-use grana_object::{LabelRaster, Shape};
+use grana_object::{LabelRaster, Shape, VoxelLabels};
 use grana_scene::{ObjectSetId, ObjectSource, Scene};
 
 const CACHED_FRAMES: usize = 4;
@@ -193,7 +193,8 @@ impl Job {
 
 struct FrameShape {
     shape: Shape,
-    visible: Vec<bool>,
+    labels: Option<Arc<VoxelLabels>>,
+    assign: Vec<u32>,
 }
 
 pub struct Labeling {
@@ -248,14 +249,20 @@ impl Labeling {
         data: &mut [u32],
     ) -> Result<(), Fault> {
         let held = self.frame(time)?;
-        let level = self.levels.get(level).copied().ok_or(Fault::LabelLevel)?;
-        let raster = LabelRaster::new(&held.shape, level);
-        let rendered = raster.render_visible(
-            Some(&held.visible),
-            origin[0]..origin[0] + extent[0],
-            origin[1]..origin[1] + extent[1],
-            origin[2]..origin[2] + extent[2],
-        );
+        let info = self.levels.get(level).copied().ok_or(Fault::LabelLevel)?;
+        let rendered = match &held.labels {
+            Some(labels) if labels.level() == level => labels.render(origin, extent, &held.assign),
+            _ => {
+                let raster = LabelRaster::new(&held.shape, info);
+                raster.render_visible_with(
+                    None,
+                    &|slot| held.assign[slot],
+                    origin[0]..origin[0] + extent[0],
+                    origin[1]..origin[1] + extent[1],
+                    origin[2]..origin[2] + extent[2],
+                )
+            }
+        };
         data.copy_from_slice(&rendered);
         Ok(())
     }
@@ -272,11 +279,25 @@ impl Labeling {
         let visible = (0..frame.object_count())
             .map(|index| self.source.visible_object(time, index))
             .collect::<Result<Vec<_>, grana_base::fault::Fault>>()?;
+        let assign = visible
+            .iter()
+            .enumerate()
+            .map(|(slot, kept)| {
+                if *kept {
+                    u32::try_from(slot + 1).expect("a label index fits u32")
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let labels = frame.label_map().cloned();
+        let shape = frame
+            .shape()
+            .map_err(|error| Fault::external(error.to_string()))?;
         let held = Arc::new(FrameShape {
-            shape: frame
-                .shape()
-                .map_err(|error| Fault::external(error.to_string()))?,
-            visible,
+            shape,
+            labels,
+            assign,
         });
         if frames.len() == CACHED_FRAMES {
             frames.remove(0);

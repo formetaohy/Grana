@@ -721,8 +721,13 @@ fn walk(
             datasets.extend(entries_of(&path, &group_of(root, &entry.path())));
             continue;
         }
+        let name = entry.file_name().to_string_lossy().into_owned();
         let directory = entry.file_type().is_ok_and(|kind| kind.is_dir())
-            && !entry.file_name().to_string_lossy().starts_with('.');
+            && !name.starts_with('.')
+            && name != "__MACOSX"
+            && !name.ends_with("_GT")
+            && !name.ends_with("_ST")
+            && !name.ends_with("_ERR_SEG");
         if directory {
             if stitch.is_some() {
                 match tiles_of(&path) {

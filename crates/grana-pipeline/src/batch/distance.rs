@@ -16,6 +16,7 @@ pub(super) fn write(
     channels: &Channels,
     folder: &Path,
     cancel: &Cancel,
+    specs: &[grana_protocol::DistanceProfileSpec],
 ) -> Result<Vec<Page>, Fault> {
     let mut pages = Vec::new();
     let names = scene
@@ -36,6 +37,7 @@ pub(super) fn write(
                     | ObjectKind::Filaments
                     | ObjectKind::Cells
             ) && set.detected() > 0
+                && specs.iter().any(|spec| spec.set() == set.key().as_str())
                 && (0..scene.frame_count()).any(|time| set.object_count(time) > 0)
         })
         .map(|set| {

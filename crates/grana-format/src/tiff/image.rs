@@ -376,7 +376,7 @@ impl Image {
             {
                 Some((_, table)) => Some(table.clone()),
                 None => match levels[0].planes.chunky() {
-                    true => page.color.color_table(),
+                    true => page.color.label_color_table(),
                     false => {
                         let raster = levels[0].planes.index(0, index, 0);
                         let slot = levels[0].slots[raster];
@@ -384,7 +384,7 @@ impl Image {
                             .file(slot.file)
                             .page(slot.page, 0)?
                             .color
-                            .color_table()
+                            .label_color_table()
                     }
                 },
             };

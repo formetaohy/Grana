@@ -418,6 +418,7 @@ impl Protocol {
                         .iter()
                         .map(|export| crate::TrackExportSpec::of(*export))
                         .collect(),
+                    export_swc: false,
                     spatial: set.spatialdata(),
                 })
             })

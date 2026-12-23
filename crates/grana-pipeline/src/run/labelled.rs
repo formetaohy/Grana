@@ -92,7 +92,9 @@ pub(super) fn surfaces(
     let channels = reader.pyramid().channel_count();
     let info = reader.pyramid().level(level);
     let warps = drifts.warps(time, channels);
-    let mut builder = Surfaces::new(level, info, &reader.no_data());
+    let mut builder = Surfaces {
+        builder: LabelBuilder::new(level, info, &reader.no_data()),
+    };
     let halo = trace_halo();
     let mut z = 0u32;
     while z < depth {

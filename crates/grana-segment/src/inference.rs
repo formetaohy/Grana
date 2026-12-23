@@ -23,7 +23,7 @@ const CHANNELS: usize = 3;
 const OUTPUT_TO_CHANNEL: [usize; CHANNELS] = [1, 2, 0];
 const PREDICTION_BYTES_PER_VOXEL: u64 = (CHANNELS * size_of::<f32>()) as u64;
 const PREDICTION_BUDGET: u64 = 2 << 30;
-const BATCH: usize = 4;
+const BATCH: usize = 16;
 
 pub struct VolumeInput<'a> {
     pub planes: &'a [Vec<f32>],
@@ -178,6 +178,7 @@ impl Segmenter {
                 &prediction,
                 self.settings.foreground_threshold(),
                 self.settings.density_threshold(),
+                self.settings.flow_threshold(),
             );
             let label_ms = millis(labels_started);
             let local = plane_labels.iter().copied().max().unwrap_or(0);
@@ -206,13 +207,7 @@ impl Segmenter {
             }
         }
         if depth > 1 {
-            crate::stitch::link(
-                &mut labels,
-                width as usize,
-                height as usize,
-                depth as usize,
-                spacing,
-            );
+            crate::stitch::link(&mut labels, width as usize, height as usize, depth as usize);
         }
         let mut volume = Volume::new(width, height, depth, labels);
         let mut measure = spacing[0] * spacing[1] * spacing[2];
@@ -251,7 +246,9 @@ impl Segmenter {
         let mut sums = vec![[0f32; CHANNELS]; padded_width * padded_height];
         let mut weights = vec![0f32; padded_width * padded_height];
         let device = self.resident.model.device().clone();
-        for chunk in origins.chunks(BATCH) {
+        let batches = origins.len().div_ceil(BATCH).max(1);
+        let batch_size = origins.len().div_ceil(batches).max(1);
+        for chunk in origins.chunks(batch_size) {
             if cancel.cancelled() {
                 return Err(Error::Cancelled);
             }

@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod bdv;
+pub mod bmp;
 pub mod codecs;
 pub mod core;
 pub mod czi;

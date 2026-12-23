@@ -1,4 +1,5 @@
 use grana_base::sync::Cancel;
+use std::path::PathBuf;
 
 use crate::channels::Channels;
 use grana_analysis::{LabelBuilder, LabelSlab, trace_halo};
@@ -14,10 +15,10 @@ const TILE_Y: u32 = 128;
 const TILE_Z: u32 = 32;
 
 pub struct ImportRequest {
-    channel: usize,
-    label: String,
-    drifts: Drifts,
-    ids: ObjectIdSource,
+    pub(super) channel: usize,
+    pub(super) label: String,
+    pub(super) drifts: Drifts,
+    pub(super) ids: ObjectIdSource,
 }
 
 impl ImportRequest {
@@ -45,11 +46,15 @@ pub fn import(
     let labels = reader
         .labels()
         .map_err(|error| Fault::external(String::from(error)))?;
-    let label = labels
-        .get(&request.label)
-        .ok_or_else(|| Fault::NoLabelImage {
+    let Some(label) = labels.get(&request.label) else {
+        let candidate = PathBuf::from(&request.label);
+        if candidate.exists() {
+            return super::label_file::import(reader, &candidate, &request, cancel, sink);
+        }
+        return Err(Fault::NoLabelImage {
             name: request.label.clone(),
-        })?;
+        });
+    };
     let pyramid = reader.pyramid();
     let (label_level, image_level) = match_levels(pyramid, label)?;
     let info = pyramid.level(image_level);
@@ -84,7 +89,10 @@ pub fn import(
             .basis()
             .untransform(warp.translation())
             .map(|value| value.round() as i64);
-        let mut builder = LabelBuilder::membrane(image_level, info, &reader.no_data());
+        let mut builder = LabelBuilder::new(image_level, info, &reader.no_data());
+        let volume_size = u64::from(limits[0]) * u64::from(limits[1]) * u64::from(limits[2]);
+        let mut full_labels =
+            vec![0u32; usize::try_from(volume_size).map_err(|_| Fault::Cancelled)?];
         let halo = trace_halo();
         for (origin, core) in &cores {
             if cancel.cancelled() {
@@ -133,6 +141,22 @@ pub fn import(
                 span,
                 |cell| (0..3).any(|axis| cell[axis] >= limits[axis]),
             );
+            let full_width = limits[0] as usize;
+            let full_height = limits[1] as usize;
+            let span_width = span[0] as usize;
+            let span_height = span[1] as usize;
+            for z in 0..core[2] as usize {
+                let source_z = (z + shift[2] as usize) * span_height;
+                let target_z = (origin[2] as usize + z) * full_height;
+                for y in 0..core[1] as usize {
+                    let source_row =
+                        (source_z + y + shift[1] as usize) * span_width + shift[0] as usize;
+                    let target_row =
+                        (target_z + y + origin[1] as usize) * full_width + origin[0] as usize;
+                    full_labels[target_row..target_row + core[0] as usize]
+                        .copy_from_slice(&data[source_row..source_row + core[0] as usize]);
+                }
+            }
             builder.push(LabelSlab {
                 origin: [window[0][0], window[1][0], window[2][0]],
                 shift,
@@ -146,6 +170,20 @@ pub fn import(
             sink(Event::Progress { time, done, total });
         }
         if let Some(set) = builder.finish() {
+            let maximum = full_labels.iter().copied().max().unwrap_or(0) as usize;
+            let mut slot_of = vec![0u32; maximum + 1];
+            for (slot, source) in set.sources().iter().enumerate() {
+                slot_of[*source as usize] = (slot + 1) as u32;
+            }
+            let map = grana_object::VoxelLabels::from_labels(
+                set.level(),
+                [0, 0, 0],
+                limits,
+                &full_labels,
+                set.object_count() as u32,
+                &slot_of,
+            );
+            let set = set.with_label_map(std::sync::Arc::new(map));
             sink(Event::Frame {
                 time,
                 frame: ObjectFrame::Surfaces(set).committed(&request.ids),

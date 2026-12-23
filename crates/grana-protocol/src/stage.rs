@@ -478,7 +478,10 @@ impl Protocol {
     }
 
     pub fn stage(&self, scene: &mut Scene) -> Result<Staged, ProtocolError> {
-        assert!(scene.objects.is_empty(), "a protocol stages an empty scene");
+        assert!(
+            scene.objects.iter().all(|set| set.provenance().is_traced()),
+            "a protocol stages a scene without pre-staged user object sets"
+        );
         self.validate(scene)?;
         let names = scene
             .dataset

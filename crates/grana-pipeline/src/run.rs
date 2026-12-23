@@ -27,6 +27,7 @@ mod frames;
 mod grow;
 mod import;
 mod interop;
+mod label_file;
 mod labelled;
 mod level;
 mod localization;

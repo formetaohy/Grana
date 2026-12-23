@@ -22,6 +22,7 @@ pub enum Format {
     Ims,
     Dicom,
     Png,
+    Bmp,
     Readout,
     Sequence,
 }
@@ -299,6 +300,7 @@ impl Reader {
             Self::Readout(image) => Some(match image.format_id() {
                 grana_format::sequence::FORMAT_ID => Format::Sequence,
                 grana_format::raster::FORMAT_ID => Format::Png,
+                grana_format::bmp::FORMAT_ID => Format::Bmp,
                 _ => Format::Readout,
             }),
         }

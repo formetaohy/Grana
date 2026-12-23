@@ -65,8 +65,8 @@ pub(crate) enum Command {
     )]
     Analyze(AnalyzeArgs),
     #[command(
-        about = "Evaluate predicted label masks or CTC tracking against a ground truth",
-        after_help = "Examples:\n  grana evaluate prediction.tif truth.tif --iou 0.5\n  grana evaluate result/ 01_GT/ --csv metrics.csv"
+        about = "Evaluate label masks or CTC tracking against ground truth",
+        after_help = "Examples:\n  grana evaluate pred.tif truth.tif --iou 0.5\n  grana evaluate cells-ctc/ 01_GT/ --csv ctc.csv"
     )]
     Evaluate(EvaluateArgs),
     #[command(
@@ -400,9 +400,9 @@ pub(crate) struct AnalyzeArgs {
 
 #[derive(Args)]
 pub(crate) struct EvaluateArgs {
-    #[arg(help = "Predicted label mask, OME-Zarr label store or CTC result folder")]
+    #[arg(help = "Predicted label masks or CTC result folder")]
     pub prediction: String,
-    #[arg(help = "Ground-truth label mask, OME-Zarr label store or CTC truth folder")]
+    #[arg(help = "Ground-truth label masks or CTC truth folder")]
     pub truth: String,
     #[arg(long, help = "Label image name inside an OME-Zarr store")]
     pub label: Option<String>,
@@ -414,6 +414,11 @@ pub(crate) struct EvaluateArgs {
     pub iou: f32,
     #[arg(long, help = "Write metrics to a csv file")]
     pub csv: Option<PathBuf>,
+    #[arg(
+        long = "no-penalize-extra",
+        help = "Ignore extra detections in DET (CTC)"
+    )]
+    pub no_penalize_extra: bool,
 }
 
 #[derive(Args)]

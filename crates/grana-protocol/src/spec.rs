@@ -903,6 +903,10 @@ impl DistanceProfileSpec {
             .expect("a checked distance profile carries finite bins")
     }
 
+    pub fn set(&self) -> &str {
+        &self.set
+    }
+
     pub(super) fn checked(&self) -> Result<(), ProtocolError> {
         let invalid = |detail: String| {
             Err(ProtocolError::Invalid(format!(
@@ -2751,6 +2755,8 @@ pub struct SetSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) track_exports: Vec<TrackExportSpec>,
     #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) export_swc: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) spatial: bool,
 }
 
@@ -2796,6 +2802,10 @@ impl SetSpec {
 
     pub fn track_exports(&self) -> &[TrackExportSpec] {
         &self.track_exports
+    }
+
+    pub fn export_swc(&self) -> bool {
+        self.export_swc
     }
 
     pub fn spatial(&self) -> bool {

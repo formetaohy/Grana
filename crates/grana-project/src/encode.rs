@@ -1879,6 +1879,26 @@ impl Encode for SurfaceSet {
                 writer.u32(*source);
             }
         }
+        match self.label_map() {
+            None => writer.u8(0),
+            Some(labels) => {
+                writer.u8(1);
+                writer.count(labels.level());
+                for value in labels.origin() {
+                    writer.u32(value);
+                }
+                for value in labels.extent() {
+                    writer.u32(value);
+                }
+                writer.u32(labels.slots());
+                writer.count(labels.runs().len());
+                for run in labels.runs() {
+                    for value in run {
+                        writer.u32(*value);
+                    }
+                }
+            }
+        }
     }
 }
 

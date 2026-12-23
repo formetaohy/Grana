@@ -16,22 +16,38 @@ pub(crate) fn run(arguments: EvaluateArgs) -> Result<String, Error> {
         if !path.exists() {
             return Err(Error::hinted(
                 format!("{} does not exist", path.display()),
-                "pass an existing mask file, OME-Zarr label store or CTC folder",
+                "pass an existing mask file, mask folder, OME-Zarr label store or CTC folder",
             )
             .coded(Code::Input));
         }
     }
-    if grana_evaluate::looks_like_ctc(&prediction) || grana_evaluate::looks_like_ctc(&truth) {
-        return ctc(&prediction, &truth, arguments.csv.as_deref());
+    if has_ctc_tracks(&prediction) && truth.is_dir() {
+        return ctc(&prediction, &truth, &arguments);
+    }
+    if truth.join("SEG").is_dir()
+        || truth
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("SEG") && truth.is_dir())
+        || truth.join("TRA").is_dir()
+    {
+        return seg(&prediction, &truth, &arguments);
     }
     masks(&prediction, &truth, arguments.label.as_deref(), &arguments)
+}
+
+fn has_ctc_tracks(path: &Path) -> bool {
+    path.is_dir()
+        && (path.join("res_track.txt").is_file()
+            || path.join("man_track.txt").is_file()
+            || path.join("TRA").is_dir())
 }
 
 fn input(error: grana_evaluate::Error) -> Error {
     Error::failed(error.to_string())
         .coded(Code::Input)
         .with_hint(Some(
-            "pass png, tif, OME-Zarr labels or a CTC result and truth folder",
+            "pass png, bmp, tif, mask folders, OME-Zarr labels or a CTC result and truth folder",
         ))
 }
 
@@ -41,6 +57,28 @@ fn write_failed(error: std::io::Error, path: &Path) -> Error {
         "choose a writable csv output path",
     )
     .coded(Code::Output)
+}
+
+fn seg(prediction: &Path, truth: &Path, arguments: &EvaluateArgs) -> Result<String, Error> {
+    let evaluation =
+        grana_evaluate::evaluate_seg_only(prediction, truth, arguments.label.as_deref())
+            .map_err(input)?;
+    let mut output = format!("evaluate seg {}\n", truth.display());
+    output.push_str(&format!("  annotations {}\n", evaluation.annotations));
+    output.push_str(&format!("  frames {}\n", evaluation.frames));
+    output.push_str(&format!("  truth_objects {}\n", evaluation.seg_objects));
+    output.push_str(&format!("  seg {:.4}\n", evaluation.seg));
+    if let Some(path) = &arguments.csv {
+        let mut text = grana_measure::csv::line(&["frames", "annotations", "truth_objects", "seg"]);
+        text.push_str(&grana_measure::csv::line(&[
+            &evaluation.frames.to_string(),
+            &evaluation.annotations.to_string(),
+            &evaluation.seg_objects.to_string(),
+            &format!("{:.6}", evaluation.seg),
+        ]));
+        grana_file::write(path, text.as_bytes()).map_err(|error| write_failed(error, path))?;
+    }
+    Ok(output)
 }
 
 fn masks(
@@ -122,8 +160,9 @@ fn masks(
     Ok(output)
 }
 
-fn ctc(prediction: &Path, truth: &Path, csv: Option<&Path>) -> Result<String, Error> {
-    let evaluation = grana_evaluate::evaluate_ctc(prediction, truth).map_err(input)?;
+fn ctc(prediction: &Path, truth: &Path, arguments: &EvaluateArgs) -> Result<String, Error> {
+    let evaluation = grana_evaluate::evaluate_ctc(prediction, truth, !arguments.no_penalize_extra)
+        .map_err(input)?;
     let mut output = format!("evaluate ctc {}\n", truth.display());
     output.push_str(&format!("  frames {}\n", evaluation.frames));
     output.push_str(&format!("  seg {:.4}\n", evaluation.seg));
@@ -132,8 +171,11 @@ fn ctc(prediction: &Path, truth: &Path, csv: Option<&Path>) -> Result<String, Er
     output.push_str(&format!("  op {:.4}\n", evaluation.op));
     output.push_str(&format!("  seg_objects {}\n", evaluation.seg_objects));
     output.push_str(&format!(
-        "  nodes truth {} predicted {} matched {}\n",
-        evaluation.truth_nodes, evaluation.predicted_nodes, evaluation.matched_nodes
+        "  nodes truth {} predicted {} matched_gt {} matched_pred {}\n",
+        evaluation.truth_nodes,
+        evaluation.predicted_nodes,
+        evaluation.matched_nodes,
+        evaluation.matched_pred
     ));
     output.push_str(&format!(
         "  edges truth {} predicted {}\n",
@@ -151,7 +193,7 @@ fn ctc(prediction: &Path, truth: &Path, csv: Option<&Path>) -> Result<String, Er
         "  aogm {:.4} reference {:.4}\n",
         evaluation.aogm, evaluation.aogm0
     ));
-    if let Some(path) = csv {
+    if let Some(path) = &arguments.csv {
         let text = grana_measure::csv::line(&[
             "frames",
             "seg",
@@ -164,6 +206,7 @@ fn ctc(prediction: &Path, truth: &Path, csv: Option<&Path>) -> Result<String, Er
             "truth_edges",
             "predicted_edges",
             "matched_nodes",
+            "matched_pred",
             "fp_nodes",
             "fn_nodes",
             "ns_nodes",
@@ -188,6 +231,7 @@ fn ctc(prediction: &Path, truth: &Path, csv: Option<&Path>) -> Result<String, Er
             &number(evaluation.truth_edges),
             &number(evaluation.predicted_edges),
             &number(evaluation.matched_nodes),
+            &number(evaluation.matched_pred),
             &number(evaluation.fp_nodes),
             &number(evaluation.fn_nodes),
             &number(evaluation.ns_nodes),

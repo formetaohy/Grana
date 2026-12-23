@@ -93,7 +93,13 @@ pub fn open_at(
     extent: Option<[u32; 3]>,
 ) -> Result<Vec<Mask>, Error> {
     if path.is_dir() {
-        return open_store(path, label, extent);
+        if ["zarr.json", ".zgroup"]
+            .iter()
+            .any(|name| path.join(name).is_file())
+        {
+            return open_store(path, label, extent);
+        }
+        return open_directory(path);
     }
     let extension = path
         .extension()
@@ -102,12 +108,99 @@ pub fn open_at(
         .to_ascii_lowercase();
     match extension.as_str() {
         "png" => Ok(vec![png_mask(path)?]),
-        "tif" | "tiff" => open_tiff(path),
+        "tif" | "tiff" | "bmp" => open_image(path),
+        "ozx" => open_store(path, label, extent),
         _ => Err(Error::Unsupported {
             path: path.display().to_string(),
-            detail: "mask inputs are png, tif, tiff, or an OME-Zarr label store".to_string(),
+            detail: "mask inputs are png, bmp, tif, tiff, mask folders, or OME-Zarr label stores"
+                .to_string(),
         }),
     }
+}
+
+fn open_directory(path: &Path) -> Result<Vec<Mask>, Error> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(path).map_err(|error| Error::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })? {
+        let entry = entry.map_err(|error| Error::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !entry.path().is_file() {
+            continue;
+        }
+        let extension = entry
+            .path()
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if matches!(extension.as_str(), "png" | "tif" | "tiff" | "bmp") {
+            files.push((name, entry.path()));
+        }
+    }
+    files.sort_by(|left, right| natural_order(&left.0, &right.0));
+    if files.is_empty() {
+        return Err(Error::Invalid {
+            detail: format!("{} holds no png, bmp or tif mask files", path.display()),
+        });
+    }
+    let mut masks = Vec::with_capacity(files.len());
+    for (_, file) in files {
+        let is_png = file
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| value.eq_ignore_ascii_case("png"));
+        if is_png {
+            masks.push(png_mask(&file)?);
+        } else {
+            masks.extend(open_image(&file)?);
+        }
+    }
+    Ok(masks)
+}
+
+fn natural_order(left: &str, right: &str) -> std::cmp::Ordering {
+    let a = left.as_bytes();
+    let b = right.as_bytes();
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < a.len() && j < b.len() {
+        if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
+            let ai = i;
+            let bj = j;
+            while i < a.len() && a[i].is_ascii_digit() {
+                i += 1;
+            }
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            let na = std::str::from_utf8(&a[ai..i])
+                .unwrap_or("0")
+                .parse::<u64>()
+                .unwrap_or(u64::MAX);
+            let nb = std::str::from_utf8(&b[bj..j])
+                .unwrap_or("0")
+                .parse::<u64>()
+                .unwrap_or(u64::MAX);
+            if na != nb {
+                return na.cmp(&nb);
+            }
+            continue;
+        }
+        let la = a[i].to_ascii_lowercase();
+        let lb = b[j].to_ascii_lowercase();
+        if la != lb {
+            return la.cmp(&lb);
+        }
+        i += 1;
+        j += 1;
+    }
+    (a.len() - i)
+        .cmp(&(b.len() - j))
+        .then_with(|| left.cmp(right))
 }
 
 pub(crate) fn open_single(path: &Path) -> Result<Mask, Error> {
@@ -207,7 +300,7 @@ fn open_store(
     Ok(masks)
 }
 
-fn open_tiff(path: &Path) -> Result<Vec<Mask>, Error> {
+fn open_image(path: &Path) -> Result<Vec<Mask>, Error> {
     let source = Source::file_series(path.to_path_buf(), 0);
     let image = Image::open_stored_with_cache(&source, None).map_err(|error| Error::Read {
         path: path.display().to_string(),
@@ -334,64 +427,19 @@ fn png_mask(path: &Path) -> Result<Mask, Error> {
     };
     let extent = [width, height, 1];
     match info.color_type {
-        png::ColorType::Grayscale | png::ColorType::Indexed => {
+        png::ColorType::Grayscale | png::ColorType::Indexed | png::ColorType::GrayscaleAlpha => {
             let mut labels = Vec::with_capacity(width as usize * height as usize);
             for y in 0..height {
                 for x in 0..width {
                     labels.push(sample(x, y, 0));
                 }
             }
-            Ok(Mask::new(extent, components_if_binary(extent, labels)))
+            Ok(Mask::new(extent, labels))
         }
-        png::ColorType::Rgb | png::ColorType::Rgba | png::ColorType::GrayscaleAlpha => {
-            let alpha_channel = match info.color_type {
-                png::ColorType::Rgba => Some(3),
-                png::ColorType::GrayscaleAlpha => Some(1),
-                _ => None,
-            };
-            if info.color_type == png::ColorType::GrayscaleAlpha {
-                let mut labels = Vec::with_capacity(width as usize * height as usize);
-                for y in 0..height {
-                    for x in 0..width {
-                        labels.push(sample(x, y, 0));
-                    }
-                }
-                return Ok(Mask::new(extent, components_if_binary(extent, labels)));
-            }
-            let alpha_full = alpha_channel.map(|_| (1u32 << depth) - 1);
-            let mut bbbc = info.color_type == png::ColorType::Rgba;
-            let mut red_max = 0u32;
-            if bbbc {
-                for y in 0..height {
-                    for x in 0..width {
-                        let (r, g, b) = (sample(x, y, 0), sample(x, y, 1), sample(x, y, 2));
-                        let a = sample(x, y, 3);
-                        if g != 0 || b != 0 || Some(a) != alpha_full || r > 15 {
-                            bbbc = false;
-                            break;
-                        }
-                        red_max = red_max.max(r);
-                    }
-                    if !bbbc {
-                        break;
-                    }
-                }
-                bbbc = bbbc && red_max <= 15;
-            }
-            if bbbc {
-                let mut labels = vec![0u32; width as usize * height as usize];
-                for y in 0..height {
-                    for x in 0..width {
-                        if sample(x, y, 0) != 0 {
-                            labels[y as usize * width as usize + x as usize] = 1;
-                        }
-                    }
-                }
-                return Ok(Mask::new(extent, components(extent, labels)));
-            }
-            let mut labels = vec![0u32; width as usize * height as usize];
-            let mut colors: HashMap<(u32, u32, u32, u32), u32> = HashMap::new();
-            let mut next = 1u32;
+        png::ColorType::Rgb | png::ColorType::Rgba => {
+            let alpha_channel = (info.color_type == png::ColorType::Rgba).then_some(3);
+            let pixels = (width as usize) * (height as usize);
+            let mut colors = Vec::with_capacity(pixels);
             for y in 0..height {
                 for x in 0..width {
                     let r = sample(x, y, 0);
@@ -399,71 +447,43 @@ fn png_mask(path: &Path) -> Result<Mask, Error> {
                     let b = sample(x, y, 2);
                     let a = alpha_channel
                         .map_or_else(|| (1u32 << depth) - 1, |channel| sample(x, y, channel));
-                    let transparent = alpha_channel.is_some() && a == 0;
-                    if transparent || (r == 0 && g == 0 && b == 0) {
-                        continue;
-                    }
-                    let id = *colors.entry((r, g, b, a)).or_insert_with(|| {
-                        let id = next;
-                        next += 1;
-                        id
-                    });
-                    labels[y as usize * width as usize + x as usize] = id;
+                    colors.push((r, g, b, a));
                 }
             }
-            Ok(Mask::new(extent, labels))
+            Ok(Mask::new(
+                extent,
+                color_components(width as usize, height as usize, &colors),
+            ))
         }
     }
 }
 
-fn components_if_binary(extent: [u32; 3], labels: Vec<u32>) -> Vec<u32> {
-    if extent[2] != 1 {
-        return labels;
-    }
-    let mut distinct: Vec<u32> = labels.iter().copied().filter(|label| *label != 0).collect();
-    distinct.sort_unstable();
-    distinct.dedup();
-    if distinct.len() != 1 {
-        return labels;
-    }
-    let binary = labels
-        .into_iter()
-        .map(|label| u32::from(label != 0))
-        .collect();
-    components(extent, binary)
-}
-
-fn components(extent: [u32; 3], mut labels: Vec<u32>) -> Vec<u32> {
-    let width = extent[0] as usize;
-    let height = extent[1] as usize;
-    for label in &mut labels {
-        if *label != 0 {
-            *label = u32::MAX;
-        }
-    }
-    let mut next = 1u32;
+fn color_components(width: usize, height: usize, colors: &[(u32, u32, u32, u32)]) -> Vec<u32> {
+    let mut labels = vec![0u32; width * height];
     let mut stack = Vec::new();
-    for start in 0..labels.len() {
-        if labels[start] != u32::MAX {
+    let mut next = 1u32;
+    for start in 0..colors.len() {
+        let color = colors[start];
+        if labels[start] != 0 || color.3 == 0 || (color.0 == 0 && color.1 == 0 && color.2 == 0) {
             continue;
         }
         labels[start] = next;
         stack.push(start);
         while let Some(index) = stack.pop() {
-            let x = (index % width) as i64;
-            let y = (index / width) as i64;
-            for dy in -1..=1 {
-                for dx in -1..=1 {
+            let x = (index % width) as isize;
+            let y = (index / width) as isize;
+            for dy in -1isize..=1 {
+                for dx in -1isize..=1 {
                     if dx == 0 && dy == 0 {
                         continue;
                     }
                     let nx = x + dx;
                     let ny = y + dy;
-                    if nx < 0 || ny < 0 || nx >= width as i64 || ny >= height as i64 {
+                    if nx < 0 || ny < 0 || nx >= width as isize || ny >= height as isize {
                         continue;
                     }
                     let neighbour = ny as usize * width + nx as usize;
-                    if labels[neighbour] == u32::MAX {
+                    if labels[neighbour] == 0 && colors[neighbour] == color {
                         labels[neighbour] = next;
                         stack.push(neighbour);
                     }
@@ -473,4 +493,43 @@ fn components(extent: [u32; 3], mut labels: Vec<u32>) -> Vec<u32> {
         next += 1;
     }
     labels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufWriter;
+
+    #[test]
+    fn color_cycled_rgba_masks_split_by_connected_color_regions() {
+        let path = std::env::temp_dir().join(format!("grana-mask-rgba-{}.png", std::process::id()));
+        let (w, h) = (8u32, 4u32);
+        let mut raw = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let r = match (x, y) {
+                    (0..=1, 0..=1) => 1,
+                    (2..=3, 0..=1) => 2,
+                    (5..=6, 2..=3) => 1,
+                    _ => 0,
+                };
+                raw.extend_from_slice(&[r, 0, 0, 255]);
+            }
+        }
+        let file = File::create(&path).unwrap();
+        let mut encoder = png::Encoder::new(BufWriter::new(file), w, h);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&raw)
+            .unwrap();
+        let mask = open(&path, None).unwrap().remove(0);
+        assert_eq!(mask.objects(), 3);
+        assert_eq!(mask.labels()[0], mask.labels()[9]);
+        assert_ne!(mask.labels()[1], mask.labels()[2]);
+        assert_ne!(mask.labels()[0], mask.labels()[2 * 8 + 5]);
+        std::fs::remove_file(&path).unwrap();
+    }
 }

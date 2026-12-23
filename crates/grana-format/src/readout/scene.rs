@@ -58,15 +58,17 @@ pub fn is_supported(path: &Path) -> bool {
 }
 
 pub fn has_extension(path: &Path) -> bool {
-    !plain_tiff(path)
-        && path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                extensions()
-                    .iter()
-                    .any(|known| known.eq_ignore_ascii_case(extension))
-            })
+    if plain_tiff(path) {
+        return false;
+    }
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    extensions().iter().any(|known| {
+        let suffix = format!(".{}", known.to_ascii_lowercase());
+        lower.len() > suffix.len() && lower.ends_with(&suffix)
+    })
 }
 
 fn plain_tiff(path: &Path) -> bool {
