@@ -53,9 +53,46 @@ pub(crate) fn plate_of_input(
     Ok(plate.map(|held| held.with_spacing(spacing)))
 }
 
-fn cell_size(request: &Request) -> Result<OutputSize, Fault> {
-    let width = request.width.or(request.height).unwrap_or(DEFAULT_CELL);
-    let height = request.height.or(request.width).unwrap_or(DEFAULT_CELL);
+fn cell_size(request: &Request, columns: usize, rows: usize) -> Result<OutputSize, Fault> {
+    const MARGIN: f32 = 48.0;
+    const GAP: f32 = 18.0;
+    const ROW_LABEL_WIDTH: f32 = 34.0;
+    const LABEL_HEIGHT: f32 = 24.0;
+    const TITLE_HEIGHT: f32 = 42.0;
+    const CAPTION_HEIGHT: f32 = 42.0;
+    const LEGEND_HEIGHT: f32 = 80.0;
+    const FOOTER_HEIGHT: f32 = 80.0;
+    const MINIMUM: f32 = 8.0;
+    let label = ROW_LABEL_WIDTH + GAP * 0.5;
+    let cell_from_width = |width: u32| {
+        let usable = width as f32 - 2.0 * MARGIN - label - columns.saturating_sub(1) as f32 * GAP;
+        (usable / columns.max(1) as f32).floor().max(MINIMUM)
+    };
+    let cell_from_height = |height: u32| {
+        let overhead = 2.0 * MARGIN
+            + TITLE_HEIGHT
+            + LABEL_HEIGHT
+            + LEGEND_HEIGHT
+            + FOOTER_HEIGHT
+            + rows as f32 * CAPTION_HEIGHT
+            + rows.saturating_sub(1) as f32 * GAP;
+        let usable = height as f32 - overhead;
+        (usable / rows.max(1) as f32).floor().max(MINIMUM)
+    };
+    let (width, height) = match (request.width, request.height) {
+        (None, None) => (DEFAULT_CELL as f32, DEFAULT_CELL as f32),
+        (Some(width), Some(height)) => (cell_from_width(width), cell_from_height(height)),
+        (Some(width), None) => {
+            let cell = cell_from_width(width);
+            (cell, cell)
+        }
+        (None, Some(height)) => {
+            let cell = cell_from_height(height);
+            (cell, cell)
+        }
+    };
+    let width = width as u32;
+    let height = height as u32;
     OutputSize::try_of(width, height).ok_or(Fault::OutputSize { width, height })
 }
 
@@ -176,7 +213,6 @@ fn no_match(plate: &Plate) -> Fault {
 pub(crate) fn run(request: &Request, plate: Option<Plate>) -> Result<RenderRun, Fault> {
     let format = output_format(request)?;
     validate(request)?;
-    let size = cell_size(request)?;
     let layout = request.layout.unwrap_or(Layout::Well);
     let plate = match plate {
         Some(plate) => plate,
@@ -198,6 +234,8 @@ pub(crate) fn run(request: &Request, plate: Option<Plate>) -> Result<RenderRun, 
         column_labels,
         cells: plans,
     } = select_fields(&plate, layout, &request.filter)?;
+    let rows = plans.len().div_ceil(columns.max(1));
+    let size = cell_size(request, columns, rows)?;
     let cell_width = size.width();
     let cell_height = size.height();
     let frame = request.frame.unwrap_or(0);

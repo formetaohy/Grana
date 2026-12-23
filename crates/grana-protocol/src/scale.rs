@@ -89,7 +89,10 @@ pub fn estimate_diameter(
     if ceiling <= background {
         return None;
     }
-    let threshold = background + THRESHOLD_HEADROOM * (ceiling - background);
+    let threshold = otsu_threshold(&histogram)
+        .map(|bin| low + (bin as f32 + 0.5) / HISTOGRAM_BINS as f32 * span)
+        .filter(|value| *value > background && *value < ceiling)
+        .unwrap_or(background + THRESHOLD_HEADROOM * (ceiling - background));
     let mut mask = vec![false; sampled_width * sampled_height];
     for (slot, value) in mask.iter_mut().zip(&smoothed) {
         *slot = *value > threshold;
@@ -140,6 +143,37 @@ pub fn estimate_diameter(
     let world = pixel_diameter * 0.5 * f64::from(spacing.0 + spacing.1);
     let world = world as f32;
     (world.is_finite() && world > 0.0).then_some(world)
+}
+
+fn otsu_threshold(histogram: &[u64; HISTOGRAM_BINS]) -> Option<usize> {
+    let total = histogram.iter().sum::<u64>() as f64;
+    if total <= 0.0 {
+        return None;
+    }
+    let weighted = histogram
+        .iter()
+        .enumerate()
+        .map(|(bin, count)| (bin as f64 + 0.5) * *count as f64)
+        .sum::<f64>();
+    let mut weight = 0.0f64;
+    let mut sum = 0.0f64;
+    let mut best = -1.0f64;
+    let mut split = None;
+    for (bin, count) in histogram.iter().enumerate() {
+        weight += *count as f64;
+        sum += (bin as f64 + 0.5) * *count as f64;
+        let remaining = total - weight;
+        if weight <= 0.0 || remaining <= 0.0 {
+            continue;
+        }
+        let difference = sum / weight - (weighted - sum) / remaining;
+        let between = weight * remaining * difference * difference;
+        if between > best {
+            best = between;
+            split = Some(bin);
+        }
+    }
+    split
 }
 
 fn blur(values: &[f32], width: usize, height: usize, sigma: f32) -> Vec<f32> {

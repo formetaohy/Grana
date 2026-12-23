@@ -31,6 +31,7 @@ pub(crate) fn registry() -> Registry {
         .with(Box::new(crate::hcs::ImageXpressReader))
         .with(Box::new(crate::hcs::CellVoyagerReader))
         .with(Box::new(crate::sequence::SequenceReader))
+        .with(Box::new(crate::raster::PngReader))
 }
 
 pub(crate) fn open(path: &Path) -> Result<Document, Error> {

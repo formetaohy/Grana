@@ -279,14 +279,10 @@ pub(crate) struct PlateFilterArgs {
     #[arg(
         long = "well",
         value_name = "WELL",
-        help = "Restrict to one or more wells such as C07; comma separated or repeatable"
+        help = "Wells such as C07; comma separated or repeatable"
     )]
     pub well: Vec<String>,
-    #[arg(
-        long,
-        value_name = "N",
-        help = "Restrict to a zero-based field index within each well"
-    )]
+    #[arg(long, value_name = "N", help = "Zero-based field within each well")]
     pub field: Option<usize>,
 }
 
@@ -296,11 +292,7 @@ pub(crate) struct RenderArgs {
     pub input: String,
     #[arg(help = "Destination: .png, .tif, .svg, .pdf, .mp4, .mov or a folder for frames")]
     pub output: PathBuf,
-    #[arg(
-        long,
-        value_enum,
-        help = "Plate overview layout: one thumbnail per well or per field"
-    )]
+    #[arg(long, value_enum, help = "Plate overview: per well or per field")]
     pub layout: Option<PlateLayoutArg>,
     #[command(flatten)]
     pub plate: PlateFilterArgs,
@@ -308,9 +300,9 @@ pub(crate) struct RenderArgs {
     pub series: Option<usize>,
     #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
     pub spacing: Option<String>,
-    #[arg(long, help = "Output width in pixels")]
+    #[arg(long, help = "Output width; plate overviews fit the sheet")]
     pub width: Option<u32>,
-    #[arg(long, help = "Output height in pixels")]
+    #[arg(long, help = "Output height; plate overviews fit the sheet")]
     pub height: Option<u32>,
     #[arg(long, help = "Zero-based frame to render")]
     pub frame: Option<u32>,
@@ -485,6 +477,7 @@ pub(crate) enum PresetArg {
     Neurons,
     Tracking,
     CellTracking,
+    CellTrackingModel,
     Colocalization,
 }
 
@@ -498,6 +491,7 @@ impl PresetArg {
             Self::Neurons => grana_protocol::ProtocolPreset::Neurons,
             Self::Tracking => grana_protocol::ProtocolPreset::Tracking,
             Self::CellTracking => grana_protocol::ProtocolPreset::CellTracking,
+            Self::CellTrackingModel => grana_protocol::ProtocolPreset::CellTrackingModel,
             Self::Colocalization => grana_protocol::ProtocolPreset::Colocalization,
         }
     }
@@ -528,7 +522,7 @@ pub(crate) struct ProtocolInitArgs {
         long,
         value_enum,
         default_value_t = PresetArg::Spots,
-        help = "Analysis preset; cells uses Cellpose-SAM"
+        help = "Analysis preset; cells and cell-tracking-model use Cellpose-SAM"
     )]
     pub preset: PresetArg,
     #[arg(long, help = "Channel the preset detects on")]
@@ -837,11 +831,7 @@ pub(crate) enum BenchBaselineCommand {
 pub(crate) struct BenchRenderArgs {
     #[arg(help = "Dataset, plate or project to render")]
     pub input: String,
-    #[arg(
-        long,
-        value_enum,
-        help = "Plate overview layout: one thumbnail per well or per field"
-    )]
+    #[arg(long, value_enum, help = "Plate overview: per well or per field")]
     pub layout: Option<PlateLayoutArg>,
     #[command(flatten)]
     pub plate: PlateFilterArgs,

@@ -7,6 +7,7 @@ __pycache__
 research_tmp
 # large downloaded samples stay out of the repository
 oversize
+dev/real-benchmark-data/
 
 tmp_research/
 research-szip-tmp/

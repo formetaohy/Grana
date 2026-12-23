@@ -8,6 +8,7 @@ pub enum Family {
     Slide,
     Plate,
     Sequence,
+    Raster,
 }
 
 impl Family {
@@ -34,6 +35,7 @@ impl Family {
             | crate::hcs::IMAGEXPRESS_FORMAT_ID
             | crate::hcs::CELLVOYAGER_FORMAT_ID => Some(Self::Plate),
             crate::sequence::FORMAT_ID => Some(Self::Sequence),
+            crate::raster::FORMAT_ID => Some(Self::Raster),
             _ => None,
         }
     }

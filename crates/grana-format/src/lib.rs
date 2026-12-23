@@ -19,6 +19,7 @@ pub mod nd2;
 pub mod oif;
 pub mod oir;
 pub mod ome;
+pub mod raster;
 pub mod readout;
 pub mod sequence;
 mod szip;

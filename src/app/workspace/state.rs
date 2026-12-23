@@ -783,7 +783,7 @@ fn dataset_of(image: Arc<Image>, source: &Source, format: Option<Format>) -> Dat
         Some(Format::Lif) => Dataset::lif(name, pyramid),
         Some(Format::Mrc) => Dataset::mrc(name, pyramid),
         Some(Format::Ims) => Dataset::ims(name, pyramid),
-        Some(Format::Readout | Format::Sequence) => Dataset::readout(name, pyramid),
+        Some(Format::Readout | Format::Sequence | Format::Png) => Dataset::readout(name, pyramid),
         None => Dataset::synthetic(name, pyramid),
     }
 }

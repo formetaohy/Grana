@@ -235,9 +235,19 @@ impl Plan<'_> {
             None => Field::Raw,
         };
         let threshold = production.histogram.and_then(|histogram| {
-            histogram.otsu().map(|otsu| AutoThreshold {
-                base: histogram.background(),
-                otsu,
+            histogram.otsu().map(|otsu| {
+                let base = histogram.background();
+                if otsu < base {
+                    let min = intensity.min();
+                    let max = intensity.max();
+                    image.invert(min, max);
+                    AutoThreshold {
+                        base: min + max - base,
+                        otsu: min + max - otsu,
+                    }
+                } else {
+                    AutoThreshold { base, otsu }
+                }
             })
         });
         Ok(Some(Build {
@@ -299,6 +309,11 @@ impl DetectionImage {
             }
         }
         Ok(())
+    }
+
+    fn invert(&mut self, min: f32, max: f32) {
+        let count = self.dims[0] * self.dims[1] * self.dims[2];
+        self.storage.invert(min, max, count);
     }
 
     pub(crate) fn slab(&self, z: Range<u32>) -> Option<Slab<'_>> {

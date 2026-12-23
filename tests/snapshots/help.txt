@@ -103,15 +103,14 @@ Arguments:
   <OUTPUT>  Destination: .png, .tif, .svg, .pdf, .mp4, .mov or a folder for frames
 
 Options:
-      --layout <LAYOUT>              Plate overview layout: one thumbnail per well or per field
-                                     [possible values: well, field]
-      --well <WELL>                  Restrict to one or more wells such as C07; comma separated or
-                                     repeatable
-      --field <N>                    Restrict to a zero-based field index within each well
+      --layout <LAYOUT>              Plate overview: per well or per field [possible values: well,
+                                     field]
+      --well <WELL>                  Wells such as C07; comma separated or repeatable
+      --field <N>                    Zero-based field within each well
       --series <SERIES>              Zero-based series index
       --spacing <XYZ>                Voxel spacing in um
-      --width <WIDTH>                Output width in pixels
-      --height <HEIGHT>              Output height in pixels
+      --width <WIDTH>                Output width; plate overviews fit the sheet
+      --height <HEIGHT>              Output height; plate overviews fit the sheet
       --frame <FRAME>                Zero-based frame to render
       --view <VIEW>                  Named view saved in the project
       --lineage <LINEAGE>            Render the lineage page of this object set
@@ -178,9 +177,8 @@ Options:
       --dry-run              Print the validated plan and fingerprint without writing
       --layout <LAYOUT>      Plate report layout: page per well or per field [possible values: well,
                              field]
-      --well <WELL>          Restrict to one or more wells such as C07; comma separated or
-                             repeatable
-      --field <N>            Restrict to a zero-based field index within each well
+      --well <WELL>          Wells such as C07; comma separated or repeatable
+      --field <N>            Zero-based field within each well
       --group <GROUP>        Explicit zarr group path such as images/dapi
       --select <PATH>        Explicit element, table key or column path for an unlistable store;
                              repeatable
@@ -475,9 +473,10 @@ Arguments:
 
 Options:
       --series <SERIES>        Zero-based series index
-      --preset <PRESET>        Analysis preset; cells uses Cellpose-SAM [default: spots] [possible
-                               values: spots, surfaces, cells, filaments, neurons, tracking,
-                               cell-tracking, colocalization]
+      --preset <PRESET>        Analysis preset; cells and cell-tracking-model use Cellpose-SAM
+                               [default: spots] [possible values: spots, surfaces, cells, filaments,
+                               neurons, tracking, cell-tracking, cell-tracking-model,
+                               colocalization]
       --channel <CHANNEL>      Channel the preset detects on
       --secondary <SECONDARY>  Second channel of a colocalization pair
       --spacing <XYZ>          Voxel spacing in um
@@ -857,11 +856,10 @@ Arguments:
   <INPUT>  Dataset, plate or project to render
 
 Options:
-      --layout <LAYOUT>          Plate overview layout: one thumbnail per well or per field
-                                 [possible values: well, field]
-      --well <WELL>              Restrict to one or more wells such as C07; comma separated or
-                                 repeatable
-      --field <N>                Restrict to a zero-based field index within each well
+      --layout <LAYOUT>          Plate overview: per well or per field [possible values: well,
+                                 field]
+      --well <WELL>              Wells such as C07; comma separated or repeatable
+      --field <N>                Zero-based field within each well
       --width <WIDTH>            Output width in pixels [default: 512]
       --height <HEIGHT>          Output height in pixels [default: 512]
       --series <SERIES>          Zero-based series index
