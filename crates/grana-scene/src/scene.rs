@@ -3622,6 +3622,10 @@ impl Scene {
         self.objects.get(id).and_then(ObjectSet::seed_source)
     }
 
+    pub fn seeds_other_set(&self, id: ObjectSetId) -> bool {
+        self.objects.iter().any(|set| set.seed_source() == Some(id))
+    }
+
     pub fn seed_count(&self, id: ObjectSetId) -> usize {
         match self.seed_source(id) {
             Some(source) => self

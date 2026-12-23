@@ -64,6 +64,7 @@ impl Protocol {
         preset: ProtocolPreset,
         primary: Option<&str>,
         secondary: Option<&str>,
+        diameter: Option<f32>,
     ) -> Result<Self, ProtocolError> {
         if channels.is_empty() {
             return Err(ProtocolError::Invalid(
@@ -119,12 +120,15 @@ impl Protocol {
                 .find(|channel| channel.name() == primary)
                 .unwrap_or(&channels[0]);
             let volume = level.extent().z() > 1;
-            let settings = cell_tracking_settings(channel, volume);
+            let settings = cell_tracking_settings(channel, volume, diameter);
             let voxel_diameter = match volume {
                 true => 44.0,
                 false => 32.0,
             };
-            let lateral = voxel_diameter * spacing.x().min(spacing.y());
+            let pixel = spacing.x().min(spacing.y());
+            let lateral = settings.diameter.map_or(voxel_diameter * pixel, |value| {
+                value.clamp(4.0 * pixel, 160.0 * pixel)
+            });
             let depth = lateral.max(grana_object::RADIUS_PER_SIGMA * spacing.z());
             let cells_params = SurfaceParams::new(
                 settings.threshold,
@@ -298,9 +302,14 @@ struct CellTrackingSettings {
     threshold: Threshold,
     contrast: f32,
     seeded: bool,
+    diameter: Option<f32>,
 }
 
-fn cell_tracking_settings(channel: &ChannelInfo, volume: bool) -> CellTrackingSettings {
+fn cell_tracking_settings(
+    channel: &ChannelInfo,
+    volume: bool,
+    diameter: Option<f32>,
+) -> CellTrackingSettings {
     let histogram = channel.histogram();
     let saturation = histogram.map_or(0.0, |histogram| {
         let intensity = channel.intensity();
@@ -315,6 +324,19 @@ fn cell_tracking_settings(channel: &ChannelInfo, volume: bool) -> CellTrackingSe
             threshold: Threshold::local(0.02),
             contrast: 0.6,
             seeded: true,
+            diameter: None,
+        };
+    }
+    let dark_below = histogram.is_some_and(|histogram| {
+        let span = channel.intensity().span();
+        span > 0.0 && histogram.cdf(histogram.background() - 0.1 * span) >= 0.002
+    });
+    if dark_below {
+        return CellTrackingSettings {
+            threshold: Threshold::local(0.1),
+            contrast: 0.15,
+            seeded: true,
+            diameter: Some(32.0),
         };
     }
     if volume {
@@ -326,13 +348,21 @@ fn cell_tracking_settings(channel: &ChannelInfo, volume: bool) -> CellTrackingSe
                 threshold: Threshold::local(1.0),
                 contrast: 0.25,
                 seeded: false,
+                diameter: None,
             };
         }
+        return CellTrackingSettings {
+            threshold: Threshold::local(0.3),
+            contrast: 0.25,
+            seeded: true,
+            diameter: None,
+        };
     }
     CellTrackingSettings {
-        threshold: Threshold::local(0.3),
-        contrast: 0.25,
+        threshold: Threshold::local(0.15),
+        contrast: 0.15,
         seeded: true,
+        diameter,
     }
 }
 

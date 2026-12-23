@@ -3,7 +3,7 @@ name = "coloc-tcyx"
 
 [[metric]]
 name = "objects.mean"
-value = 1307.0
+value = 1301.0
 relative = 0.01
 absolute = 0.0
 

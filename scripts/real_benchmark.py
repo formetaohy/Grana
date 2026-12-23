@@ -25,11 +25,21 @@ SOURCES = {
         "opera/opera-zenodo7841360.zip",
     ),
     "ctc-2d": ("http://data.celltrackingchallenge.net/training-datasets/Fluo-C2DL-Huh7.zip", "ctc/Fluo-C2DL-Huh7.zip"),
+    "ctc-2d-hela": ("http://data.celltrackingchallenge.net/training-datasets/Fluo-N2DL-HeLa.zip", "ctc/Fluo-N2DL-HeLa.zip"),
+    "ctc-2d-gowt1": ("http://data.celltrackingchallenge.net/training-datasets/Fluo-N2DH-GOWT1.zip", "ctc/Fluo-N2DH-GOWT1.zip"),
+    "ctc-2d-u373": ("http://data.celltrackingchallenge.net/training-datasets/PhC-C2DH-U373.zip", "ctc/PhC-C2DH-U373.zip"),
     "ctc-3d-a549": ("http://data.celltrackingchallenge.net/training-datasets/Fluo-C3DH-A549.zip", "ctc/Fluo-C3DH-A549.zip"),
     "ctc-3d-cho": ("http://data.celltrackingchallenge.net/training-datasets/Fluo-N3DH-CHO.zip", "ctc/Fluo-N3DH-CHO.zip"),
 }
 
-CTC_DATASETS = ["Fluo-C2DL-Huh7", "Fluo-C3DH-A549", "Fluo-N3DH-CHO"]
+CTC_DATASETS = [
+    "Fluo-C2DL-Huh7",
+    "Fluo-C3DH-A549",
+    "Fluo-N3DH-CHO",
+    "Fluo-N2DL-HeLa",
+    "Fluo-N2DH-GOWT1",
+    "PhC-C2DH-U373",
+]
 
 
 def download(url: str, target: Path, force: bool) -> Path:

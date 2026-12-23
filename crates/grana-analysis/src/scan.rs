@@ -1,4 +1,5 @@
 use grana_base::sync::Cancel;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use grana_base::fault::Fault;
@@ -193,6 +194,15 @@ impl SpotScanner {
             return Ok(None);
         }
         limits.report();
+        let keep = suppress_duplicates(&spots, &self.template.active, &self.template.sigma);
+        let spots = keep.iter().map(|index| spots[*index]).collect::<Vec<_>>();
+        let accumulators = keep
+            .iter()
+            .flat_map(|&index| {
+                let base = index * channels;
+                accumulators[base..base + channels].to_vec()
+            })
+            .collect::<Vec<_>>();
         let intensities = accumulators
             .iter()
             .map(SampleAccumulator::statistics)
@@ -204,6 +214,69 @@ impl SpotScanner {
             IntensityTable::new(channels, intensities),
         )))
     }
+}
+
+fn suppress_duplicates(spots: &[Spot], active: &[bool; 3], sigma: &[f32; 3]) -> Vec<usize> {
+    let radius = grana_object::RADIUS_PER_SIGMA
+        * (0..3)
+            .filter(|axis| active[*axis])
+            .map(|axis| sigma[axis])
+            .sum::<f32>()
+        / active.iter().filter(|axis| **axis).count().max(1) as f32;
+    if !(radius.is_finite() && radius > 0.0) {
+        return (0..spots.len()).collect();
+    }
+    let mut order = (0..spots.len()).collect::<Vec<_>>();
+    order.sort_by(|left, right| {
+        spots[*right]
+            .quality()
+            .total_cmp(&spots[*left].quality())
+            .then_with(|| left.cmp(right))
+    });
+    let cell = radius;
+    let key = |center: [f32; 3]| [0, 1, 2].map(|axis| (center[axis] / cell).floor() as i32);
+    let mut grid: HashMap<[i32; 3], Vec<usize>> = HashMap::new();
+    let mut kept = Vec::new();
+    let squared = radius * radius;
+    for index in order {
+        let center = spots[index].center();
+        let at = key(center);
+        let mut close = false;
+        for dz in -1..=1 {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let Some(bucket) = grid.get(&[at[0] + dx, at[1] + dy, at[2] + dz]) else {
+                        continue;
+                    };
+                    for other in bucket {
+                        let target = spots[*other].center();
+                        let distance = (0..3)
+                            .map(|axis| (center[axis] - target[axis]).powi(2))
+                            .sum::<f32>();
+                        if distance < squared {
+                            close = true;
+                            break;
+                        }
+                    }
+                    if close {
+                        break;
+                    }
+                }
+                if close {
+                    break;
+                }
+            }
+            if close {
+                break;
+            }
+        }
+        if !close {
+            grid.entry(at).or_default().push(index);
+            kept.push(index);
+        }
+    }
+    kept.sort_unstable();
+    kept
 }
 
 struct SpotWorker<'a> {

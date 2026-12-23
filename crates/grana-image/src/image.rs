@@ -130,6 +130,10 @@ impl Image {
         &self.warps[0]
     }
 
+    pub fn warp_at(&self, time: u32) -> &Warp {
+        &self.warps[time as usize]
+    }
+
     pub fn decode(&self) -> Option<grana_format::zarr::Decode> {
         self.vault.reader().decode()
     }

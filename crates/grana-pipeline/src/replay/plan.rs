@@ -497,6 +497,9 @@ pub fn track(scene: &Scene, set: ObjectSetId) -> Result<Option<Work>, ReplayErro
     if scene.frame_count() < 2 && object.track_exports().is_empty() {
         return Ok(None);
     }
+    if object.track_exports().is_empty() && scene.seeds_other_set(set) {
+        return Ok(None);
+    }
     let style = object.track_style();
     let mut detections = vec![Vec::new(); scene.frame_count() as usize];
     for item in object.frames() {

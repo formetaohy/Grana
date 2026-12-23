@@ -71,14 +71,55 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
     })?;
     let pyramid = image.pyramid();
     let level = pyramid.level(0);
+    let scale = estimate_object_diameter(&image, arguments.channel.as_deref());
     let protocol = Protocol::starter(
         pyramid.channels(),
         level,
         arguments.preset.preset(),
         arguments.channel.as_deref(),
         arguments.secondary.as_deref(),
+        scale,
     )?;
     emit(&protocol, arguments.output)
+}
+
+fn estimate_object_diameter(image: &grana_image::Image, channel: Option<&str>) -> Option<f32> {
+    let pyramid = image.pyramid();
+    if pyramid.level(0).extent().z() != 1 {
+        return None;
+    }
+    let channels = pyramid.channels();
+    let index = match channel {
+        None => 0,
+        Some(name) => channels
+            .iter()
+            .position(|channel| channel.name() == name)
+            .or_else(|| {
+                name.parse::<usize>()
+                    .ok()
+                    .filter(|index| *index < channels.len())
+            })?,
+    };
+    if index >= channels.len() {
+        return None;
+    }
+    let mut level_index = pyramid.level_count() - 1;
+    for candidate in 0..pyramid.level_count() {
+        let extent = pyramid.level(candidate).extent();
+        if extent.x().max(extent.y()) <= 1024 {
+            level_index = candidate;
+            break;
+        }
+    }
+    let level = pyramid.level(level_index);
+    let extent = level.extent();
+    let ranges = [0..extent.x(), 0..extent.y(), 0..extent.z()];
+    let time = pyramid.frame_count() / 2;
+    let plane = image
+        .read_region(time, level_index, index, &ranges, image.warp_at(time))
+        .ok()?;
+    let spacing = level.spacing();
+    grana_protocol::estimate_diameter(&plane, extent.x(), extent.y(), (spacing.x(), spacing.y()))
 }
 
 fn capture(arguments: ProtocolCaptureArgs) -> Result<String, Error> {

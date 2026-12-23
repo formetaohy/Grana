@@ -34,3 +34,24 @@ sequence = "01"
 metric = "seg"
 min = 0.75
 
+[[check]]
+section = "ctc"
+dataset = "Fluo-N2DL-HeLa"
+sequence = "01"
+metric = "seg"
+min = 0.50
+
+[[check]]
+section = "ctc"
+dataset = "Fluo-N2DH-GOWT1"
+sequence = "01"
+metric = "seg"
+min = 0.35
+
+[[check]]
+section = "ctc"
+dataset = "PhC-C2DH-U373"
+sequence = "01"
+metric = "seg"
+min = 0.12
+

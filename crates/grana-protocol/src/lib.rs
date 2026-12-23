@@ -5,6 +5,7 @@ mod diff;
 mod origin;
 mod plugins;
 mod present;
+mod scale;
 mod schema;
 mod spec;
 mod stage;
@@ -20,6 +21,7 @@ use thiserror::Error;
 
 pub use diff::ProtocolChange;
 pub use origin::{AlgorithmSpec, ExpectedSpec, OriginSpec};
+pub use scale::estimate_diameter;
 pub use template::ProtocolPreset;
 
 pub use spec::{
@@ -937,6 +939,7 @@ mod tests {
             &[channel],
             Level::new(Extent::new(16, 16, 1), Spacing::new(0.65, 0.65, 0.65)),
             ProtocolPreset::CellTracking,
+            None,
             None,
             None,
         )

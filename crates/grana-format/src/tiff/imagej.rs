@@ -101,7 +101,11 @@ fn positive(value: &str, key: &str) -> Result<f32, String> {
 }
 
 fn unit(value: &str) -> Result<Option<f32>, String> {
-    let value = value.trim().to_lowercase();
+    let value = value
+        .trim()
+        .to_lowercase()
+        .replace("\\u00b5", "µ")
+        .replace("\\u03bc", "μ");
     let unit = match value.as_str() {
         "" | "pixel" | "pixels" | "px" => return Ok(None),
         "micron" | "microns" | "micrometer" | "micrometers" | "micrometre" | "micrometres" => "µm",
