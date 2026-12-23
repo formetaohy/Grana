@@ -959,6 +959,36 @@ mod tests {
     }
 
     #[test]
+    fn cells_preset_segments_with_the_model() {
+        let channel = ChannelInfo::new(
+            "DAPI",
+            [0.0, 0.0, 1.0],
+            Statistics::of(Intensity::new(0.0, 255.0), 2),
+            VoxelFormat::U8,
+        );
+        let protocol = Protocol::starter(
+            &[channel],
+            Level::new(Extent::new(16, 16, 1), Spacing::new(0.65, 0.65, 0.65)),
+            ProtocolPreset::Cells,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(protocol.sets().len(), 1);
+        assert_eq!(protocol.sets()[0].key, "cells");
+        assert!(matches!(
+            protocol.sets()[0].source,
+            SourceSpec::Segments {
+                foreground: 0.5,
+                density: 10.0,
+                min_volume,
+                ..
+            } if min_volume > 0.0
+        ));
+    }
+
+    #[test]
     fn drawn_filament_protocol_round_trips_and_stages() {
         let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
         let channel = ChannelInfo::new(

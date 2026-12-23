@@ -15,8 +15,12 @@ use crate::postprocess::{self, Prediction};
 use crate::settings::Settings;
 use crate::volume::Volume;
 
-const STRIDE: u32 = 192;
-const CHANNELS: usize = 4;
+const ALIGN: usize = 16;
+const TAPER_SIGMA: f32 = 7.5;
+const TAPER_FLAT: f32 = 20.0;
+const OVERLAP: f64 = 0.1;
+const CHANNELS: usize = 3;
+const OUTPUT_TO_CHANNEL: [usize; CHANNELS] = [1, 2, 0];
 const PREDICTION_BYTES_PER_VOXEL: u64 = (CHANNELS * size_of::<f32>()) as u64;
 const PREDICTION_BUDGET: u64 = 2 << 30;
 const BATCH: usize = 4;
@@ -166,18 +170,17 @@ impl Segmenter {
             if cancel.cancelled() {
                 return Err(Error::Cancelled);
             }
+            let plane_started = Instant::now();
             let prediction = self.predict_plane(plane, width, height, cancel)?;
+            let predict_ms = millis(plane_started);
+            let labels_started = Instant::now();
             let mut plane_labels = postprocess::labels(
                 &prediction,
-                spacing,
                 self.settings.foreground_threshold(),
                 self.settings.density_threshold(),
             );
-            let local = plane_labels
-                .iter()
-                .copied()
-                .max()
-                .expect("a segmented plane holds at least one label");
+            let label_ms = millis(labels_started);
+            let local = plane_labels.iter().copied().max().unwrap_or(0);
             for value in &mut plane_labels {
                 if *value > 0 {
                     *value += offset;
@@ -192,6 +195,8 @@ impl Segmenter {
                 grana_base::info!(
                     target: "grana::segment",
                     normalize_ms,
+                    predict_ms,
+                    label_ms,
                     first_plane_ms = millis(started),
                     width,
                     height,
@@ -227,15 +232,24 @@ impl Segmenter {
     ) -> Result<Prediction> {
         let width = width as usize;
         let height = height as usize;
-        let area = width * height;
-        let mut sums = vec![[0f32; 3]; area];
-        let mut counts = vec![0f32; area];
-        let mut origins = Vec::new();
-        for y in starts(height as u32) {
-            for x in starts(width as u32) {
-                origins.push((x, y));
+        let (pad_top, padded_height) = padding(height);
+        let (pad_left, padded_width) = padding(width);
+        let mut padded = vec![0f32; padded_width * padded_height];
+        for row in 0..height {
+            let target = (row + pad_top) * padded_width + pad_left;
+            padded[target..target + width].copy_from_slice(&plane[row * width..(row + 1) * width]);
+        }
+        let x_starts = starts(padded_width);
+        let y_starts = starts(padded_height);
+        let mut origins = Vec::with_capacity(x_starts.len() * y_starts.len());
+        for y in &y_starts {
+            for x in &x_starts {
+                origins.push((*x, *y));
             }
         }
+        let taper = (0..SIDE).map(taper).collect::<Vec<_>>();
+        let mut sums = vec![[0f32; CHANNELS]; padded_width * padded_height];
+        let mut weights = vec![0f32; padded_width * padded_height];
         let device = self.resident.model.device().clone();
         for chunk in origins.chunks(BATCH) {
             if cancel.cancelled() {
@@ -245,14 +259,10 @@ impl Segmenter {
             for (slot, &(origin_x, origin_y)) in chunk.iter().enumerate() {
                 let base = slot * SIDE * SIDE;
                 for local_y in 0..SIDE {
-                    let source_y = origin_y as usize + local_y;
-                    if source_y >= height {
-                        continue;
-                    }
-                    let row = base + local_y * SIDE;
-                    let source_row = source_y * width + origin_x as usize;
-                    let span = SIDE.min(width - origin_x as usize);
-                    values[row..row + span].copy_from_slice(&plane[source_row..source_row + span]);
+                    let source_row = (origin_y + local_y) * padded_width + origin_x;
+                    let target_row = base + local_y * SIDE;
+                    values[target_row..target_row + SIDE]
+                        .copy_from_slice(&padded[source_row..source_row + SIDE]);
                 }
             }
             let input = Tensor::<4>::from_data(
@@ -261,41 +271,40 @@ impl Segmenter {
             );
             let output = self.resident.model.forward(input)?;
             let read = readback(output.try_into_vec_as::<f32>())?;
-            let tile = 3 * SIDE * SIDE;
+            let tile = CHANNELS * SIDE * SIDE;
             for (slot, &(origin_x, origin_y)) in chunk.iter().enumerate() {
                 let values = &read[slot * tile..(slot + 1) * tile];
-                for local_y in 0..SIDE {
-                    let target_y = origin_y as usize + local_y;
-                    if target_y >= height {
-                        continue;
-                    }
-                    let span = SIDE.min(width - origin_x as usize);
-                    let target_row = target_y * width + origin_x as usize;
-                    for local_x in 0..span {
-                        let source = local_x + local_y * SIDE;
+                for (local_y, weight_y) in taper.iter().copied().enumerate() {
+                    let target_row = (origin_y + local_y) * padded_width + origin_x;
+                    for (local_x, weight_x) in taper.iter().copied().enumerate() {
+                        let weight = weight_y * weight_x;
+                        let source = local_y * SIDE + local_x;
                         let target = target_row + local_x;
-                        for channel in 0..3 {
-                            sums[target][channel] += values[channel * SIDE * SIDE + source];
+                        for channel in 0..CHANNELS {
+                            sums[target][OUTPUT_TO_CHANNEL[channel]] +=
+                                values[channel * SIDE * SIDE + source] * weight;
                         }
-                        counts[target] += 1.0;
+                        weights[target] += weight;
                     }
                 }
             }
         }
-        let mut foreground = vec![0f32; area];
-        let mut flow_y = vec![0f32; area];
-        let mut flow_x = vec![0f32; area];
-        for index in 0..area {
-            let count = counts[index].max(1.0);
-            foreground[index] = sigmoid(sums[index][2] / count);
-            flow_y[index] = -sums[index][0] / count;
-            flow_x[index] = -sums[index][1] / count;
+        let area = width * height;
+        let mut channels = [vec![0f32; area], vec![0f32; area], vec![0f32; area]];
+        for row in 0..height {
+            for column in 0..width {
+                let source = (row + pad_top) * padded_width + column + pad_left;
+                let weight = weights[source];
+                let target = row * width + column;
+                for (channel, values) in channels.iter_mut().enumerate() {
+                    values[target] = sums[source][channel] / weight;
+                }
+            }
         }
         Ok(Prediction {
             width,
             height,
-            depth: 1,
-            channels: [foreground, vec![0f32; area], flow_y, flow_x],
+            channels,
         })
     }
 }
@@ -304,32 +313,33 @@ fn millis(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-fn starts(length: u32) -> Vec<u32> {
-    if length <= SIDE as u32 {
-        return vec![0];
-    }
-    let mut positions = vec![0u32];
-    loop {
-        let last = *positions.last().expect("the first tile starts at zero");
-        if last + SIDE as u32 >= length {
-            break;
-        }
-        let next = (last + STRIDE).min(length - SIDE as u32);
-        positions.push(next);
-        if next + SIDE as u32 >= length {
-            break;
-        }
-    }
-    positions
+fn padding(length: usize) -> (usize, usize) {
+    let gap = if length >= SIDE {
+        (ALIGN - length % ALIGN) % ALIGN
+    } else {
+        SIDE.saturating_sub(length + ALIGN)
+    };
+    let before = ALIGN / 2 + gap / 2;
+    let after = ALIGN / 2 + gap - gap / 2;
+    (before, length + before + after)
 }
 
-fn sigmoid(value: f32) -> f32 {
-    if value >= 0.0 {
-        1.0 / (1.0 + (-value).exp())
-    } else {
-        let raised = value.exp();
-        raised / (1.0 + raised)
+fn starts(length: usize) -> Vec<usize> {
+    if length <= SIDE {
+        return vec![0];
     }
+    let count = ((1.0 + 2.0 * OVERLAP) * length as f64 / SIDE as f64).ceil() as usize;
+    let span = (length - SIDE) as f64;
+    (0..count)
+        .map(|index| (span * index as f64 / (count - 1) as f64) as usize)
+        .collect()
+}
+
+fn taper(index: usize) -> f32 {
+    let center = (SIDE as f32 - 1.0) / 2.0;
+    let distance = (index as f32 - center).abs();
+    let edge = SIDE as f32 / 2.0 - TAPER_FLAT;
+    1.0 / (1.0 + ((distance - edge) / TAPER_SIGMA).exp())
 }
 
 fn readback(values: std::result::Result<Vec<f32>, TensorReadError>) -> Result<Vec<f32>> {

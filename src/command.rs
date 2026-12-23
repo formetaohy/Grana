@@ -480,6 +480,7 @@ pub(crate) enum ProtocolCommand {
 pub(crate) enum PresetArg {
     Spots,
     Surfaces,
+    Cells,
     Filaments,
     Neurons,
     Tracking,
@@ -492,6 +493,7 @@ impl PresetArg {
         match self {
             Self::Spots => grana_protocol::ProtocolPreset::Spots,
             Self::Surfaces => grana_protocol::ProtocolPreset::Surfaces,
+            Self::Cells => grana_protocol::ProtocolPreset::Cells,
             Self::Filaments => grana_protocol::ProtocolPreset::Filaments,
             Self::Neurons => grana_protocol::ProtocolPreset::Neurons,
             Self::Tracking => grana_protocol::ProtocolPreset::Tracking,
@@ -522,7 +524,12 @@ pub(crate) struct ProtocolInitArgs {
     pub input: String,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
-    #[arg(long, value_enum, default_value_t = PresetArg::Spots, help = "Analysis preset")]
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = PresetArg::Spots,
+        help = "Analysis preset; cells uses Cellpose-SAM"
+    )]
     pub preset: PresetArg,
     #[arg(long, help = "Channel the preset detects on")]
     pub channel: Option<String>,

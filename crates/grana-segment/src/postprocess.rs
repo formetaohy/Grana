@@ -2,462 +2,258 @@ use std::collections::VecDeque;
 
 use rayon::prelude::*;
 
-const INTEGRATION_STEPS: usize = 50;
-const STEP_SIZE: f32 = 1.0;
-const CONVERGENCE: f32 = 0.005;
-const SIGMA: f64 = 0.5;
-const FOREGROUND_WEIGHT: f32 = 0.9;
-const TRACE_BATCH: usize = 1 << 20;
-const LEVELS: usize = 65_536;
+const INTEGRATION_STEPS: usize = 200;
+const FLOW_DIVISOR: f32 = 5.0;
+const PADDING: usize = 20;
+const SEED_RADIUS: usize = 2;
+const SEED_SUPPORT: f32 = 2.0;
+const BASIN_RADIUS: usize = 5;
+const BASIN_EXTEND: usize = 5;
+const MAX_SIZE_FRACTION: f32 = 0.4;
 
 pub(crate) struct Prediction {
     pub(crate) width: usize,
     pub(crate) height: usize,
-    pub(crate) depth: usize,
-    pub(crate) channels: [Vec<f32>; 4],
-}
-
-impl Prediction {
-    pub(crate) fn shape(&self) -> [usize; 3] {
-        [self.width, self.height, self.depth]
-    }
+    pub(crate) channels: [Vec<f32>; 3],
 }
 
 pub(crate) fn labels(
     prediction: &Prediction,
-    spacing: [f64; 3],
     foreground_threshold: f32,
     density_threshold: f32,
 ) -> Vec<u32> {
-    let shape = prediction.shape();
-    let area = shape[0] * shape[1] * shape[2];
-    let foreground = &prediction.channels[0];
-    let mut mask = vec![0u8; area];
-    for (index, value) in foreground.iter().enumerate() {
-        if *value > foreground_threshold {
-            mask[index] = 1;
-        }
-    }
-    if !mask.iter().any(|value| *value != 0) {
+    let width = prediction.width;
+    let height = prediction.height;
+    let area = width * height;
+    let probability = &prediction.channels[0];
+    let flow_y = &prediction.channels[1];
+    let flow_x = &prediction.channels[2];
+    let threshold = logit(foreground_threshold);
+    let foreground = probability
+        .iter()
+        .enumerate()
+        .filter(|(_, value)| **value > threshold)
+        .map(|(index, _)| index as u32)
+        .collect::<Vec<_>>();
+    if foreground.is_empty() {
         return vec![0; area];
     }
-    let zero = (prediction.depth == 1).then(|| vec![0f32; area]);
-    let z = zero
-        .as_ref()
-        .map_or(prediction.channels[1].as_slice(), |zero| zero.as_slice());
-    let flow = [
-        prediction.channels[3].as_slice(),
-        prediction.channels[2].as_slice(),
-        z,
-    ];
-    let finest = spacing
-        .iter()
-        .copied()
-        .fold(f64::INFINITY, f64::min)
-        .max(f64::MIN_POSITIVE);
-    let scale = [
-        (spacing[0] / finest) as f32,
-        (spacing[1] / finest) as f32,
-        (spacing[2] / finest) as f32,
-    ];
-    let mut density = flow_density(flow, &mask, shape, scale);
-    density = gaussian(&density, shape);
-    for (value, mask) in density.iter_mut().zip(&mask) {
-        if *mask == 0 {
-            *value = 0.0;
-        }
-    }
-    let markers = components(&density, density_threshold, shape);
-    drop(density);
-    let heightmap = heightmap(foreground, flow);
-    let mut segmentation = watershed(&heightmap, &markers, &mask, shape);
-    drop(markers);
-    renumber(&mut segmentation);
-    segmentation
-}
-
-fn flow_density(flow: [&[f32]; 3], mask: &[u8], shape: [usize; 3], scale: [f32; 3]) -> Vec<f32> {
-    let area = shape[0] * shape[1] * shape[2];
-    let indices = (0..area)
-        .filter(|index| mask[*index] != 0)
+    let padded_width = width + 2 * PADDING;
+    let padded_height = height + 2 * PADDING;
+    let padded_area = padded_width * padded_height;
+    let mut histogram = vec![0f32; padded_area];
+    let mut target = vec![0u32; foreground.len()];
+    let ends = foreground
+        .par_iter()
+        .map(|index| trace(*index as usize, width, height, flow_x, flow_y))
         .collect::<Vec<_>>();
-    let mut density = vec![0f32; area];
-    for chunk in indices.chunks(TRACE_BATCH) {
-        let mut positions = chunk
-            .iter()
-            .map(|index| coordinate(*index, shape))
-            .collect::<Vec<_>>();
-        positions.par_iter_mut().for_each(|position| {
-            trace(position, flow, mask, shape, scale);
-        });
-        for position in positions {
-            density[flat_index(position, shape, scale)] += 1.0;
+    for (slot, [x, y]) in ends.iter().enumerate() {
+        let column = (x.floor() as usize + PADDING).min(padded_width - 1);
+        let row = (y.floor() as usize + PADDING).min(padded_height - 1);
+        let index = row * padded_width + column;
+        histogram[index] += 1.0;
+        target[slot] = index as u32;
+    }
+    let horizontal = maximum(&histogram, padded_width, padded_height, true);
+    let peak = maximum(&horizontal, padded_width, padded_height, false);
+    let mut seeds = (0..padded_area)
+        .filter(|index| {
+            histogram[*index] > density_threshold && histogram[*index] >= peak[*index] - 1.0e-6
+        })
+        .collect::<Vec<_>>();
+    seeds.sort_by(|left, right| histogram[*left].total_cmp(&histogram[*right]));
+    drop(peak);
+    drop(horizontal);
+    let mut basin = vec![0u32; padded_area];
+    let side = 2 * BASIN_RADIUS + 1;
+    let mut region = vec![0u8; side * side];
+    for (slot, seed) in seeds.iter().enumerate() {
+        let seed_row = *seed / padded_width;
+        let seed_column = *seed % padded_width;
+        region.fill(0);
+        region[BASIN_RADIUS * side + BASIN_RADIUS] = 1;
+        for _ in 0..BASIN_EXTEND {
+            expand(&mut region, side);
+            for row in 0..side {
+                let global_row = seed_row as isize + row as isize - BASIN_RADIUS as isize;
+                for column in 0..side {
+                    let cell = row * side + column;
+                    if region[cell] == 0 {
+                        continue;
+                    }
+                    let global_column =
+                        seed_column as isize + column as isize - BASIN_RADIUS as isize;
+                    let supported = global_row >= 0
+                        && global_row < padded_height as isize
+                        && global_column >= 0
+                        && global_column < padded_width as isize
+                        && histogram[global_row as usize * padded_width + global_column as usize]
+                            > SEED_SUPPORT;
+                    if !supported {
+                        region[cell] = 0;
+                    }
+                }
+            }
+        }
+        let claim = (slot + 1) as u32;
+        for row in 0..side {
+            let global_row = seed_row as isize + row as isize - BASIN_RADIUS as isize;
+            if global_row < 0 || global_row >= padded_height as isize {
+                continue;
+            }
+            for column in 0..side {
+                if region[row * side + column] == 0 {
+                    continue;
+                }
+                let global_column = seed_column as isize + column as isize - BASIN_RADIUS as isize;
+                if global_column < 0 || global_column >= padded_width as isize {
+                    continue;
+                }
+                let index = global_row as usize * padded_width + global_column as usize;
+                if basin[index] < claim {
+                    basin[index] = claim;
+                }
+            }
         }
     }
-    density
+    drop(histogram);
+    drop(seeds);
+    let mut labels = vec![0u32; area];
+    for (slot, index) in foreground.iter().enumerate() {
+        labels[*index as usize] = basin[target[slot] as usize];
+    }
+    drop(basin);
+    drop(target);
+    let mut counts = vec![0u32; 1];
+    for label in &labels {
+        if *label as usize >= counts.len() {
+            counts.resize(*label as usize + 1, 0);
+        }
+        counts[*label as usize] += 1;
+    }
+    let limit = (area as f32 * MAX_SIZE_FRACTION) as u32;
+    for label in labels.iter_mut() {
+        if counts[*label as usize] > limit {
+            *label = 0;
+        }
+    }
+    renumber(&mut labels);
+    fill_holes(&mut labels, width, height);
+    labels
 }
 
-fn trace(
-    position: &mut [f32; 3],
-    flow: [&[f32]; 3],
-    mask: &[u8],
-    shape: [usize; 3],
-    scale: [f32; 3],
-) {
-    let upper = [
-        (shape[0] - 1) as f32 * scale[0],
-        (shape[1] - 1) as f32 * scale[1],
-        (shape[2] - 1) as f32 * scale[2],
-    ];
-    *position = [
-        position[0] * scale[0],
-        position[1] * scale[1],
-        position[2] * scale[2],
-    ];
+fn logit(probability: f32) -> f32 {
+    if probability <= 0.0 {
+        return f32::NEG_INFINITY;
+    }
+    if probability >= 1.0 {
+        return f32::INFINITY;
+    }
+    (probability / (1.0 - probability)).ln()
+}
+
+fn trace(index: usize, width: usize, height: usize, flow_x: &[f32], flow_y: &[f32]) -> [f32; 2] {
+    let mut x = (index % width) as f32;
+    let mut y = (index / width) as f32;
+    let limit_x = (width - 1) as f32;
+    let limit_y = (height - 1) as f32;
     for _ in 0..INTEGRATION_STEPS {
-        let mut step = sample(flow, shape, *position, scale);
-        let mut middle = [0f32; 3];
-        for axis in 0..3 {
-            middle[axis] = position[axis] + 0.5 * STEP_SIZE * step[axis] * scale[axis];
-        }
-        clip(&mut middle, upper);
-        step = sample(flow, shape, middle, scale);
-        let convergence = (0..3)
-            .map(|axis| (STEP_SIZE * step[axis] * scale[axis]).abs())
-            .fold(0.0f32, f32::max);
-        if convergence < CONVERGENCE {
-            break;
-        }
-        let mut proposed = [0f32; 3];
-        for axis in 0..3 {
-            proposed[axis] = position[axis] + STEP_SIZE * step[axis] * scale[axis];
-        }
-        if !inside(&proposed, upper) || mask[flat_index(proposed, shape, scale)] == 0 {
-            break;
-        }
-        *position = proposed;
+        let [step_x, step_y] = sample(flow_x, flow_y, width, height, x, y);
+        x = (x + step_x / FLOW_DIVISOR).clamp(0.0, limit_x);
+        y = (y + step_y / FLOW_DIVISOR).clamp(0.0, limit_y);
     }
+    [x, y]
 }
 
-fn sample(flow: [&[f32]; 3], shape: [usize; 3], position: [f32; 3], scale: [f32; 3]) -> [f32; 3] {
-    let upper = [
-        (shape[0] - 1) as f32,
-        (shape[1] - 1) as f32,
-        (shape[2] - 1) as f32,
+fn sample(flow_x: &[f32], flow_y: &[f32], width: usize, height: usize, x: f32, y: f32) -> [f32; 2] {
+    if width == 1 || height == 1 {
+        return [0.0, 0.0];
+    }
+    let position_x = x * width as f32 / (width - 1) as f32 - 0.5;
+    let position_y = y * height as f32 / (height - 1) as f32 - 0.5;
+    let left = position_x.floor() as isize;
+    let top = position_y.floor() as isize;
+    let fraction_x = position_x - left as f32;
+    let fraction_y = position_y - top as f32;
+    let mut result = [0f32; 2];
+    let weights = [
+        (1.0 - fraction_x) * (1.0 - fraction_y),
+        fraction_x * (1.0 - fraction_y),
+        (1.0 - fraction_x) * fraction_y,
+        fraction_x * fraction_y,
     ];
-    let mut clamped = [
-        position[0] / scale[0],
-        position[1] / scale[1],
-        position[2] / scale[2],
+    let corners = [
+        (left, top),
+        (left + 1, top),
+        (left, top + 1),
+        (left + 1, top + 1),
     ];
-    clip(&mut clamped, upper);
-    let lower = [
-        clamped[0] as usize,
-        clamped[1] as usize,
-        clamped[2] as usize,
-    ];
-    let fraction = [
-        clamped[0] - lower[0] as f32,
-        clamped[1] - lower[1] as f32,
-        clamped[2] - lower[2] as f32,
-    ];
-    let next = [
-        (lower[0] + 1).min(shape[0] - 1),
-        (lower[1] + 1).min(shape[1] - 1),
-        (lower[2] + 1).min(shape[2] - 1),
-    ];
-    let stride = [1usize, shape[0], shape[0] * shape[1]];
-    let base = lower[0] * stride[0] + lower[1] * stride[1] + lower[2] * stride[2];
-    let step_x = (next[0] - lower[0]) * stride[0];
-    let step_y = (next[1] - lower[1]) * stride[1];
-    let step_z = (next[2] - lower[2]) * stride[2];
-    let offsets = [
-        base,
-        base + step_x,
-        base + step_y,
-        base + step_x + step_y,
-        base + step_z,
-        base + step_x + step_z,
-        base + step_y + step_z,
-        base + step_x + step_y + step_z,
-    ];
-    let mut result = [0f32; 3];
-    for axis in 0..3 {
-        let values = flow[axis];
-        let c00 = values[offsets[0]] + fraction[0] * (values[offsets[1]] - values[offsets[0]]);
-        let c01 = values[offsets[2]] + fraction[0] * (values[offsets[3]] - values[offsets[2]]);
-        let c10 = values[offsets[4]] + fraction[0] * (values[offsets[5]] - values[offsets[4]]);
-        let c11 = values[offsets[6]] + fraction[0] * (values[offsets[7]] - values[offsets[6]]);
-        let c0 = c00 + fraction[1] * (c01 - c00);
-        let c1 = c10 + fraction[1] * (c11 - c10);
-        result[axis] = -(c0 + fraction[2] * (c1 - c0));
+    for ((column, row), weight) in corners.into_iter().zip(weights) {
+        if column < 0 || column >= width as isize || row < 0 || row >= height as isize {
+            continue;
+        }
+        let index = row as usize * width + column as usize;
+        result[0] += flow_x[index] * weight;
+        result[1] += flow_y[index] * weight;
     }
     result
 }
 
-fn coordinate(index: usize, shape: [usize; 3]) -> [f32; 3] {
-    let x = index % shape[0];
-    let y = index / shape[0] % shape[1];
-    let z = index / (shape[0] * shape[1]);
-    [x as f32, y as f32, z as f32]
-}
-
-fn flat_index(position: [f32; 3], shape: [usize; 3], scale: [f32; 3]) -> usize {
-    let upper = [
-        (shape[0] - 1) as f32,
-        (shape[1] - 1) as f32,
-        (shape[2] - 1) as f32,
-    ];
-    let mut index = [0usize; 3];
-    for axis in 0..3 {
-        let value = (position[axis] / scale[axis]).clamp(0.0, upper[axis]);
-        index[axis] = (value + 0.5) as usize;
-    }
-    index[0] + shape[0] * (index[1] + shape[1] * index[2])
-}
-
-fn clip(position: &mut [f32; 3], upper: [f32; 3]) {
-    for axis in 0..3 {
-        position[axis] = position[axis].clamp(0.0, upper[axis]);
-    }
-}
-
-fn inside(position: &[f32; 3], upper: [f32; 3]) -> bool {
-    (0..3).all(|axis| position[axis] >= 0.0 && position[axis] <= upper[axis])
-}
-
-fn gaussian(values: &[f32], shape: [usize; 3]) -> Vec<f32> {
-    let radius = ((3.0 * SIGMA).ceil() as usize).max(1);
-    let kernel = grana_core::gaussian_half(SIGMA as f32, radius);
-    let mut current = values.to_vec();
-    if shape[2] > 1 {
-        current = convolve_axis(&current, shape, 2, &kernel);
-    }
-    current = convolve_axis(&current, shape, 1, &kernel);
-    convolve_axis(&current, shape, 0, &kernel)
-}
-
-fn convolve_axis(values: &[f32], shape: [usize; 3], axis: usize, kernel: &[f32]) -> Vec<f32> {
-    let width = shape[0];
-    let height = shape[1];
-    let depth = shape[2];
+fn maximum(values: &[f32], width: usize, height: usize, horizontal: bool) -> Vec<f32> {
     let mut output = vec![0f32; values.len()];
-    if axis == 0 {
+    if horizontal {
         output
             .par_chunks_mut(width)
             .enumerate()
-            .for_each(|(row, output)| {
-                let base = row * width;
-                for offset in 0..width {
-                    let mut total = kernel[0] * values[base + offset];
-                    for (tap, coefficient) in kernel.iter().enumerate().skip(1) {
-                        let below = mirror(offset as isize - tap as isize, width);
-                        let above = mirror(offset as isize + tap as isize, width);
-                        total += coefficient * (values[base + below] + values[base + above]);
+            .for_each(|(row, out)| {
+                let source = &values[row * width..(row + 1) * width];
+                for (column, out) in out.iter_mut().enumerate() {
+                    let start = column.saturating_sub(SEED_RADIUS);
+                    let end = (column + SEED_RADIUS + 1).min(width);
+                    let mut peak = f32::NEG_INFINITY;
+                    for value in &source[start..end] {
+                        peak = peak.max(*value);
                     }
-                    output[offset] = total;
+                    *out = peak;
                 }
-            });
-        return output;
-    }
-    if axis == 1 {
-        output
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(index, output)| {
-                let x = index % width;
-                let y = index / width % height;
-                let z = index / (width * height);
-                let base = z * width * height + x;
-                let mut total = kernel[0] * values[base + y * width];
-                for (tap, coefficient) in kernel.iter().enumerate().skip(1) {
-                    let below = mirror(y as isize - tap as isize, height);
-                    let above = mirror(y as isize + tap as isize, height);
-                    total +=
-                        coefficient * (values[base + below * width] + values[base + above * width]);
-                }
-                *output = total;
             });
         return output;
     }
     output
-        .par_iter_mut()
+        .par_chunks_mut(width)
         .enumerate()
-        .for_each(|(index, output)| {
-            let x = index % width;
-            let y = index / width % height;
-            let z = index / (width * height);
-            let base = y * width + x;
-            let mut total = kernel[0] * values[base + z * width * height];
-            for (tap, coefficient) in kernel.iter().enumerate().skip(1) {
-                let below = mirror(z as isize - tap as isize, depth);
-                let above = mirror(z as isize + tap as isize, depth);
-                total += coefficient
-                    * (values[base + below * width * height]
-                        + values[base + above * width * height]);
+        .for_each(|(row, out)| {
+            let first = row.saturating_sub(SEED_RADIUS);
+            let last = (row + SEED_RADIUS).min(height - 1);
+            for (column, out) in out.iter_mut().enumerate() {
+                let mut peak = f32::NEG_INFINITY;
+                for near in first..=last {
+                    peak = peak.max(values[near * width + column]);
+                }
+                *out = peak;
             }
-            *output = total;
         });
     output
 }
 
-fn mirror(index: isize, length: usize) -> usize {
-    if length == 1 {
-        return 0;
-    }
-    let length = length as isize;
-    let period = 2 * (length - 1);
-    let mut value = index.rem_euclid(period);
-    if value >= length {
-        value = period - value;
-    }
-    value as usize
-}
-
-fn components(values: &[f32], threshold: f32, shape: [usize; 3]) -> Vec<u32> {
-    let mut labels = vec![0u32; values.len()];
-    let mut queue = VecDeque::new();
-    let mut next = 0u32;
-    for seed in 0..values.len() {
-        if values[seed] <= threshold || labels[seed] != 0 {
-            continue;
-        }
-        next += 1;
-        labels[seed] = next;
-        queue.push_back(seed);
-        while let Some(index) = queue.pop_front() {
-            let x = index % shape[0];
-            let y = index / shape[0] % shape[1];
-            let z = index / (shape[0] * shape[1]);
-            for offset_z in -1isize..=1 {
-                let near_z = z as isize + offset_z;
-                if near_z < 0 || near_z >= shape[2] as isize {
-                    continue;
-                }
-                for offset_y in -1isize..=1 {
-                    let near_y = y as isize + offset_y;
-                    if near_y < 0 || near_y >= shape[1] as isize {
-                        continue;
-                    }
-                    for offset_x in -1isize..=1 {
-                        let near_x = x as isize + offset_x;
-                        if near_x < 0 || near_x >= shape[0] as isize {
-                            continue;
-                        }
-                        if offset_x == 0 && offset_y == 0 && offset_z == 0 {
-                            continue;
-                        }
-                        let neighbour = near_x as usize
-                            + shape[0] * (near_y as usize + shape[1] * near_z as usize);
-                        if values[neighbour] > threshold && labels[neighbour] == 0 {
-                            labels[neighbour] = next;
-                            queue.push_back(neighbour);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    labels
-}
-
-fn heightmap(foreground: &[f32], flow: [&[f32]; 3]) -> Vec<f32> {
-    let mut maximum = 0f32;
-    let mut norms = vec![0f32; foreground.len()];
-    for (index, norm) in norms.iter_mut().enumerate() {
-        let z = flow[0][index];
-        let y = flow[1][index];
-        let x = flow[2][index];
-        *norm = (z * z + y * y + x * x).sqrt();
-        maximum = maximum.max(*norm);
-    }
-    let mut inverted_max = 0f32;
-    for norm in &norms {
-        inverted_max = inverted_max.max(maximum - norm);
-    }
-    let denominator = inverted_max + 1.0e-9;
-    let mut heightmap = vec![0f32; foreground.len()];
-    for (index, height) in heightmap.iter_mut().enumerate() {
-        let inverted = (maximum - norms[index]) / denominator;
-        *height = FOREGROUND_WEIGHT * (1.0 - foreground[index].clamp(0.0, 1.0))
-            + (1.0 - FOREGROUND_WEIGHT) * inverted;
-    }
-    heightmap
-}
-
-fn watershed(heightmap: &[f32], markers: &[u32], mask: &[u8], shape: [usize; 3]) -> Vec<u32> {
-    let mut minimum = f32::INFINITY;
-    let mut maximum = f32::NEG_INFINITY;
-    for (index, value) in heightmap.iter().enumerate() {
-        if mask[index] == 0 {
-            continue;
-        }
-        minimum = minimum.min(*value);
-        maximum = maximum.max(*value);
-    }
-    let mut levels = vec![0u16; heightmap.len()];
-    let range = (maximum - minimum) as f64;
-    if range > 0.0 {
-        let scale = (LEVELS - 1) as f64 / range;
-        for (index, level) in levels.iter_mut().enumerate() {
-            if mask[index] == 0 {
+fn expand(region: &mut [u8], side: usize) {
+    let source = region.to_vec();
+    for row in 0..side {
+        for column in 0..side {
+            if source[row * side + column] == 0 {
                 continue;
             }
-            let quantized =
-                ((heightmap[index] - minimum) as f64 * scale).clamp(0.0, (LEVELS - 1) as f64);
-            *level = quantized as u16;
-        }
-    }
-    let mut buckets = (0..LEVELS).map(|_| Vec::new()).collect::<Vec<Vec<u64>>>();
-    let mut labels = vec![0u32; heightmap.len()];
-    let mut current = LEVELS;
-    for (index, marker) in markers.iter().enumerate() {
-        if mask[index] == 0 || *marker == 0 {
-            continue;
-        }
-        labels[index] = *marker;
-        let level = levels[index] as usize;
-        buckets[level].push(index as u64);
-        current = current.min(level);
-    }
-    while current < LEVELS {
-        let mut bucket = std::mem::take(&mut buckets[current]);
-        while let Some(index) = bucket.pop() {
-            let index = index as usize;
-            let label = labels[index];
-            let x = index % shape[0];
-            let y = index / shape[0] % shape[1];
-            let z = index / (shape[0] * shape[1]);
-            for neighbour in neighbours(x, y, z, shape).into_iter().flatten() {
-                if mask[neighbour] == 0 || labels[neighbour] != 0 {
-                    continue;
-                }
-                labels[neighbour] = label;
-                let level = (levels[neighbour] as usize).max(current);
-                if level == current {
-                    bucket.push(neighbour as u64);
-                } else {
-                    buckets[level].push(neighbour as u64);
+            let top = row.saturating_sub(1);
+            let bottom = (row + 1).min(side - 1);
+            let left = column.saturating_sub(1);
+            let right = (column + 1).min(side - 1);
+            for near_row in top..=bottom {
+                for near_column in left..=right {
+                    region[near_row * side + near_column] = 1;
                 }
             }
         }
-        current += 1;
     }
-    labels
-}
-
-fn neighbours(x: usize, y: usize, z: usize, shape: [usize; 3]) -> [Option<usize>; 6] {
-    let stride_y = shape[0];
-    let stride_z = shape[0] * shape[1];
-    let index = x + stride_y * y + stride_z * z;
-    [
-        (x > 0).then(|| index - 1),
-        (x + 1 < shape[0]).then(|| index + 1),
-        (y > 0).then(|| index - stride_y),
-        (y + 1 < shape[1]).then(|| index + stride_y),
-        (z > 0).then(|| index - stride_z),
-        (z + 1 < shape[2]).then(|| index + stride_z),
-    ]
 }
 
 fn renumber(labels: &mut [u32]) {
@@ -480,5 +276,103 @@ fn renumber(labels: &mut [u32]) {
             *slot = next;
         }
         *label = *slot;
+    }
+}
+
+fn fill_holes(labels: &mut [u32], width: usize, height: usize) {
+    let mut maximum = 0u32;
+    for label in labels.iter() {
+        maximum = maximum.max(*label);
+    }
+    if maximum == 0 {
+        return;
+    }
+    let mut bounds = vec![(usize::MAX, usize::MAX, 0usize, 0usize); maximum as usize + 1];
+    for row in 0..height {
+        for column in 0..width {
+            let label = labels[row * width + column];
+            if label == 0 {
+                continue;
+            }
+            let entry = &mut bounds[label as usize];
+            entry.0 = entry.0.min(column);
+            entry.1 = entry.1.min(row);
+            entry.2 = entry.2.max(column);
+            entry.3 = entry.3.max(row);
+        }
+    }
+    for (index, bound) in bounds.iter().enumerate().skip(1) {
+        let (left, top, right, bottom) = *bound;
+        if left > right {
+            continue;
+        }
+        let span = right - left + 1;
+        let rows = bottom - top + 1;
+        let label = index as u32;
+        let patch = (0..rows)
+            .flat_map(|row| {
+                let start = (top + row) * width + left;
+                labels[start..start + span].iter().copied()
+            })
+            .collect::<Vec<_>>();
+        let filler = Filler {
+            patch: &patch,
+            span,
+            label,
+        };
+        let mut reachable = vec![0u8; span * rows];
+        let mut queue = VecDeque::new();
+        for column in 0..span {
+            filler.seed(&mut reachable, &mut queue, column, 0);
+            filler.seed(&mut reachable, &mut queue, column, rows - 1);
+        }
+        for row in 0..rows {
+            filler.seed(&mut reachable, &mut queue, 0, row);
+            filler.seed(&mut reachable, &mut queue, span - 1, row);
+        }
+        while let Some(cell) = queue.pop_front() {
+            let column = cell % span;
+            let row = cell / span;
+            let near = [
+                (column.wrapping_sub(1), row),
+                (column + 1, row),
+                (column, row.wrapping_sub(1)),
+                (column, row + 1),
+            ];
+            for (near_column, near_row) in near {
+                if near_column >= span || near_row >= rows {
+                    continue;
+                }
+                filler.seed(&mut reachable, &mut queue, near_column, near_row);
+            }
+        }
+        for row in 0..rows {
+            for column in 0..span {
+                let cell = row * span + column;
+                if reachable[cell] == 0 && patch[cell] != label {
+                    labels[(top + row) * width + left + column] = label;
+                }
+            }
+        }
+    }
+}
+
+struct Filler<'a> {
+    patch: &'a [u32],
+    span: usize,
+    label: u32,
+}
+
+impl Filler<'_> {
+    fn seed(&self, reachable: &mut [u8], queue: &mut VecDeque<usize>, column: usize, row: usize) {
+        let cell = row * self.span + column;
+        if reachable[cell] != 0 {
+            return;
+        }
+        if self.patch[cell] == self.label {
+            return;
+        }
+        reachable[cell] = 1;
+        queue.push_back(cell);
     }
 }

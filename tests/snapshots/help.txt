@@ -475,8 +475,9 @@ Arguments:
 
 Options:
       --series <SERIES>        Zero-based series index
-      --preset <PRESET>        Analysis preset [default: spots] [possible values: spots, surfaces,
-                               filaments, neurons, tracking, cell-tracking, colocalization]
+      --preset <PRESET>        Analysis preset; cells uses Cellpose-SAM [default: spots] [possible
+                               values: spots, surfaces, cells, filaments, neurons, tracking,
+                               cell-tracking, colocalization]
       --channel <CHANNEL>      Channel the preset detects on
       --secondary <SECONDARY>  Second channel of a colocalization pair
       --spacing <XYZ>          Voxel spacing in um

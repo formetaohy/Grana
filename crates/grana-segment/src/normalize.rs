@@ -1,6 +1,6 @@
 const LOWER: f64 = 1.0;
 const UPPER: f64 = 99.0;
-const EPSILON: f32 = 1.0e-7;
+const MINIMUM_SPAN: f32 = 1.0e-3;
 const SAMPLE_LIMIT: usize = 1_000_000;
 
 pub(crate) fn stack(planes: &[Vec<f32>]) -> Vec<Vec<f32>> {
@@ -9,17 +9,13 @@ pub(crate) fn stack(planes: &[Vec<f32>]) -> Vec<Vec<f32>> {
         .map(|plane| plane.as_slice())
         .collect::<Vec<_>>();
     let (low, high) = percentiles(&borrowed);
+    if high - low <= MINIMUM_SPAN {
+        return planes.iter().map(|plane| vec![0.0; plane.len()]).collect();
+    }
+    let span = high - low;
     planes
         .iter()
-        .map(|plane| stretch(plane, low, high))
-        .collect()
-}
-
-fn stretch(values: &[f32], low: f32, high: f32) -> Vec<f32> {
-    let span = high - low + EPSILON;
-    values
-        .iter()
-        .map(|value| ((value - low) / span).clamp(0.0, 1.0))
+        .map(|plane| plane.iter().map(|value| (value - low) / span).collect())
         .collect()
 }
 

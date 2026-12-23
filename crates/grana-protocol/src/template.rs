@@ -13,6 +13,7 @@ use crate::{
 pub enum ProtocolPreset {
     Spots,
     Surfaces,
+    Cells,
     Filaments,
     Neurons,
     Tracking,
@@ -21,9 +22,10 @@ pub enum ProtocolPreset {
 }
 
 impl ProtocolPreset {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Spots,
         Self::Surfaces,
+        Self::Cells,
         Self::Filaments,
         Self::Neurons,
         Self::Tracking,
@@ -35,6 +37,7 @@ impl ProtocolPreset {
         match name {
             "spots" => Some(Self::Spots),
             "surfaces" => Some(Self::Surfaces),
+            "cells" => Some(Self::Cells),
             "filaments" => Some(Self::Filaments),
             "neurons" => Some(Self::Neurons),
             "tracking" => Some(Self::Tracking),
@@ -48,6 +51,7 @@ impl ProtocolPreset {
         match self {
             Self::Spots => "spots",
             Self::Surfaces => "surfaces",
+            Self::Cells => "cells",
             Self::Filaments => "filaments",
             Self::Neurons => "neurons",
             Self::Tracking => "tracking",
@@ -114,7 +118,32 @@ impl Protocol {
             }
         };
         let primary = resolve(primary, "the preset")?;
-        if preset == ProtocolPreset::CellTracking {
+        let (sets, coloc) = if preset == ProtocolPreset::Cells {
+            let volume = if level.extent().z() > 1 {
+                spacing.x() * spacing.y() * spacing.z()
+            } else {
+                spacing.x() * spacing.y()
+            };
+            let source = SourceSpec::Segments {
+                channel: primary,
+                foreground: 0.5,
+                density: 10.0,
+                min_volume: (15.0 * volume).clamp(1.0e-9, 1000.0),
+                seeds: Vec::new(),
+                seed_source: None,
+            };
+            (
+                vec![set_of(
+                    "cells",
+                    "Cells",
+                    [0.2, 0.7, 1.0],
+                    source,
+                    None,
+                    Vec::new(),
+                )],
+                None,
+            )
+        } else if preset == ProtocolPreset::CellTracking {
             let channel = channels
                 .iter()
                 .find(|channel| channel.name() == primary)
@@ -164,108 +193,87 @@ impl Protocol {
                 Some(track_of(style.params(), style.thickness(), style.visible())),
                 vec![TrackExportSpec::Ctc],
             ));
-            return Protocol {
-                origin: None,
-                stitch: None,
-                region: None,
-                render: None,
-                channels: channel_specs,
-                derived: Vec::new(),
-                drifts: Vec::new(),
-                registration: None,
-                mask_radius: 0.0,
-                mask_filter: None,
-                annotations: Vec::new(),
-                profiles: Vec::new(),
-                distance_profiles: Vec::new(),
-                sets,
-                relations: Vec::new(),
-                coloc: None,
-                composition: None,
-                label_images: Vec::new(),
-                view: None,
-                animations: Vec::new(),
-                selected_animation: None,
-                views: Vec::new(),
-                snapshot: None,
-                figure: None,
-                overrides: Vec::new(),
-                disabled: Vec::new(),
-            }
-            .checked();
-        }
-        let kind = match preset {
-            ProtocolPreset::Spots | ProtocolPreset::Tracking | ProtocolPreset::Colocalization => {
-                ObjectKind::Spots
-            }
-            ProtocolPreset::Surfaces => ObjectKind::Surfaces,
-            ProtocolPreset::Filaments | ProtocolPreset::Neurons => ObjectKind::Filaments,
-            ProtocolPreset::CellTracking => unreachable!("cell tracking builds two surface sets"),
+            (sets, None)
+        } else {
+            let kind = match preset {
+                ProtocolPreset::Spots
+                | ProtocolPreset::Tracking
+                | ProtocolPreset::Colocalization => ObjectKind::Spots,
+                ProtocolPreset::Surfaces => ObjectKind::Surfaces,
+                ProtocolPreset::Filaments | ProtocolPreset::Neurons => ObjectKind::Filaments,
+                ProtocolPreset::Cells | ProtocolPreset::CellTracking => {
+                    unreachable!("cells and cell tracking build their own sets")
+                }
+            };
+            let params = match preset {
+                ProtocolPreset::Neurons => ObjectParams::Filaments(FilamentParams::new(
+                    Threshold::local(0.05),
+                    0.5,
+                    0.0,
+                    f32::INFINITY,
+                )),
+                _ => kind.default_params(spacing),
+            };
+            let source = source_of(&primary, params);
+            let key = match preset {
+                ProtocolPreset::Neurons => "neurons",
+                _ => kind.key(),
+            };
+            let name = match preset {
+                ProtocolPreset::Neurons => "Neurons",
+                _ => kind.name(),
+            };
+            let color = match preset {
+                ProtocolPreset::Spots
+                | ProtocolPreset::Tracking
+                | ProtocolPreset::Colocalization => [1.0, 0.45, 0.1],
+                ProtocolPreset::Surfaces | ProtocolPreset::CellTracking => [0.2, 0.7, 1.0],
+                ProtocolPreset::Filaments | ProtocolPreset::Neurons => [0.4, 1.0, 0.5],
+                ProtocolPreset::Cells => unreachable!("cells build their own set"),
+            };
+            let track = match preset {
+                ProtocolPreset::Tracking => {
+                    let style = ObjectKind::Spots.track_style(spacing);
+                    Some(track_of(style.params(), style.thickness(), style.visible()))
+                }
+                _ => None,
+            };
+            let coloc = match preset {
+                ProtocolPreset::Colocalization => {
+                    let second = match secondary {
+                        Some(name) => resolve(Some(name), "the colocalization pair")?,
+                        None => channels
+                            .iter()
+                            .map(|channel| channel.name().to_string())
+                            .find(|name| name != &primary)
+                            .ok_or_else(|| {
+                                ProtocolError::Invalid(
+                                    "colocalization needs two channels in the dataset".to_string(),
+                                )
+                            })?,
+                    };
+                    let settings = ColocSettings::default();
+                    Some(ColocSpec {
+                        settings: ColocSettingsSpec {
+                            permutations: settings.permutations(),
+                            block: settings.block(),
+                            precision: settings.precision().name().to_string(),
+                        },
+                        pairs: vec![ColocPairSpec {
+                            a: primary,
+                            b: second,
+                            thresholds: [0.5, 0.5],
+                        }],
+                        mask: None,
+                    })
+                }
+                _ => None,
+            };
+            (
+                vec![set_of(key, name, color, source, track, Vec::new())],
+                coloc,
+            )
         };
-        let params = match preset {
-            ProtocolPreset::Neurons => ObjectParams::Filaments(FilamentParams::new(
-                Threshold::local(0.05),
-                0.5,
-                0.0,
-                f32::INFINITY,
-            )),
-            _ => kind.default_params(spacing),
-        };
-        let source = source_of(&primary, params);
-        let key = match preset {
-            ProtocolPreset::Neurons => "neurons",
-            _ => kind.key(),
-        };
-        let name = match preset {
-            ProtocolPreset::Neurons => "Neurons",
-            _ => kind.name(),
-        };
-        let color = match preset {
-            ProtocolPreset::Spots | ProtocolPreset::Tracking | ProtocolPreset::Colocalization => {
-                [1.0, 0.45, 0.1]
-            }
-            ProtocolPreset::Surfaces | ProtocolPreset::CellTracking => [0.2, 0.7, 1.0],
-            ProtocolPreset::Filaments | ProtocolPreset::Neurons => [0.4, 1.0, 0.5],
-        };
-        let track = match preset {
-            ProtocolPreset::Tracking => {
-                let style = ObjectKind::Spots.track_style(spacing);
-                Some(track_of(style.params(), style.thickness(), style.visible()))
-            }
-            _ => None,
-        };
-        let coloc = match preset {
-            ProtocolPreset::Colocalization => {
-                let second = match secondary {
-                    Some(name) => resolve(Some(name), "the colocalization pair")?,
-                    None => channels
-                        .iter()
-                        .map(|channel| channel.name().to_string())
-                        .find(|name| name != &primary)
-                        .ok_or_else(|| {
-                            ProtocolError::Invalid(
-                                "colocalization needs two channels in the dataset".to_string(),
-                            )
-                        })?,
-                };
-                let settings = ColocSettings::default();
-                Some(ColocSpec {
-                    settings: ColocSettingsSpec {
-                        permutations: settings.permutations(),
-                        block: settings.block(),
-                        precision: settings.precision().name().to_string(),
-                    },
-                    pairs: vec![ColocPairSpec {
-                        a: primary,
-                        b: second,
-                        thresholds: [0.5, 0.5],
-                    }],
-                    mask: None,
-                })
-            }
-            _ => None,
-        };
-        let set = set_of(key, name, color, source, track, Vec::new());
         Protocol {
             origin: None,
             stitch: None,
@@ -280,7 +288,7 @@ impl Protocol {
             annotations: Vec::new(),
             profiles: Vec::new(),
             distance_profiles: Vec::new(),
-            sets: vec![set],
+            sets,
             relations: Vec::new(),
             coloc,
             composition: None,
