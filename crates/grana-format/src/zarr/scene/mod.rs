@@ -66,7 +66,8 @@ impl Scene {
         }
         let nodes = nodes(&systems, &groups, &images);
         let matrices = crate::zarr::matrix::Source::new(&root, group);
-        let resolved = links(&tag, transforms, &endpoints, &nodes, &matrices)?;
+        let mut resolved = links(&tag, transforms, &endpoints, &nodes, &matrices)?;
+        resolved.extend(graph::member_links(&tag, &nodes, &groups, &images)?);
         let reference = reference(&images)?;
         let display = display(&systems, &nodes, &groups, &images, reference)?;
         for (index, node) in nodes.iter().enumerate() {

@@ -224,20 +224,22 @@ pub fn open(root: &Root) -> Result<Plate, Error> {
     wells.sort_by(|left, right| {
         (left.row, left.column, &left.path).cmp(&(right.row, right.column, &right.path))
     });
-    let mut collected = wells
-        .par_iter()
-        .map(|spec| {
-            let label = format!("{}{}", rows[spec.row], columns[spec.column]);
-            let mut fields = well_fields(root, spec, &label)?;
-            fields.sort_by(|left, right| natural(&left.path, &right.path));
-            Ok(Well {
-                label,
-                row: spec.row,
-                column: spec.column,
-                fields,
+    let mut collected = root.parallel(wells.len(), || {
+        wells
+            .par_iter()
+            .map(|spec| {
+                let label = format!("{}{}", rows[spec.row], columns[spec.column]);
+                let mut fields = well_fields(root, spec, &label)?;
+                fields.sort_by(|left, right| natural(&left.path, &right.path));
+                Ok(Well {
+                    label,
+                    row: spec.row,
+                    column: spec.column,
+                    fields,
+                })
             })
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
+            .collect::<Result<Vec<_>, Error>>()
+    })?;
     let mut flat = Vec::new();
     for well in &mut collected {
         for (index, field) in well.fields.iter_mut().enumerate() {

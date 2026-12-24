@@ -219,7 +219,13 @@ fn serve(
     }
     let first = [0, 1, 2].map(|axis| ranges[axis].start / shape[axis]);
     let last = [0, 1, 2].map(|axis| (ranges[axis].end - 1) / shape[axis]);
-    for z in first[2]..=last[2] {
+    let depth = last[2] - first[2] + 1;
+    let offset = ((u64::from(ranges[0].start) * 31
+        + u64::from(ranges[1].start) * 17
+        + u64::from(ranges[2].start))
+        % u64::from(depth)) as u32;
+    for step in 0..depth {
+        let z = first[2] + (step + offset) % depth;
         for y in first[1]..=last[1] {
             for x in first[0]..=last[0] {
                 let coord = [x, y, z];

@@ -230,6 +230,65 @@ pub(super) fn links(
     Ok(links)
 }
 
+pub(super) fn member_links(
+    tag: &str,
+    nodes: &[Node],
+    groups: &[String],
+    images: &[GroupImage],
+) -> Result<Vec<Link>, Error> {
+    let mut links = Vec::new();
+    for (group, image) in groups.iter().zip(images) {
+        let from = nodes
+            .iter()
+            .position(|node| {
+                node.path == *group
+                    && match image.intrinsic() {
+                        Some(name) => node.name == name,
+                        None => node.name.is_empty(),
+                    }
+            })
+            .ok_or_else(|| {
+                metadata_error(
+                    tag,
+                    format!("the group `{group}` names no intrinsic coordinate system"),
+                )
+            })?;
+        for link in image.links() {
+            let to = nodes
+                .iter()
+                .position(|node| node.path == *group && node.name == link.target)
+                .ok_or_else(|| {
+                    metadata_error(
+                        tag,
+                        format!(
+                            "the group `{group}` names no coordinate system `{}`",
+                            link.target
+                        ),
+                    )
+                })?;
+            let inverse = if link.affine.rows() == link.affine.columns() {
+                Some(link.affine.inverse().map_err(|detail| {
+                    metadata_error(
+                        tag,
+                        format!(
+                            "the coordinate transformation of `{group}` is not invertible: {detail}"
+                        ),
+                    )
+                })?)
+            } else {
+                None
+            };
+            links.push(Link {
+                from,
+                to,
+                affine: link.affine.clone(),
+                inverse,
+            });
+        }
+    }
+    Ok(links)
+}
+
 pub(super) fn route(links: &[Link], nodes: &[Node], from: usize, to: usize) -> Option<Affine> {
     let dimensions = nodes[from].axes.len();
     let mut visited = vec![false; nodes.len()];

@@ -400,6 +400,91 @@ mod tests {
     }
 
     #[test]
+    fn scene_member_derived_coordinate_system_connects_to_the_scene() {
+        let root = std::env::temp_dir().join(format!(
+            "grana-scene-member-system-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let levels = [Level::new(
+            Extent::new(4, 2, 2),
+            Spacing::new(1.0, 1.0, 1.0),
+        )];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [1.0, 1.0, 1.0],
+            data: Intensity::new(0.0, 255.0),
+            window: Intensity::new(0.0, 255.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U8(0),
+            semantics: VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U8(vec![7; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut spec = ImageSpec {
+            name: "tile",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [0.0; 3],
+            frames: 1,
+            interval: Some(1.0),
+            sample: VoxelFormat::U8,
+            calibration: Calibration::Declared,
+            orientations: [None; 3],
+            fill: Fill::EveryLevel(&fill),
+            cancel: &cancel,
+            progress: &mut progress,
+            sidecar: None,
+            metadata: &[],
+        };
+        let mut writer = SceneWriter::create(&root).unwrap();
+        writer.image("tile", &mut spec).unwrap();
+        writer.commit().unwrap();
+        let member_path = root.join("tile").join("zarr.json");
+        let mut member: Value =
+            serde_json::from_slice(&std::fs::read(&member_path).unwrap()).unwrap();
+        let multiscale = &mut member["attributes"]["ome"]["multiscales"][0];
+        let mut rotated = multiscale["coordinateSystems"][0].clone();
+        rotated["name"] = Value::String("rotated".to_string());
+        let axes = rotated["axes"].as_array().unwrap().len();
+        multiscale["coordinateSystems"]
+            .as_array_mut()
+            .unwrap()
+            .push(rotated);
+        multiscale["coordinateTransformations"] = json!([{
+            "type": "sequence",
+            "input": { "name": "physical" },
+            "output": { "name": "rotated" },
+            "transformations": [{ "type": "translation", "translation": vec![0.0; axes] }],
+        }]);
+        std::fs::write(&member_path, serde_json::to_vec(&member).unwrap()).unwrap();
+        let root_path = root.join("zarr.json");
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&root_path).unwrap()).unwrap();
+        document["attributes"]["ome"]["scene"]["coordinateTransformations"][0]["input"]["name"] =
+            Value::String("rotated".to_string());
+        std::fs::write(&root_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        crate::zarr::consolidate::refresh(&root).unwrap();
+        let report = crate::zarr::validate_store(&root).unwrap();
+        let scene = report.scene().expect("the scene reports its graph");
+        assert!(scene.members().iter().all(|member| member.connected()));
+        let image = crate::zarr::Image::open(&root).unwrap();
+        assert_eq!(image.pyramid().level(0).extent(), Extent::new(4, 2, 2));
+        let data = image.read_region(0, 0, 0, 0..4, 0..2, 0..2).unwrap();
+        let VoxelData::U8(values) = data else {
+            panic!("expected uint8 scene voxels");
+        };
+        assert!(values.iter().all(|value| *value == 7));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn scene_writer_applies_a_physical_affine_placement() {
         let root =
             std::env::temp_dir().join(format!("grana-scene-placement-test-{}", std::process::id()));

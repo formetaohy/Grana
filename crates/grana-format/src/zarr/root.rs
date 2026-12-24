@@ -278,6 +278,17 @@ impl Root {
         })
     }
 
+    pub(crate) fn is_remote(&self) -> bool {
+        matches!(self.origin, Origin::Remote { .. })
+    }
+
+    pub(crate) fn parallel<R: Send>(&self, tasks: usize, body: impl FnOnce() -> R + Send) -> R {
+        if !self.is_remote() || tasks < 2 {
+            return body();
+        }
+        remote_parallel(tasks, body)
+    }
+
     pub fn display(&self) -> String {
         match &self.origin {
             Origin::Local(path) | Origin::Archive(path) => path.display().to_string(),
@@ -665,15 +676,16 @@ impl Witness {
                 use rayon::prelude::*;
 
                 let keys = keys.collect::<Vec<_>>();
-                let probed = keys
-                    .par_iter()
-                    .map(|key| {
-                        store.probe(key).map_err(|error| Error::Read {
-                            array: tag.clone(),
-                            detail: error.to_string(),
+                let probed = remote_parallel(keys.len(), || {
+                    keys.par_iter()
+                        .map(|key| {
+                            store.probe(key).map_err(|error| Error::Read {
+                                array: tag.clone(),
+                                detail: error.to_string(),
+                            })
                         })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                        .collect::<Result<Vec<_>, _>>()
+                })?;
                 let mut hash = witness::START;
                 for (key, probed) in keys.iter().zip(probed) {
                     hash = witness::mix(hash, key.as_bytes());
@@ -701,9 +713,28 @@ impl Witness {
     }
 }
 
+pub(crate) fn remote_parallel<R: Send>(tasks: usize, body: impl FnOnce() -> R + Send) -> R {
+    if tasks < 2 {
+        return body();
+    }
+    let threads = tasks.min(64);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|index| format!("grana-remote-{index}"))
+        .build()
+        .expect("the remote metadata pool starts");
+    pool.install(body)
+}
+
 enum Block {
     Ready(Arc<Vec<u8>>),
     Ranged,
+    Missing,
+}
+
+struct CachedBlock {
+    presence: Presence,
+    kind: Block,
 }
 
 enum Hierarchy {
@@ -728,7 +759,7 @@ pub(crate) struct RemoteStore {
     created: Instant,
     client: Arc<Client>,
     probes: Mutex<HashMap<String, (Presence, Instant)>>,
-    blocks: Pages<String, Vec<u8>, String>,
+    blocks: Pages<String, CachedBlock, String>,
     metadata: Pages<String, Option<MetadataEntry>, String>,
     transfer: Arc<Transfer>,
     hierarchy: Mutex<Hierarchy>,
@@ -756,7 +787,10 @@ fn shared(target: &Target) -> Result<Arc<RemoteStore>, Error> {
     }
     let client = Client::shared();
     let probes = Mutex::new(HashMap::new());
-    let blocks = Pages::scoped(512 << 20, &LIVE, |bytes: &Vec<u8>| bytes.len() as u64);
+    let blocks = Pages::scoped(512 << 20, &LIVE, |entry: &CachedBlock| match &entry.kind {
+        Block::Ready(bytes) => bytes.len() as u64,
+        Block::Ranged | Block::Missing => 1,
+    });
     let metadata = Pages::scoped(METADATA_CACHE, &LIVE, |entry: &Option<MetadataEntry>| {
         entry.as_ref().map_or(0, |held| held.bytes.len() as u64)
     });
@@ -1302,13 +1336,6 @@ impl RemoteStore {
         Ok(self.probe(key.as_str())?.size())
     }
 
-    fn name(&self, key: &StoreKey) -> String {
-        let mut name = self.target.display().to_string();
-        name.push('\u{0}');
-        name.push_str(key.as_str());
-        name
-    }
-
     fn metadata(&self, key: &str) -> Result<Arc<Option<MetadataEntry>>, StorageError> {
         let bucket = self.created.elapsed().as_secs() / METADATA_TTL.as_secs();
         let name = format!("{key}\u{0}{bucket}");
@@ -1345,36 +1372,80 @@ impl RemoteStore {
             .map_err(StorageError::Other)
     }
 
-    fn block(&self, key: &StoreKey) -> Result<Option<Block>, StorageError> {
-        let presence = self.probe(key.as_str())?;
-        let name = format!("{}\u{0}{}", self.name(key), fingerprint(&presence));
-        if let Some(block) = self.blocks.fetch(&name) {
-            return Ok(Some(Block::Ready(block)));
-        }
-        match presence {
-            Presence::Missing => Ok(None),
-            Presence::Object {
-                size: Some(size), ..
-            } if size > BLOCK_LIMIT => Ok(Some(Block::Ranged)),
-            Presence::Object { .. } => {
-                let target = self.url(key.as_str());
-                let client = Arc::clone(&self.client);
-                let transfer = Arc::clone(&self.transfer);
-                let block = self
-                    .blocks
-                    .load(name, move || {
-                        let fetched = client
-                            .get(&target, None)
-                            .map_err(|error| error.to_string())?
-                            .ok_or_else(|| {
-                                format!("`{target}` vanished between its probe and its read")
-                            })?;
-                        transfer.record(fetched.bytes.len() as u64, fetched.resumed);
-                        Ok::<Vec<u8>, String>(fetched.bytes)
-                    })
-                    .map_err(StorageError::Other)?;
-                Ok(Some(Block::Ready(block)))
+    fn probe_matches(&self, key: &str, expected: &Presence) -> Result<bool, StorageError> {
+        let fresh = {
+            let held = self.probes.lock_or_reset(|held| held.clear());
+            held.get(key)
+                .filter(|(_, at)| at.elapsed() < PROBE_TTL)
+                .map(|(presence, _)| presence.clone())
+        };
+        let current = match fresh {
+            Some(presence) => presence,
+            None => self.probe(key)?,
+        };
+        Ok(fingerprint(&current) == fingerprint(expected))
+    }
+
+    fn block(&self, key: &StoreKey) -> Result<Option<Arc<CachedBlock>>, StorageError> {
+        let cache_key = key.as_str().to_string();
+        if let Some(entry) = self.blocks.fetch(&cache_key) {
+            if self.probe_matches(&cache_key, &entry.presence)? {
+                return match entry.kind {
+                    Block::Missing => Ok(None),
+                    _ => Ok(Some(entry)),
+                };
             }
+            self.blocks.remove(&cache_key);
+        }
+        let target = self.url(key.as_str());
+        let client = Arc::clone(&self.client);
+        let transfer = Arc::clone(&self.transfer);
+        let probes = &self.probes;
+        let loaded = cache_key.clone();
+        let entry = self
+            .blocks
+            .load(cache_key, move || {
+                let remember = |presence: Presence| {
+                    probes
+                        .lock_or_reset(|held| held.clear())
+                        .insert(loaded.clone(), (presence.clone(), Instant::now()));
+                };
+                let fetched = match client.get_bounded(&target, BLOCK_LIMIT) {
+                    Ok(Some(fetched)) => fetched,
+                    Ok(None) => {
+                        let presence = Presence::Missing;
+                        remember(presence.clone());
+                        return Ok(CachedBlock {
+                            presence,
+                            kind: Block::Missing,
+                        });
+                    }
+                    Err(grana_net::Error::Size { .. }) => {
+                        let presence = client.probe(&target).map_err(|error| error.to_string())?;
+                        remember(presence.clone());
+                        return Ok(CachedBlock {
+                            presence,
+                            kind: Block::Ranged,
+                        });
+                    }
+                    Err(error) => return Err(error.to_string()),
+                };
+                let presence = Presence::Object {
+                    size: Some(fetched.bytes.len() as u64),
+                    etag: fetched.etag,
+                    last_modified: fetched.last_modified,
+                };
+                transfer.record(fetched.bytes.len() as u64, fetched.resumed);
+                remember(presence.clone());
+                Ok(CachedBlock {
+                    presence,
+                    kind: Block::Ready(Arc::new(fetched.bytes)),
+                })
+            })
+            .map_err(StorageError::Other)?;
+        match entry.kind {
+            Block::Missing => Ok(None),
+            _ => Ok(Some(entry)),
         }
     }
 
@@ -1418,8 +1489,11 @@ impl ReadableStorageTraits for RemoteStore {
             return Ok(Some(Bytes::from(held.bytes.clone())));
         }
         match self.block(key)? {
-            Some(Block::Ready(block)) => Ok(Some(Bytes::copy_from_slice(&block))),
-            Some(Block::Ranged) => Ok(self.fetch(key, None)?.map(Bytes::from)),
+            Some(entry) => match &entry.kind {
+                Block::Ready(block) => Ok(Some(Bytes::copy_from_slice(block))),
+                Block::Ranged => Ok(self.fetch(key, None)?.map(Bytes::from)),
+                Block::Missing => Ok(None),
+            },
             None => Ok(None),
         }
     }
@@ -1430,14 +1504,14 @@ impl ReadableStorageTraits for RemoteStore {
         byte_ranges: ByteRangeIterator<'a>,
     ) -> Result<MaybeBytesIterator<'a>, StorageError> {
         let ranges = byte_ranges.collect::<Vec<_>>();
-        let Some(block) = self.block(key)? else {
+        let Some(entry) = self.block(key)? else {
             return Ok(None);
         };
         let mut values = Vec::with_capacity(ranges.len());
-        match block {
+        match &entry.kind {
             Block::Ready(block) => {
                 for range in ranges {
-                    values.push(Ok(slice(&block, range)?));
+                    values.push(Ok(slice(block, range)?));
                 }
             }
             Block::Ranged => {
@@ -1448,6 +1522,7 @@ impl ReadableStorageTraits for RemoteStore {
                     }
                 }
             }
+            Block::Missing => return Ok(None),
         }
         Ok(Some(Box::new(values.into_iter())))
     }

@@ -1085,6 +1085,23 @@ impl Client {
     }
 
     pub fn get(&self, url: &str, span: Option<Span>) -> Result<Option<Fetch>, Error> {
+        self.get_with_limit(url, span, BODY_LIMIT)
+    }
+
+    pub fn get_bounded(&self, url: &str, limit: u64) -> Result<Option<Fetch>, Error> {
+        assert!(
+            limit <= BODY_LIMIT,
+            "a bounded get stays within the body limit"
+        );
+        self.get_with_limit(url, None, limit)
+    }
+
+    fn get_with_limit(
+        &self,
+        url: &str,
+        span: Option<Span>,
+        limit: u64,
+    ) -> Result<Option<Fetch>, Error> {
         let range_key = span.map(Span::header);
         let cached = match (span, &range_key) {
             (None, _) => self.cached_body(url),
@@ -1111,7 +1128,7 @@ impl Client {
                     url,
                     wanted: span,
                     validators: &mut validators,
-                    limit: Some(BODY_LIMIT),
+                    limit: Some(limit),
                     revalidate: cached.as_ref().map(|(presence, _)| presence),
                     revalidated: &mut revalidated,
                 },
@@ -1144,7 +1161,7 @@ impl Client {
                         url,
                         wanted: span,
                         validators: &mut validators,
-                        limit: Some(BODY_LIMIT),
+                        limit: Some(limit),
                         revalidate: None,
                         revalidated: &mut revalidated,
                     },

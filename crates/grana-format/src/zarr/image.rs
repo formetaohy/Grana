@@ -104,6 +104,7 @@ pub struct GroupImage {
     axes: Vec<metadata::Axis>,
     datasets: Vec<metadata::Dataset>,
     systems: Vec<metadata::System>,
+    links: Vec<metadata::CoordinateLink>,
     intrinsic: Option<String>,
     counters: Counters,
     identity: Option<u64>,
@@ -571,6 +572,7 @@ impl GroupImage {
             axes: metadata.axes,
             datasets: datasets.clone(),
             systems: metadata.systems,
+            links: metadata.links,
             intrinsic: metadata.source.name,
             counters,
             identity,
@@ -625,6 +627,10 @@ impl GroupImage {
 
     pub(crate) fn systems(&self) -> &[metadata::System] {
         &self.systems
+    }
+
+    pub(crate) fn links(&self) -> &[metadata::CoordinateLink] {
+        &self.links
     }
 
     pub(crate) fn intrinsic(&self) -> Option<&str> {

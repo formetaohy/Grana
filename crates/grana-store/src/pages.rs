@@ -108,7 +108,7 @@ where
     }
 
     fn share(&self) -> u64 {
-        (self.capacity() / (SHARDS as u64 * 32)).max(1)
+        (self.capacity() / (SHARDS as u64 * 2)).max(1)
     }
 
     fn large_capacity(&self) -> u64 {
@@ -122,6 +122,13 @@ where
             return Some(value);
         }
         self.lock(key).rows.held(key)
+    }
+
+    pub fn remove(&self, key: &K) -> bool {
+        if self.large.lock_or_reset(|held| held.clear()).remove(key) {
+            return true;
+        }
+        self.lock(key).rows.remove(key)
     }
 
     pub fn publish(&self, key: K, value: V) -> Arc<V> {

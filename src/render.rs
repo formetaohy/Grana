@@ -790,6 +790,27 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
         write_ms: timing.write_ms,
         chunks,
     };
+    if std::env::var_os("GRANA_TRACE").is_some() {
+        eprintln!(
+            "render open={:.1}ms start={:.1}ms render={:.1}ms encode={:.1}ms write={:.1}ms",
+            metrics.open_ms,
+            metrics.start_ms,
+            metrics.render_ms,
+            metrics.encode_ms,
+            metrics.write_ms
+        );
+        if let Some(decode) = metrics.decode {
+            eprintln!(
+                "decode decoded={} requested={} blocks={} amplification={:.2} spent={:.1}ms loading={:.1}ms",
+                decode.decoded_bytes,
+                decode.requested_bytes,
+                decode.blocks,
+                decode.amplification,
+                decode.spent_ms,
+                decode.loading_ms
+            );
+        }
+    }
     grana_base::info!(
         target: "crate::render",
         open = opened.as_secs_f64() * 1.0e3,

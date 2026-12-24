@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use rayon::prelude::*;
+
 use crate::zarr::Error;
 use crate::zarr::image::Image;
 use crate::zarr::root::Root;
@@ -327,18 +329,23 @@ fn validate_root(root: &Root, consolidated: bool, measured: bool) -> Result<Vali
     }
     if hcs::kind(root)? == hcs::Kind::Plate {
         let plate = hcs::open(root)?;
-        let mut primary = None;
-        for field in plate.fields() {
-            let image = open_group_image(root.clone(), field.path(), measured)?;
-            let summary = summarize(&image, &root.tag(field.path()))?;
-            if primary.is_none() {
-                primary = Some(summary);
-            }
-        }
-        let summary = primary.ok_or_else(|| Error::Metadata {
-            path: root.tag("/"),
-            detail: "the plate lists no field image".to_string(),
+        let summaries = root.parallel(plate.fields().len(), || {
+            plate
+                .fields()
+                .par_iter()
+                .map(|field| {
+                    let image = open_group_image(root.clone(), field.path(), measured)?;
+                    summarize(&image, &root.tag(field.path()))
+                })
+                .collect::<Result<Vec<_>, Error>>()
         })?;
+        let summary = summaries
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::Metadata {
+                path: root.tag("/"),
+                detail: "the plate lists no field image".to_string(),
+            })?;
         return Ok(Validation {
             kind: Kind::OmeZarr,
             version: summary.version,
@@ -364,18 +371,23 @@ fn validate_root(root: &Root, consolidated: bool, measured: bool) -> Result<Vali
         });
     }
     if let Some(collection) = collection::collection(root)? {
-        let mut primary = None;
-        for series in collection.series() {
-            let image = open_group_image(root.clone(), series.path(), measured)?;
-            let summary = summarize(&image, &root.tag(series.path()))?;
-            if primary.is_none() {
-                primary = Some(summary);
-            }
-        }
-        let summary = primary.ok_or_else(|| Error::Metadata {
-            path: root.tag("/"),
-            detail: "the collection lists no image series".to_string(),
+        let summaries = root.parallel(collection.series().len(), || {
+            collection
+                .series()
+                .par_iter()
+                .map(|series| {
+                    let image = open_group_image(root.clone(), series.path(), measured)?;
+                    summarize(&image, &root.tag(series.path()))
+                })
+                .collect::<Result<Vec<_>, Error>>()
         })?;
+        let summary = summaries
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::Metadata {
+                path: root.tag("/"),
+                detail: "the collection lists no image series".to_string(),
+            })?;
         return Ok(Validation {
             kind: Kind::OmeZarr,
             version: summary.version,
@@ -447,19 +459,23 @@ fn validate_labels(
     consolidated: bool,
     measured: bool,
 ) -> Result<Validation, Error> {
-    let mut primary = None;
-    for name in names {
-        let group = format!("/{name}");
-        let image = open_group_image(root.clone(), &group, measured)?;
-        let summary = summarize(&image, &root.tag(&group))?;
-        if primary.is_none() {
-            primary = Some(summary);
-        }
-    }
-    let summary = primary.ok_or_else(|| Error::Metadata {
-        path: root.tag("/"),
-        detail: "the labels store lists no label images".to_string(),
+    let summaries = root.parallel(names.len(), || {
+        names
+            .par_iter()
+            .map(|name| {
+                let group = format!("/{name}");
+                let image = open_group_image(root.clone(), &group, measured)?;
+                summarize(&image, &root.tag(&group))
+            })
+            .collect::<Result<Vec<_>, Error>>()
     })?;
+    let summary = summaries
+        .into_iter()
+        .next()
+        .ok_or_else(|| Error::Metadata {
+            path: root.tag("/"),
+            detail: "the labels store lists no label images".to_string(),
+        })?;
     Ok(Validation {
         kind: Kind::OmeZarr,
         version: summary.version,
@@ -496,29 +512,35 @@ fn validate_spatial(root: &Root, consolidated: bool, measured: bool) -> Result<V
             notices.push(notice.clone());
         }
     }
-    let mut primary = None;
-    for name in inventory.images() {
-        let group = hcs::join("/images", name);
+    let images = inventory.images();
+    let labels = inventory.labels();
+    let summarize_spatial = |name: &str, kind: &str| {
+        let group = hcs::join(kind, name);
         let image = open_spatial_image(root.clone(), &group, measured)?;
-        let summary = summarize(&image, &root.tag(&group))?;
-        if primary.is_none() {
-            primary = Some(summary);
-        }
-    }
-    for name in inventory.labels() {
-        let group = hcs::join("/labels", name);
-        let image = open_spatial_image(root.clone(), &group, measured)?;
-        let summary = summarize(&image, &root.tag(&group))?;
-        if primary.is_none() {
-            primary = Some(summary);
-        }
-    }
+        summarize(&image, &root.tag(&group))
+    };
+    let summaries = root.parallel(images.len(), || {
+        images
+            .par_iter()
+            .map(|name| summarize_spatial(name, "/images"))
+            .collect::<Result<Vec<_>, Error>>()
+    })?;
+    let label_summaries = root.parallel(labels.len(), || {
+        labels
+            .par_iter()
+            .map(|name| summarize_spatial(name, "/labels"))
+            .collect::<Result<Vec<_>, Error>>()
+    })?;
     let version = if spatial::storage05(root)? {
         "0.5".to_string()
     } else {
         "0.4".to_string()
     };
-    let summary = primary.unwrap_or_else(|| ImageSummary::empty(&version));
+    let summary = summaries
+        .into_iter()
+        .next()
+        .or_else(|| label_summaries.into_iter().next())
+        .unwrap_or_else(|| ImageSummary::empty(&version));
     Ok(Validation {
         kind: Kind::SpatialData,
         version,

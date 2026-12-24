@@ -116,6 +116,14 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
         self.evict(budget)
     }
 
+    pub(crate) fn remove(&mut self, key: &K) -> bool {
+        let Some(slot) = self.slots.remove(key) else {
+            return false;
+        };
+        self.detach(slot);
+        true
+    }
+
     fn detach(&mut self, slot: u32) -> (Option<K>, u64) {
         let node = &mut self.nodes[slot as usize];
         let (newer, older, bytes) = (node.newer, node.older, node.bytes);

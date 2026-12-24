@@ -135,11 +135,18 @@ pub(crate) struct Metadata {
     pub datasets: Vec<Dataset>,
     pub source: Intrinsic,
     pub systems: Vec<System>,
+    pub links: Vec<CoordinateLink>,
     pub channels: Vec<ChannelMetadata>,
     pub label_image: bool,
     pub calibration: Option<Calibration>,
     pub field: Option<FieldTransform>,
     pub transforms: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CoordinateLink {
+    pub target: String,
+    pub affine: Affine,
 }
 
 #[derive(Clone, Debug)]
@@ -227,11 +234,20 @@ pub(crate) fn parse(
         }
         None => ("0.4".to_string(), attributes),
     };
-    let (minor, multiscales, systems, frame, datasets, source, label_image) =
+    let (minor, multiscales, systems, links, frame, datasets, source, label_image) =
         if version == DRAFT_VERSION {
             let (frame, datasets, source, label_image) =
                 spatial_draft_layout(path, attributes, fields)?;
-            (5, None, Vec::new(), frame, datasets, source, label_image)
+            (
+                5,
+                None,
+                Vec::new(),
+                Vec::new(),
+                frame,
+                datasets,
+                source,
+                label_image,
+            )
         } else {
             let minor = minor_version(path, &version)?;
             if minor > 6 {
@@ -248,12 +264,17 @@ pub(crate) fn parse(
                 .ok_or_else(|| absent(path, attributes, fields))?;
             let schema = Schema::of(minor);
             let systems = coordinate_systems(path, &multiscales)?;
-            let (frame, intrinsic) = match schema {
+            let (frame, intrinsic, links) = match schema {
                 Schema::Named => {
-                    let (frame, system) = named(path, &multiscales, schema, &systems, &matrices)?;
-                    (frame, Some(system))
+                    let (frame, system, links) =
+                        named(path, &multiscales, schema, &systems, &matrices)?;
+                    (frame, Some(system), links)
                 }
-                Schema::Direct => (direct(path, &multiscales, schema, &matrices)?, None),
+                Schema::Direct => (
+                    direct(path, &multiscales, schema, &matrices)?,
+                    None,
+                    Vec::new(),
+                ),
             };
             let datasets = placed(path, &multiscales, &frame, &matrices)?;
             let source = match &intrinsic {
@@ -275,6 +296,7 @@ pub(crate) fn parse(
                 minor,
                 Some(multiscales),
                 systems,
+                links,
                 frame,
                 datasets,
                 source,
@@ -342,6 +364,7 @@ pub(crate) fn parse(
         datasets,
         source,
         systems,
+        links,
         channels,
         label_image,
         calibration: calibration(path, attributes)?,
@@ -747,7 +770,7 @@ fn named(
     schema: Schema,
     systems: &[System],
     matrices: &dyn Matrices,
-) -> Result<(Frame, System), Error> {
+) -> Result<(Frame, System, Vec<CoordinateLink>), Error> {
     let mut intrinsic: Option<String> = None;
     for dataset in entries(path, multiscale)? {
         let name = path_of(path, dataset)?;
@@ -777,7 +800,8 @@ fn named(
                 format!("the coordinate system `{intrinsic}` is not declared"),
             )
         })?;
-    let (global, target, shown, field) = display(path, multiscale, systems, &intrinsic, matrices)?;
+    let (global, target, shown, field, links) =
+        display(path, multiscale, systems, &intrinsic, matrices)?;
     Ok((
         Frame {
             schema,
@@ -789,6 +813,7 @@ fn named(
             field,
         },
         source,
+        links,
     ))
 }
 
@@ -1302,13 +1327,21 @@ fn transforms(
     }
 }
 
+type Displayed = (
+    Affine,
+    System,
+    bool,
+    Option<FieldTransform>,
+    Vec<CoordinateLink>,
+);
+
 fn display(
     path: &str,
     multiscale: &Value,
     systems: &[System],
     intrinsic: &str,
     matrices: &dyn Matrices,
-) -> Result<(Affine, System, bool, Option<FieldTransform>), Error> {
+) -> Result<Displayed, Error> {
     let source = system(path, systems, intrinsic)?;
     let fallback = || {
         (
@@ -1316,6 +1349,7 @@ fn display(
             source.clone(),
             false,
             None,
+            Vec::new(),
         )
     };
     let transforms = match multiscale.get("coordinateTransformations") {
@@ -1344,6 +1378,7 @@ fn display(
     };
     let mut chosen: Option<(Affine, System)> = None;
     let mut field: Option<FieldTransform> = None;
+    let mut links: Vec<CoordinateLink> = Vec::new();
     let mut edges: Vec<(String, String)> = Vec::new();
     let mut names: HashSet<String> = HashSet::new();
     for transform in transforms {
@@ -1434,14 +1469,27 @@ fn display(
             matrices,
         )?;
         check_orientation_mapping(path, input_system, output_system, &affine)?;
+        let (name, invert) = match (input_name == intrinsic, output_name == intrinsic) {
+            (true, false) => (output_name.clone(), false),
+            (false, true) => (input_name.clone(), true),
+            _ => continue,
+        };
+        let link = match invert {
+            false => affine.clone(),
+            true => affine.inverse().map_err(|error| Error::Unsupported {
+                path: path.to_string(),
+                detail: format!("the coordinate transformation is not invertible: {error}"),
+            })?,
+        };
+        if links.iter().all(|held| held.target != name) {
+            links.push(CoordinateLink {
+                target: name.clone(),
+                affine: link,
+            });
+        }
         if chosen.is_some() {
             continue;
         }
-        let (name, invert) = match (input_name == intrinsic, output_name == intrinsic) {
-            (true, false) => (output_name, false),
-            (false, true) => (input_name, true),
-            _ => continue,
-        };
         let target = system(path, systems, &name)?;
         let spaces = target
             .axes
@@ -1463,8 +1511,11 @@ fn display(
     }
     connected(path, systems, intrinsic, &edges)?;
     Ok(match chosen {
-        Some((affine, target)) => (affine, target, true, field),
-        None => fallback(),
+        Some((affine, target)) => (affine, target, true, field, links),
+        None => {
+            let (affine, target, display, field, _) = fallback();
+            (affine, target, display, field, links)
+        }
     })
 }
 
