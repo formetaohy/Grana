@@ -390,6 +390,14 @@ fn time_attribute(start: &BytesStart) -> Result<Option<f32>, String> {
     let value = text
         .parse::<f32>()
         .map_err(|error| format!("the OME time increment is invalid: {error}"))?;
+    if !value.is_finite() || value < 0.0 {
+        return Err(format!(
+            "the OME time increment is not a positive number: `{text}`"
+        ));
+    }
+    if value == 0.0 {
+        return Ok(None);
+    }
     let unit = attribute(start, b"TimeIncrementUnit")?;
     duration(value, unit.as_deref()).map(Some)
 }

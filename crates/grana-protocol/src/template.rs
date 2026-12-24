@@ -280,7 +280,11 @@ impl Protocol {
                 .find(|channel| channel.name() == primary)
                 .unwrap_or(&channels[0]);
             let params = match (preset, params) {
-                (ProtocolPreset::Surfaces, ObjectParams::Surfaces(params)) => {
+                (ProtocolPreset::Surfaces, ObjectParams::Surfaces(mut params)) => {
+                    assert!(
+                        params.set_field(5, minimum_volume),
+                        "the starter surface minimum volume is a valid field"
+                    );
                     let polarity = match surface_dark(channels, primary_channel) {
                         true => grana_object::Polarity::Dark,
                         false => grana_object::Polarity::Auto,

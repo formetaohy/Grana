@@ -2,7 +2,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grana_core::{Calibration, Census, ChannelInfo, Extent, Level, Pyramid, Spacing, VoxelData};
+use grana_core::{
+    Calibration, Census, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, VoxelData,
+};
 use grana_store::Pages;
 
 use crate::dicom::FORMAT_ID;
@@ -56,7 +58,22 @@ struct Member {
 
 type MemberFile = (PathBuf, Arc<Source>, Arc<Header>);
 type FrameSlot = (usize, u32);
-type Prepared = (Arc<Header>, Vec<Member>, Vec<FrameSlot>);
+
+struct SlideLevel {
+    member: usize,
+    extent: Extent,
+    spacing: Spacing,
+    across: u32,
+    down: u32,
+    tiles: Option<Vec<u32>>,
+}
+
+struct Prepared {
+    header: Arc<Header>,
+    members: Vec<Member>,
+    frame_map: Vec<FrameSlot>,
+    levels: Vec<SlideLevel>,
+}
 
 pub struct Image {
     name: String,
@@ -67,7 +84,35 @@ pub struct Image {
     header: Arc<Header>,
     members: Vec<Member>,
     frame_map: Vec<FrameSlot>,
-    frames: Arc<Pages<u32, Vec<u8>, Error>>,
+    levels: Vec<SlideLevel>,
+    frames: Arc<Pages<u64, Vec<u8>, Error>>,
+}
+
+fn cache_key(member: usize, frame: u32) -> u64 {
+    (member as u64) << 32 | u64::from(frame)
+}
+
+fn channel_info(header: &Header, channel: usize, measured: grana_core::Measured) -> ChannelInfo {
+    let info = ChannelInfo::measured(
+        header.channel_names[channel].clone(),
+        header.tint(channel),
+        measured,
+        header.format,
+    );
+    if header.samples > 1 {
+        info.with_color()
+            .with_window(Intensity::new(0.0, header.format.display_maximum()))
+    } else {
+        info
+    }
+}
+
+fn associated(header: &Header) -> bool {
+    header.image_type.iter().any(|kind| {
+        kind.eq_ignore_ascii_case("LABEL")
+            || kind.eq_ignore_ascii_case("OVERVIEW")
+            || kind.eq_ignore_ascii_case("THUMBNAIL")
+    })
 }
 
 pub fn is_dicom(path: &Path) -> bool {
@@ -147,8 +192,8 @@ pub fn scenes(path: &Path) -> Result<Vec<Scene>, Error> {
         let groups = directory_groups(path)?;
         let mut scenes = Vec::with_capacity(groups.len());
         for group in groups {
-            let (header, _, _) = prepare_group(path, group)?;
-            scenes.push(scene_of(&header)?);
+            let prepared = prepare_group(path, group)?;
+            scenes.push(scene_of(&prepared.header)?);
         }
         return Ok(scenes);
     }
@@ -161,7 +206,14 @@ pub fn scene_count(path: &Path) -> Result<usize, Error> {
 }
 
 fn scene_of(header: &Header) -> Result<Scene, Error> {
-    let extent = Extent::checked(header.columns, header.rows, header.depths).ok_or_else(|| {
+    let (extent, frames) = match &header.matrix {
+        Some(matrix) => (Extent::checked(matrix.columns, matrix.rows, 1), 1),
+        None => (
+            Extent::checked(header.columns, header.rows, header.depths),
+            header.times,
+        ),
+    };
+    let extent = extent.ok_or_else(|| {
         Error::metadata(
             Format::Dicom,
             Path::new(""),
@@ -171,7 +223,7 @@ fn scene_of(header: &Header) -> Result<Scene, Error> {
     Ok(Scene::new(
         extent,
         header.channels,
-        header.times,
+        frames,
         header.series_name.clone(),
     ))
 }
@@ -507,19 +559,21 @@ pub(crate) fn check(path: &Path, depth: crate::validate::Depth) -> crate::core::
             "every native PixelData frame range and every encapsulated fragment address lies inside its file and every compressed frame names a fragment",
         );
         for group in groups {
-            let (_, members, _) = match prepare_group(path, group) {
+            let prepared = match prepare_group(path, group) {
                 Ok(prepared) => prepared,
                 Err(error) => {
                     return crate::validate::failed_format_report(path, FORMAT_ID, &error);
                 }
             };
-            for member in &members {
+            for member in &prepared.members {
                 check_frame_layout(&member.header, &member.source, &mut findings);
                 if full {
                     check_frames(&member.source, &member.header, &mut findings, &mut decoded);
                 }
             }
-            check_series_positions(&members, &mut findings);
+            if prepared.levels.is_empty() {
+                check_series_positions(&prepared.members, &mut findings);
+            }
         }
     } else {
         findings.performed(
@@ -544,7 +598,11 @@ pub(crate) fn check(path: &Path, depth: crate::validate::Depth) -> crate::core::
     findings.finish()
 }
 
-fn prepare_group(location: &Path, mut members: Vec<MemberFile>) -> Result<Prepared, Error> {
+fn prepare_group(location: &Path, members: Vec<MemberFile>) -> Result<Prepared, Error> {
+    if members.iter().any(|(_, _, header)| header.matrix.is_some()) {
+        return prepare_slide(location, members);
+    }
+    let mut members = members;
     if members.len() == 1 {
         let (_, source, header) = members.pop().expect("a single member exists");
         let frames = header.frames;
@@ -553,7 +611,12 @@ fn prepare_group(location: &Path, mut members: Vec<MemberFile>) -> Result<Prepar
             source,
             header: Arc::clone(&header),
         };
-        return Ok((header, vec![member], frame_map));
+        return Ok(Prepared {
+            header,
+            members: vec![member],
+            frame_map,
+            levels: Vec::new(),
+        });
     }
     let positioned = members
         .iter()
@@ -697,7 +760,111 @@ fn prepare_group(location: &Path, mut members: Vec<MemberFile>) -> Result<Prepar
     };
     combined.spacing = spacing.0;
     combined.calibration = spacing.1;
-    Ok((Arc::new(combined), stored, frame_map))
+    Ok(Prepared {
+        header: Arc::new(combined),
+        members: stored,
+        frame_map,
+        levels: Vec::new(),
+    })
+}
+
+fn prepare_slide(location: &Path, members: Vec<MemberFile>) -> Result<Prepared, Error> {
+    let (mut primary, _): (Vec<MemberFile>, Vec<MemberFile>) = members
+        .into_iter()
+        .partition(|(_, _, header)| !associated(header));
+    if primary.is_empty() {
+        return Err(Error::unsupported(
+            Format::Dicom,
+            location,
+            "the DICOM WSI series holds only label or overview images",
+        ));
+    }
+    if primary.iter().any(|(_, _, header)| header.matrix.is_none()) {
+        return Err(Error::metadata(
+            Format::Dicom,
+            location,
+            "the DICOM series mixes WSI and non-WSI instances",
+        ));
+    }
+    primary.sort_by(|left, right| {
+        let area = |header: &Header| {
+            let matrix = header
+                .matrix
+                .as_ref()
+                .expect("a WSI header declares its pixel matrix");
+            (
+                u64::from(matrix.columns) * u64::from(matrix.rows),
+                matrix.columns,
+                matrix.rows,
+            )
+        };
+        area(right.2.as_ref())
+            .cmp(&area(left.2.as_ref()))
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    let first = Arc::clone(&primary[0].2);
+    let mut stored = Vec::with_capacity(primary.len());
+    let mut levels = Vec::with_capacity(primary.len());
+    let mut previous: Option<(u32, u32)> = None;
+    for (index, (_, source, header)) in primary.into_iter().enumerate() {
+        let matrix = header
+            .matrix
+            .as_ref()
+            .expect("every primary member is a WSI instance");
+        if let Some((columns, rows)) = previous
+            && (matrix.columns >= columns || matrix.rows >= rows)
+        {
+            return Err(Error::metadata(
+                Format::Dicom,
+                location,
+                "the DICOM WSI pyramid levels do not coarsen in both axes",
+            ));
+        }
+        previous = Some((matrix.columns, matrix.rows));
+        let same = header.samples == first.samples
+            && header.bits_allocated == first.bits_allocated
+            && header.bits_stored == first.bits_stored
+            && header.high_bit == first.high_bit
+            && header.signed == first.signed
+            && header.format == first.format
+            && header.photometric == first.photometric
+            && header.planar == first.planar
+            && header.invert == first.invert
+            && header.big_endian == first.big_endian
+            && header.channel_names == first.channel_names;
+        if !same {
+            return Err(Error::metadata(
+                Format::Dicom,
+                location,
+                "the DICOM WSI pyramid levels disagree on their pixel format",
+            ));
+        }
+        let extent = Extent::checked(matrix.columns, matrix.rows, 1).ok_or_else(|| {
+            Error::metadata(
+                Format::Dicom,
+                location,
+                "the DICOM WSI extent is outside the supported range",
+            )
+        })?;
+        levels.push(SlideLevel {
+            member: index,
+            extent,
+            spacing: header.spacing,
+            across: matrix.across,
+            down: matrix.down,
+            tiles: matrix.tiles.clone(),
+        });
+        stored.push(Member {
+            source,
+            header: Arc::clone(&header),
+        });
+    }
+    Ok(Prepared {
+        header: first,
+        members: stored,
+        frame_map: Vec::new(),
+        levels,
+    })
 }
 
 impl Image {
@@ -713,8 +880,32 @@ impl Image {
             ));
         }
         let (source, header) = load_file(path)?;
-        let frames = header.frames;
-        let frame_map = (0..frames).map(|frame| (0, frame)).collect();
+        let (frame_map, levels) = match &header.matrix {
+            Some(matrix) => {
+                let extent = Extent::checked(matrix.columns, matrix.rows, 1).ok_or_else(|| {
+                    Error::metadata(
+                        Format::Dicom,
+                        path,
+                        "the DICOM WSI extent is outside the supported range",
+                    )
+                })?;
+                (
+                    Vec::new(),
+                    vec![SlideLevel {
+                        member: 0,
+                        extent,
+                        spacing: header.spacing,
+                        across: matrix.across,
+                        down: matrix.down,
+                        tiles: matrix.tiles.clone(),
+                    }],
+                )
+            }
+            None => {
+                let frames = header.frames;
+                ((0..frames).map(|frame| (0, frame)).collect(), Vec::new())
+            }
+        };
         let member = Member {
             source,
             header: Arc::clone(&header),
@@ -725,6 +916,7 @@ impl Image {
             Arc::clone(&header),
             vec![member],
             frame_map,
+            levels,
             vec![scene_of(&header)?],
         )
     }
@@ -744,14 +936,22 @@ impl Image {
         let mut selected = None;
         let mut scenes = Vec::with_capacity(groups.len());
         for (index, group) in groups.into_iter().enumerate() {
-            let (header, members, frame_map) = prepare_group(path, group)?;
-            scenes.push(scene_of(&header)?);
+            let prepared = prepare_group(path, group)?;
+            scenes.push(scene_of(&prepared.header)?);
             if index == series {
-                selected = Some((header, members, frame_map));
+                selected = Some(prepared);
             }
         }
-        let (header, members, frame_map) = selected.expect("the selected series exists");
-        Self::assemble(path, path.to_path_buf(), header, members, frame_map, scenes)
+        let prepared = selected.expect("the selected series exists");
+        Self::assemble(
+            path,
+            path.to_path_buf(),
+            prepared.header,
+            prepared.members,
+            prepared.frame_map,
+            prepared.levels,
+            scenes,
+        )
     }
 
     fn assemble(
@@ -759,9 +959,13 @@ impl Image {
         location: PathBuf,
         header: Arc<Header>,
         members: Vec<Member>,
-        frame_map: Vec<(usize, u32)>,
+        frame_map: Vec<FrameSlot>,
+        levels: Vec<SlideLevel>,
         scenes: Vec<Scene>,
     ) -> Result<Self, Error> {
+        if !levels.is_empty() {
+            return Self::assemble_slide(name_path, location, header, members, levels, scenes);
+        }
         let extent =
             Extent::checked(header.columns, header.rows, header.depths).ok_or_else(|| {
                 Error::metadata(
@@ -783,12 +987,7 @@ impl Image {
                 };
                 let measured =
                     census.measure(None, |time, ranges| reader.read(time, channel, &ranges))?;
-                Ok(ChannelInfo::measured(
-                    header.channel_names[channel].clone(),
-                    header.tint(channel),
-                    measured,
-                    header.format,
-                ))
+                Ok(channel_info(&header, channel, measured))
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let calibration = if header.calibration.measured() {
@@ -815,6 +1014,62 @@ impl Image {
             header,
             members,
             frame_map,
+            levels,
+            frames,
+        })
+    }
+
+    fn assemble_slide(
+        name_path: &Path,
+        location: PathBuf,
+        header: Arc<Header>,
+        members: Vec<Member>,
+        levels: Vec<SlideLevel>,
+        scenes: Vec<Scene>,
+    ) -> Result<Self, Error> {
+        let extent = levels[0].extent;
+        let frames = Arc::new(Pages::new(256 << 20, |frame: &Vec<u8>| frame.len() as u64));
+        let mut channels = Vec::with_capacity(header.channels);
+        for channel in 0..header.channels {
+            let mut census = Census::of(extent, 1);
+            let reader = SlideReader {
+                location: &location,
+                members: &members,
+                levels: &levels,
+                cache: &frames,
+            };
+            let measured =
+                census.measure(None, |_time, ranges| reader.read(0, channel, &ranges))?;
+            channels.push(channel_info(&header, channel, measured));
+        }
+        let calibration = if header.calibration.measured() {
+            header.calibration
+        } else {
+            Calibration::Uncalibrated
+        };
+        let pyramid = Pyramid::new(
+            levels
+                .iter()
+                .map(|level| Level::new(level.extent, level.spacing))
+                .collect(),
+            levels.len(),
+            channels,
+            1,
+            1.0,
+            calibration,
+        )
+        .with_orientations(header.orientations);
+        let metadata = file_stamp(name_path)?;
+        Ok(Self {
+            name: dataset_name(name_path),
+            stamp: metadata,
+            location,
+            scenes,
+            pyramid,
+            header,
+            members,
+            frame_map: Vec::new(),
+            levels,
             frames,
         })
     }
@@ -845,14 +1100,23 @@ impl Image {
         z: Range<u32>,
     ) -> Result<VoxelData, Error> {
         self.validate(time, level, channel, &x, &y, &z)?;
-        let reader = VoxelReader {
+        if self.levels.is_empty() {
+            let reader = VoxelReader {
+                location: &self.location,
+                header: &self.header,
+                members: &self.members,
+                frame_map: &self.frame_map,
+                cache: &self.frames,
+            };
+            return reader.read(time, channel, &[x, y, z]);
+        }
+        let reader = SlideReader {
             location: &self.location,
-            header: &self.header,
             members: &self.members,
-            frame_map: &self.frame_map,
+            levels: &self.levels,
             cache: &self.frames,
         };
-        reader.read(time, channel, &[x, y, z])
+        reader.read(level, channel, &[x, y, z])
     }
 
     fn validate(
@@ -885,7 +1149,7 @@ impl Image {
                 "the requested channel does not exist",
             ));
         }
-        let extent = self.pyramid.level(0).extent();
+        let extent = self.pyramid.level(level).extent();
         let inside = x.start < x.end
             && x.end <= extent.x()
             && y.start < y.end
@@ -919,7 +1183,7 @@ struct VoxelReader<'a> {
     header: &'a Header,
     members: &'a [Member],
     frame_map: &'a [FrameSlot],
-    cache: &'a Pages<u32, Vec<u8>, Error>,
+    cache: &'a Pages<u64, Vec<u8>, Error>,
 }
 
 impl VoxelReader<'_> {
@@ -969,7 +1233,7 @@ impl VoxelReader<'_> {
                     )
                 })?;
             let member = &self.members[member_index];
-            let frame = self.cache.load(global, || {
+            let frame = self.cache.load(cache_key(member_index, local_frame), || {
                 frame::decode(&member.source, &member.header, local_frame)
             })?;
             for (row_index, line) in ranges[1].clone().enumerate() {
@@ -986,6 +1250,142 @@ impl VoxelReader<'_> {
             }
         }
         Ok(VoxelData::reinterpret(self.header.format, &out))
+    }
+}
+
+struct SlideReader<'a> {
+    location: &'a Path,
+    members: &'a [Member],
+    levels: &'a [SlideLevel],
+    cache: &'a Pages<u64, Vec<u8>, Error>,
+}
+
+impl SlideReader<'_> {
+    fn read(
+        &self,
+        level: usize,
+        channel: usize,
+        ranges: &[Range<u32>; 3],
+    ) -> Result<VoxelData, Error> {
+        let slide = &self.levels[level];
+        let member = &self.members[slide.member];
+        let header = &member.header;
+        let width = (ranges[0].end - ranges[0].start) as usize;
+        let height = (ranges[1].end - ranges[1].start) as usize;
+        let depth = (ranges[2].end - ranges[2].start) as usize;
+        let bytes_per_sample = header.bytes_per_sample;
+        let voxels = grana_core::voxel_count(
+            [
+                ranges[0].end - ranges[0].start,
+                ranges[1].end - ranges[1].start,
+                ranges[2].end - ranges[2].start,
+            ],
+            bytes_per_sample,
+        )
+        .ok_or_else(|| {
+            Error::region(
+                Format::Dicom,
+                self.location,
+                "the requested region exceeds the voxel budget",
+            )
+        })?;
+        let mut out = vec![0u8; voxels * bytes_per_sample];
+        let tile_columns = header.columns;
+        let tile_rows = header.rows;
+        let samples = header.samples as usize;
+        let pixel_stride = samples * bytes_per_sample;
+        let tile_rows_stride = tile_columns as usize * pixel_stride;
+        let x_start = ranges[0].start;
+        let y_start = ranges[1].start;
+        let first_tile_x = x_start / tile_columns;
+        let last_tile_x = (ranges[0].end - 1) / tile_columns;
+        let first_tile_y = y_start / tile_rows;
+        let last_tile_y = (ranges[1].end - 1) / tile_rows;
+        if last_tile_x >= slide.across || last_tile_y >= slide.down {
+            return Err(Error::region(
+                Format::Dicom,
+                self.location,
+                "the region lies outside the slide extent",
+            ));
+        }
+        let out_row = width * bytes_per_sample;
+        let out_slice = out_row * height;
+        let limit_x = slide.extent.x();
+        let limit_y = slide.extent.y();
+        for depth_index in 0..depth {
+            let z = ranges[2].start + depth_index as u32;
+            if z != 0 {
+                return Err(Error::region(
+                    Format::Dicom,
+                    self.location,
+                    "a slide region selects the single focal plane",
+                ));
+            }
+            for tile_y in first_tile_y..=last_tile_y {
+                let tile_top = tile_y * tile_rows;
+                let copy_y0 = tile_top.max(y_start);
+                let copy_y1 = (tile_top + tile_rows).min(ranges[1].end).min(limit_y);
+                if copy_y0 >= copy_y1 {
+                    continue;
+                }
+                for tile_x in first_tile_x..=last_tile_x {
+                    let tile_left = tile_x * tile_columns;
+                    let copy_x0 = tile_left.max(x_start);
+                    let copy_x1 = (tile_left + tile_columns).min(ranges[0].end).min(limit_x);
+                    if copy_x0 >= copy_x1 {
+                        continue;
+                    }
+                    let cell = tile_y
+                        .checked_mul(slide.across)
+                        .and_then(|row| row.checked_add(tile_x))
+                        .ok_or_else(|| {
+                            Error::metadata(
+                                Format::Dicom,
+                                self.location,
+                                "the DICOM WSI tile index overflows",
+                            )
+                        })?;
+                    let frame_index = match &slide.tiles {
+                        Some(tiles) => tiles[cell as usize],
+                        None => cell,
+                    };
+                    if frame_index == u32::MAX {
+                        continue;
+                    }
+                    if frame_index >= header.frames {
+                        return Err(Error::metadata(
+                            Format::Dicom,
+                            self.location,
+                            format!(
+                                "the DICOM WSI tile grid names frame {frame_index} where {} frames exist",
+                                header.frames
+                            ),
+                        ));
+                    }
+                    let frame = self.cache.load(cache_key(slide.member, frame_index), || {
+                        frame::decode(&member.source, header, frame_index)
+                    })?;
+                    let count = (copy_x1 - copy_x0) as usize;
+                    for y in copy_y0..copy_y1 {
+                        let local_y = (y - tile_top) as usize;
+                        let local_x = (copy_x0 - tile_left) as usize;
+                        let source_at = local_y * tile_rows_stride
+                            + local_x * pixel_stride
+                            + channel * bytes_per_sample;
+                        let target_at = depth_index * out_slice
+                            + (y - y_start) as usize * out_row
+                            + (copy_x0 - x_start) as usize * bytes_per_sample;
+                        for column in 0..count {
+                            let from = source_at + column * pixel_stride;
+                            let to = target_at + column * bytes_per_sample;
+                            out[to..to + bytes_per_sample]
+                                .copy_from_slice(&frame[from..from + bytes_per_sample]);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(VoxelData::reinterpret(header.format, &out))
     }
 }
 

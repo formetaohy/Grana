@@ -304,27 +304,6 @@ fn assemble(
             "the CZI subblock extent is too large",
         )
     })?;
-    if let Some(image) = image {
-        if image.size_x.is_some_and(|size| size != extent.x())
-            || image.size_y.is_some_and(|size| size != extent.y())
-        {
-            return Err(crate::error::Error::metadata(
-                crate::error::Format::Czi,
-                path,
-                "the CZI metadata disagrees with the subblock extent",
-            ));
-        }
-        if image.size_c.is_some_and(|count| count != channels)
-            || image.size_t.is_some_and(|count| count != frames)
-            || image.size_z.is_some_and(|count| count != depth)
-        {
-            return Err(crate::error::Error::metadata(
-                crate::error::Format::Czi,
-                path,
-                "the CZI metadata disagrees with the subblock axis lengths",
-            ));
-        }
-    }
     let mut pixels = vec![None; channels as usize];
     for entry in &base {
         let channel = u32::try_from(entry.start(Dimension::C)).map_err(|_| {

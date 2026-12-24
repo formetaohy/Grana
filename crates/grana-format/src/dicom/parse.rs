@@ -242,6 +242,14 @@ pub(crate) fn number(element: &Element, big_endian: bool) -> Option<u32> {
         };
         return u32::try_from(value).ok();
     }
+    if vr == b"SL" && bytes.len() >= 4 {
+        let value = if big_endian {
+            i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+        } else {
+            i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+        };
+        return u32::try_from(value).ok();
+    }
     text(element).and_then(|value| value.parse::<u32>().ok())
 }
 

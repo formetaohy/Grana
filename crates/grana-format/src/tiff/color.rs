@@ -228,6 +228,23 @@ impl ColorModel {
                 let Some(map) = values.color_map.as_deref() else {
                     return Err("the palette TIFF page carries no color map".to_string());
                 };
+                if sample.bits > 8 {
+                    if sample.bits > 16 {
+                        return Err(format!(
+                            "the TIFF palette carries {} bits per sample, which exceeds the sixteen bits a color map holds",
+                            sample.bits
+                        ));
+                    }
+                    let count = 1usize << sample.bits;
+                    if map.len() != count * 3 {
+                        return Err(format!(
+                            "the TIFF color map holds {} entries where {count} colors need {}",
+                            map.len(),
+                            count * 3
+                        ));
+                    }
+                    return Ok(Self::Gray { inverted: false });
+                }
                 Ok(Self::Palette {
                     color_map: ColorMap::of(map, sample.bits)?,
                 })

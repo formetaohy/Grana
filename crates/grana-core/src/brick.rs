@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use crate::{ChannelSet, Extent, VoxelData};
 
-pub const CHANNEL_LIMIT: usize = 16;
+pub const CHANNEL_LIMIT: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BrickRequest {

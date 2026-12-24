@@ -1,6 +1,8 @@
 use grana_core::{Calibration, Orientation, Spacing, VoxelFormat, name_of, tint_of};
 
-use crate::dicom::parse::{Element, Fragment, Value, collect, find, float, floats, number, text};
+use crate::dicom::parse::{
+    Element, Fragment, Value, collect, find, float, floats, number, text, texts,
+};
 
 use crate::dicom::source::Source;
 use crate::error::Error;
@@ -43,9 +45,20 @@ pub(crate) enum Layout {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct Matrix {
+    pub(crate) columns: u32,
+    pub(crate) rows: u32,
+    pub(crate) across: u32,
+    pub(crate) down: u32,
+    pub(crate) tiles: Option<Vec<u32>>,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct Header {
     pub(crate) rows: u32,
     pub(crate) columns: u32,
+    pub(crate) matrix: Option<Matrix>,
+    pub(crate) image_type: Vec<String>,
     pub(crate) samples: u32,
     pub(crate) channels: usize,
     pub(crate) channel_names: Vec<String>,
@@ -262,13 +275,21 @@ pub(crate) fn parse(
             })
             .collect::<Vec<_>>()
     };
-    let (times, depths) = match temporal {
+    let (mut times, mut depths) = match temporal {
         Some(times) => (times, frames / times),
         None if (frame_time.is_some() || !frame_vector.is_empty()) && positions.len() <= 1 => {
             (frames, 1)
         }
         None => (1, frames),
     };
+    let image_type = find(elements, 0x0008, 0x0008)
+        .map(texts)
+        .unwrap_or_default();
+    let matrix = slide_matrix(source, elements, big_endian, columns, rows, frames)?;
+    if matrix.is_some() {
+        times = 1;
+        depths = 1;
+    }
     let pixel_spacing = find(elements, 0x0028, 0x0030)
         .map(floats)
         .unwrap_or_default();
@@ -333,6 +354,8 @@ pub(crate) fn parse(
     Ok(Header {
         rows,
         columns,
+        matrix,
+        image_type,
         samples,
         channels,
         channel_names,
@@ -361,6 +384,128 @@ pub(crate) fn parse(
         slice_spacing,
         orientations,
     })
+}
+
+fn slide_matrix(
+    source: &Source,
+    elements: &[Element],
+    big_endian: bool,
+    columns: u32,
+    rows: u32,
+    frames: u32,
+) -> Result<Option<Matrix>, Error> {
+    let total_columns = find(elements, 0x0048, 0x0006).and_then(|e| number(e, big_endian));
+    let total_rows = find(elements, 0x0048, 0x0007).and_then(|e| number(e, big_endian));
+    let (Some(total_columns), Some(total_rows)) = (total_columns, total_rows) else {
+        if total_columns.is_some() || total_rows.is_some() {
+            return Err(source.fault(
+                "the DICOM WSI metadata declares only one of its total pixel matrix dimensions",
+            ));
+        }
+        return Ok(None);
+    };
+    if total_columns == 0 || total_rows == 0 {
+        return Err(source.fault("the DICOM WSI total pixel matrix is empty"));
+    }
+    let sparse = find(elements, 0x0020, 0x9311)
+        .and_then(text)
+        .is_some_and(|organization| organization.eq_ignore_ascii_case("TILED_SPARSE"));
+    let focal_planes = find(elements, 0x0048, 0x0303)
+        .and_then(|e| number(e, big_endian))
+        .unwrap_or(1);
+    if focal_planes > 1 {
+        return Err(Error::unsupported(
+            crate::error::Format::Dicom,
+            source.path(),
+            format!("the DICOM WSI holds {focal_planes} focal planes; grana reads one"),
+        ));
+    }
+    let across = total_columns.div_ceil(columns);
+    let down = total_rows.div_ceil(rows);
+    let cells = across
+        .checked_mul(down)
+        .ok_or_else(|| source.fault("the DICOM WSI tile grid holds too many tiles"))?;
+    let mut matrix = Matrix {
+        columns: total_columns,
+        rows: total_rows,
+        across,
+        down,
+        tiles: None,
+    };
+    if sparse {
+        matrix.tiles = Some(sparse_tiles(
+            source,
+            elements,
+            big_endian,
+            [columns, rows],
+            &matrix,
+            frames,
+        )?);
+    } else if cells != frames {
+        return Err(source.fault(&format!(
+            "the DICOM WSI tile grid {across}x{down} needs {cells} frames where NumberOfFrames is {frames}"
+        )));
+    }
+    Ok(Some(matrix))
+}
+
+fn sparse_tiles(
+    source: &Source,
+    elements: &[Element],
+    big_endian: bool,
+    [columns, rows]: [u32; 2],
+    matrix: &Matrix,
+    frames: u32,
+) -> Result<Vec<u32>, Error> {
+    let (across, down) = (matrix.across, matrix.down);
+    let sequence = find(elements, 0x5200, 0x9230)
+        .ok_or_else(|| source.fault("the sparse DICOM WSI holds no per-frame functional groups"))?;
+    let Value::Sequence(items) = &sequence.value else {
+        return Err(source.fault("the DICOM WSI per-frame functional groups are malformed"));
+    };
+    if items.len() != frames as usize {
+        return Err(source.fault(&format!(
+            "the DICOM WSI holds {} per-frame groups where NumberOfFrames is {frames}",
+            items.len()
+        )));
+    }
+    let mut tiles = vec![u32::MAX; across as usize * down as usize];
+    for (index, item) in items.iter().enumerate() {
+        let planes = find(item, 0x0048, 0x021A)
+            .ok_or_else(|| source.fault("a sparse DICOM WSI frame carries no slide position"))?;
+        let Value::Sequence(planes) = &planes.value else {
+            return Err(source.fault("a DICOM WSI frame slide position is malformed"));
+        };
+        let plane = planes
+            .first()
+            .ok_or_else(|| source.fault("a sparse DICOM WSI frame slide position is empty"))?;
+        let column = find(plane, 0x0048, 0x021E)
+            .and_then(|e| number(e, big_endian))
+            .filter(|value| *value >= 1)
+            .ok_or_else(|| source.fault("a sparse DICOM WSI frame carries no column position"))?
+            - 1;
+        let row = find(plane, 0x0048, 0x021F)
+            .and_then(|e| number(e, big_endian))
+            .filter(|value| *value >= 1)
+            .ok_or_else(|| source.fault("a sparse DICOM WSI frame carries no row position"))?
+            - 1;
+        if column % columns != 0 || row % rows != 0 {
+            return Err(
+                source.fault("a sparse DICOM WSI tile position is not aligned to the tile grid")
+            );
+        }
+        let across_at = column / columns;
+        let down_at = row / rows;
+        if across_at >= across || down_at >= down {
+            return Err(source.fault("a sparse DICOM WSI tile lies outside the total pixel matrix"));
+        }
+        let slot = &mut tiles[(down_at * across + across_at) as usize];
+        if *slot != u32::MAX {
+            return Err(source.fault("two sparse DICOM WSI frames share one tile position"));
+        }
+        *slot = u32::try_from(index).expect("a frame index fits u32");
+    }
+    Ok(tiles)
 }
 
 fn orientation_of(
@@ -491,6 +636,9 @@ fn spacing_of(pixel: &[f64], z_mm: Option<f64>, depths: u32) -> (Spacing, Calibr
 
 impl Header {
     pub(crate) fn tint(&self, channel: usize) -> [f32; 3] {
+        if matches!(self.photometric, Photometric::Rgb | Photometric::Ybr) {
+            return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]][channel.min(2)];
+        }
         tint_of(channel as u32)
     }
 }

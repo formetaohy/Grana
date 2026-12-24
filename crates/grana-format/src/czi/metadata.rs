@@ -15,11 +15,6 @@ pub(crate) struct Metadata {
 #[derive(Default)]
 pub(crate) struct ImageMetadata {
     pub(crate) name: Option<String>,
-    pub(crate) size_x: Option<u32>,
-    pub(crate) size_y: Option<u32>,
-    pub(crate) size_z: Option<u32>,
-    pub(crate) size_c: Option<u32>,
-    pub(crate) size_t: Option<u32>,
 }
 
 #[derive(Default)]
@@ -41,11 +36,6 @@ pub(crate) struct Display {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
-    SizeX,
-    SizeY,
-    SizeZ,
-    SizeC,
-    SizeT,
     Distance(usize),
     Increment,
     ChannelName,
@@ -116,19 +106,8 @@ impl State {
         let field = if suffix(&self.stack, &["Information", "Image"]) {
             self.metadata.images.push(ImageMetadata {
                 name: attribute(start, b"Name")?.filter(|name| !name.trim().is_empty()),
-                ..ImageMetadata::default()
             });
             return Ok(());
-        } else if suffix(&self.stack, &["Information", "Image", "SizeX"]) {
-            Field::SizeX
-        } else if suffix(&self.stack, &["Information", "Image", "SizeY"]) {
-            Field::SizeY
-        } else if suffix(&self.stack, &["Information", "Image", "SizeZ"]) {
-            Field::SizeZ
-        } else if suffix(&self.stack, &["Information", "Image", "SizeC"]) {
-            Field::SizeC
-        } else if suffix(&self.stack, &["Information", "Image", "SizeT"]) {
-            Field::SizeT
         } else if suffix(&self.stack, &["Scaling", "Items", "Distance"]) {
             self.distance = match attribute(start, b"Id")? {
                 None => None,
@@ -223,11 +202,6 @@ impl State {
             return Ok(());
         }
         match field {
-            Field::SizeX => self.size(text, |image| &mut image.size_x, "SizeX")?,
-            Field::SizeY => self.size(text, |image| &mut image.size_y, "SizeY")?,
-            Field::SizeZ => self.size(text, |image| &mut image.size_z, "SizeZ")?,
-            Field::SizeC => self.size(text, |image| &mut image.size_c, "SizeC")?,
-            Field::SizeT => self.size(text, |image| &mut image.size_t, "SizeT")?,
             Field::Distance(dimension) => {
                 let length = number(text, "Distance")? * METRES_PER_MICROMETRE;
                 if length <= 0.0 {
@@ -299,19 +273,6 @@ impl State {
         }
         Ok(())
     }
-
-    fn size(
-        &mut self,
-        text: &str,
-        field: fn(&mut ImageMetadata) -> &mut Option<u32>,
-        label: &str,
-    ) -> Result<(), String> {
-        let Some(image) = self.metadata.images.last_mut() else {
-            return Ok(());
-        };
-        *field(image) = Some(count(text, label)?);
-        Ok(())
-    }
 }
 
 fn suffix(stack: &[Vec<u8>], names: &[&str]) -> bool {
@@ -333,16 +294,6 @@ fn attribute(start: &BytesStart, name: &[u8]) -> Result<Option<String>, String> 
         }
     }
     Ok(None)
-}
-
-fn count(text: &str, label: &str) -> Result<u32, String> {
-    let value = text
-        .parse::<u32>()
-        .map_err(|error| format!("the CZI metadata {label} `{text}` is invalid: {error}"))?;
-    if value == 0 {
-        return Err(format!("the CZI metadata declares a zero {label}"));
-    }
-    Ok(value)
 }
 
 fn number(text: &str, label: &str) -> Result<f32, String> {

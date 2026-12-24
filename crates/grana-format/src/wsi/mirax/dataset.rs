@@ -827,7 +827,13 @@ impl MiraxDataset {
                 if fh.read_exact_at(0, &mut head).is_ok() {
                     let id = s.general("SLIDE_ID").unwrap_or_default();
                     let ascii = head.get(5..5 + id.len()) == Some(id.as_bytes());
-                    let utf16: Vec<u8> = id.bytes().take(id.len() / 2).collect();
+                    let mut utf16 = Vec::new();
+                    for c in id.chars().take(id.len() / 2) {
+                        let mut units = [0u16; 2];
+                        for unit in c.encode_utf16(&mut units) {
+                            utf16.extend_from_slice(&unit.to_le_bytes());
+                        }
+                    }
                     let wide = find(&head, &utf16).is_some();
                     if !ascii && !wide {
                         r.push(Finding::warning(

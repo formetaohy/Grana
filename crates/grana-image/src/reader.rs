@@ -61,6 +61,8 @@ impl Reader {
             Sampling::Channels(names) => Some(names),
             _ => None,
         };
+        let folder = folder_volume(path);
+        let path = folder.as_deref().unwrap_or(path);
         if path.is_dir() {
             if is_zarr(path) {
                 let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
@@ -916,11 +918,38 @@ fn is_zarr(path: &Path) -> bool {
         .any(|name| path.join(name).exists())
 }
 
+fn folder_volume(path: &Path) -> Option<PathBuf> {
+    if !path.is_dir() || is_zarr(path) || grana_format::dicom::is_directory(path) {
+        return None;
+    }
+    let mut found = None;
+    for entry in std::fs::read_dir(path).ok()?.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let candidate = entry.path();
+        let known = candidate
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("mrxs") || extension.eq_ignore_ascii_case("vsi")
+            });
+        if known {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(candidate);
+        }
+    }
+    found
+}
+
 pub fn is_image(path: &Path) -> bool {
     if path.is_dir() {
         return is_zarr(path)
             || grana_format::dicom::is_directory(path)
-            || grana_format::readout::is_supported(path);
+            || grana_format::readout::is_supported(path)
+            || folder_volume(path).is_some();
     }
     if grana_format::zarr::is_archive(path) {
         return true;
@@ -986,6 +1015,9 @@ pub fn series_count(path: &Path) -> Result<usize, Error> {
         if grana_format::readout::is_supported(path) {
             return Ok(grana_format::readout::scene_count(path)?);
         }
+        if let Some(file) = folder_volume(path) {
+            return series_count(&file);
+        }
         return Ok(1);
     }
     if grana_format::zarr::is_archive(path) {
@@ -1047,6 +1079,9 @@ pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
                 .into_iter()
                 .map(|scene| scene.name().map(str::to_string))
                 .collect());
+        }
+        if let Some(file) = folder_volume(path) {
+            return series_names(&file);
         }
         return Ok(Vec::new());
     }
@@ -1403,6 +1438,9 @@ pub fn resolve_series(source: &Source) -> Result<Source, Error> {
 }
 
 pub fn dataset_name(path: &Path) -> String {
+    if let Some(file) = folder_volume(path) {
+        return dataset_name(&file);
+    }
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return "dataset".to_string();
     };
