@@ -1,5 +1,6 @@
 mod edit;
 mod graph;
+mod line;
 mod neighbour;
 mod skeleton;
 mod spanning;
@@ -237,6 +238,7 @@ impl FilamentScan {
             data: detection,
             grid: &self.grid,
             threshold: self.threshold,
+            min_length: self.params.min_length(),
             polarity: self.params.polarity(),
             intensity: self.intensity,
             no_data: self.channels.no_data(self.channels.detection()),

@@ -47,6 +47,7 @@ impl Reader {
         group: Option<&str>,
         selection: &grana_format::zarr::Selection,
         time_pages: bool,
+        channels: Option<&[String]>,
     ) -> Result<(Self, Vec<Series>), Error> {
         if path.is_dir() {
             if is_zarr(path) {
@@ -71,11 +72,9 @@ impl Reader {
                 return Ok((Self::Dicom(image), scenes));
             }
             if grana_format::readout::is_supported(path) {
-                let image = if time_pages {
-                    grana_format::readout::Image::open_with(path, series, true)?
-                } else {
-                    grana_format::readout::Image::open(path, series)?
-                };
+                let image = grana_format::readout::Image::open_selected(
+                    path, series, time_pages, channels,
+                )?;
                 let scenes = image
                     .scenes()
                     .iter()
@@ -213,7 +212,7 @@ impl Reader {
             return Ok((Self::Bdv(image), scenes));
         }
         if grana_format::readout::is_supported(path) {
-            let image = grana_format::readout::Image::open(path, series)?;
+            let image = grana_format::readout::Image::open_selected(path, series, false, channels)?;
             let scenes = image
                 .scenes()
                 .iter()

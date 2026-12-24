@@ -34,15 +34,19 @@ impl Image {
     }
 
     pub fn open_with_cache(source: &Source, cache: Option<PathBuf>) -> Result<Self, Error> {
-        Self::open_inner(source, cache, true, false)
+        Self::open_inner(source, cache, true, false, None)
+    }
+
+    pub fn open_channels(source: &Source, channels: &[String]) -> Result<Self, Error> {
+        Self::open_inner(source, default_root(), true, false, Some(channels))
     }
 
     pub fn open_stored_with_cache(source: &Source, cache: Option<PathBuf>) -> Result<Self, Error> {
-        Self::open_inner(source, cache, false, false)
+        Self::open_inner(source, cache, false, false, None)
     }
 
     pub fn open_metadata(source: &Source) -> Result<Self, Error> {
-        Self::open_inner(source, default_root(), true, true)
+        Self::open_inner(source, default_root(), true, true, None)
     }
 
     fn open_inner(
@@ -50,6 +54,7 @@ impl Image {
         cache: Option<PathBuf>,
         registered: bool,
         metadata: bool,
+        channels: Option<&[String]>,
     ) -> Result<Self, Error> {
         let (reader, series) = match source {
             Source::File {
@@ -59,7 +64,14 @@ impl Image {
                 selection,
                 time_pages,
                 ..
-            } => Reader::open_file(path, *series, group.as_deref(), selection, *time_pages)?,
+            } => Reader::open_file(
+                path,
+                *series,
+                group.as_deref(),
+                selection,
+                *time_pages,
+                channels,
+            )?,
             Source::Remote {
                 url,
                 series,

@@ -1182,7 +1182,10 @@ fn s3_repeat(
     let _guard = S3ConfigGuard {
         previous: previous.clone(),
     };
-    grana_net::s3::install(grana_net::s3::Config::default());
+    grana_net::s3::install(grana_net::s3::Config {
+        access_key: "grana-bench".to_string(),
+        ..grana_net::s3::Config::default()
+    });
     let missing_ok =
         grana_net::Client::with_cache(Some(cache_root.clone()), grana_net::CacheLimits::default())
             .probe(&format!("s3://{bucket}/{prefix}/.zattrs"))

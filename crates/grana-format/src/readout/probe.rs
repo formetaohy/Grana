@@ -10,15 +10,29 @@ use grana_core::{Extent, Measured, VoxelData};
 use crate::readout::error::Error;
 use crate::readout::plane::{self, Key, View};
 
+pub(crate) struct Probe<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) info: &'a ImageInfo,
+    pub(crate) views: &'a [View],
+    pub(crate) source: u64,
+    pub(crate) frames: u32,
+    pub(crate) regional: bool,
+    pub(crate) selected: &'a [bool],
+}
+
 pub(crate) fn measure(
-    path: &Path,
     dataset: &mut dyn Dataset,
-    info: &ImageInfo,
-    views: &[View],
-    source: u64,
-    frames: u32,
-    regional: bool,
-) -> Result<Vec<Measured>, Error> {
+    probe: Probe<'_>,
+) -> Result<Vec<Option<Measured>>, Error> {
+    let Probe {
+        path,
+        info,
+        views,
+        source,
+        frames,
+        regional,
+        selected,
+    } = probe;
     let extent = Extent::checked(info.size_x.max(1), info.size_y.max(1), info.size_z.max(1))
         .ok_or_else(|| {
             crate::error::Error::unsupported(
@@ -28,7 +42,11 @@ pub(crate) fn measure(
             )
         })?;
     let mut ranges = Vec::with_capacity(views.len());
-    for view in views {
+    for (index, view) in views.iter().enumerate() {
+        if !selected.get(index).copied().unwrap_or(true) {
+            ranges.push(None);
+            continue;
+        }
         let mut census = grana_core::Census::of(extent, frames.max(1));
         let sampled_times = census_times(frames);
         if regional {
@@ -63,7 +81,7 @@ pub(crate) fn measure(
                 ];
                 Ok(samples(&plane, view.sample, &shifted))
             })?;
-            ranges.push(measured);
+            ranges.push(Some(measured));
         } else {
             let depths = census
                 .planes()
@@ -92,7 +110,7 @@ pub(crate) fn measure(
                     })?;
                 Ok(samples(&plane, view.sample, &block))
             })?;
-            ranges.push(measured);
+            ranges.push(Some(measured));
         }
     }
     Ok(ranges)

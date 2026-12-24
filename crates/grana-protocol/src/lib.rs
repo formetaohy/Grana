@@ -158,6 +158,35 @@ impl<'de> Deserialize<'de> for ProtocolDigest {
     }
 }
 
+fn collect_source_channels(source: &SourceSpec, names: &mut Vec<String>) {
+    match source {
+        SourceSpec::Spots { channel, .. }
+        | SourceSpec::Surfaces { channel, .. }
+        | SourceSpec::Filaments { channel, .. }
+        | SourceSpec::Cells { channel, .. }
+        | SourceSpec::Segments { channel, .. }
+        | SourceSpec::Localizations { channel, .. }
+        | SourceSpec::FrameLocalizations { channel, .. }
+        | SourceSpec::Empty { channel, .. } => names.push(channel.clone()),
+        SourceSpec::Merged { parts } => {
+            for part in parts {
+                collect_source_channels(&part.source, names);
+            }
+        }
+        SourceSpec::Labels { .. }
+        | SourceSpec::External { .. }
+        | SourceSpec::Filtered { .. }
+        | SourceSpec::Copy { .. }
+        | SourceSpec::Edited { .. }
+        | SourceSpec::FilamentEdited { .. }
+        | SourceSpec::Spines { .. }
+        | SourceSpec::SpotEdited { .. }
+        | SourceSpec::Masked { .. }
+        | SourceSpec::Transformed { .. }
+        | SourceSpec::Boolean { .. } => {}
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum ProtocolError {
     #[error("the protocol is not valid toml: {0}")]
@@ -263,6 +292,46 @@ impl Protocol {
 
     pub fn label_images(&self) -> &[String] {
         &self.label_images
+    }
+
+    pub fn needed_channels(&self) -> Option<Vec<String>> {
+        if self.channels.is_empty() || self.channels.iter().any(|spec| spec.equalized) {
+            return None;
+        }
+        if !self.derived.is_empty()
+            || !self.drifts.is_empty()
+            || self.registration.is_some()
+            || self.mask_filter.is_some()
+            || !self.annotations.is_empty()
+            || !self.profiles.is_empty()
+            || !self.distance_profiles.is_empty()
+            || !self.relations.is_empty()
+            || self.coloc.is_some()
+            || self.composition.is_some()
+            || !self.views.is_empty()
+            || !self.animations.is_empty()
+            || self.snapshot.is_some()
+            || self.figure.is_some()
+            || !self.overrides.is_empty()
+            || !self.disabled.is_empty()
+            || self.stitch.is_some()
+            || self.origin.is_some()
+        {
+            return None;
+        }
+        let mut names = Vec::new();
+        for set in &self.sets {
+            if set.object_coloc.is_some() {
+                return None;
+            }
+            collect_source_channels(&set.source, &mut names);
+        }
+        if names.is_empty() {
+            return None;
+        }
+        names.sort();
+        names.dedup();
+        Some(names)
     }
 
     pub fn view(&self) -> Option<&ViewSpec> {

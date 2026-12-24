@@ -26,7 +26,7 @@ pub(super) struct Gate<'a> {
 }
 
 impl Gate<'_> {
-    fn admits(&self, point: [f32; 3]) -> bool {
+    pub(super) fn admits(&self, point: [f32; 3]) -> bool {
         self.region.contains(Vec3::from(point)) && self.roi.is_none_or(|roi| roi.contains(point))
     }
 }
@@ -35,6 +35,7 @@ pub(super) struct MaskRequest<'a> {
     pub(super) data: &'a VoxelData,
     pub(super) grid: &'a Grid,
     pub(super) threshold: Threshold,
+    pub(super) min_length: f32,
     pub(super) polarity: Polarity,
     pub(super) intensity: Intensity,
     pub(super) no_data: Option<NoData>,
@@ -49,6 +50,7 @@ pub(super) fn mask(request: MaskRequest<'_>) {
         data,
         grid,
         threshold,
+        min_length,
         polarity,
         intensity,
         no_data,
@@ -59,6 +61,22 @@ pub(super) fn mask(request: MaskRequest<'_>) {
     } = request;
     let dark = polarity.dark();
     fill_max(data, grid, no_data, raw);
+    if dark
+        && grid.dims[2] == 1
+        && let Threshold::Local(fraction) = threshold
+    {
+        super::line::detect(super::line::Request {
+            raw,
+            response: background,
+            grid,
+            gate: &gate,
+            fraction,
+            min_length,
+            intensity,
+            mask,
+        });
+        return;
+    }
     let Threshold::Local(high) = threshold else {
         let value = threshold.value();
         core(grid, |index| {
@@ -300,7 +318,7 @@ fn close(mask: &mut [u8], grid: &Grid) {
     }
 }
 
-fn position(grid: &Grid, index: usize) -> [f32; 3] {
+pub(super) fn position(grid: &Grid, index: usize) -> [f32; 3] {
     let stride = grid.stride;
     let z = index / stride[2] - 1;
     let y = (index % stride[2]) / stride[1] - 1;
@@ -486,7 +504,7 @@ fn blur(source: &[f32], target: &mut [f32], grid: &Grid) {
     }
 }
 
-fn kernel(sigma: f32) -> Vec<f32> {
+pub(super) fn kernel(sigma: f32) -> Vec<f32> {
     let radius = (3.0 * sigma).ceil() as usize;
     let mut values = (-(radius as isize)..=radius as isize)
         .map(|offset| (-0.5 * (offset as f32 / sigma).powi(2)).exp())

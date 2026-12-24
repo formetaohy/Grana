@@ -190,6 +190,7 @@ fn open_reader(
     dataset: &DatasetEntry,
     spacing: Option<grana_core::Spacing>,
     time_pages: bool,
+    channels: Option<&[String]>,
 ) -> Result<(Arc<Image>, Source), Fault> {
     let path = dataset.image_path();
     let scene = dataset.image_scene();
@@ -229,11 +230,22 @@ fn open_reader(
         }
     };
     let source = source.with_time_pages(time_pages);
-    let reader = Arc::new(Image::open(&source).map_err(|error| Fault::Read {
+    let opened = match channels {
+        Some(names) => Image::open_channels(&source, names),
+        None => Image::open(&source),
+    };
+    let reader = Arc::new(opened.map_err(|error| Fault::Read {
         path: path.display().to_string(),
         detail: error.to_string(),
     })?);
     Ok((reader, source))
+}
+
+fn sampled_channels(task: &Task<'_>) -> Option<Vec<String>> {
+    match task.project || task.channels {
+        true => None,
+        false => task.protocol.needed_channels(),
+    }
 }
 
 fn project_source(dataset: &DatasetEntry, scene: &Scene) -> ProjectSource {
@@ -303,7 +315,9 @@ fn restore_segment(
     dataset: &DatasetEntry,
     stages: &stage::Stages,
 ) -> Result<Segment, Fault> {
-    let (reader, _source) = open_reader(dataset, task.spacing, task.time_pages)?;
+    let channels = sampled_channels(task);
+    let (reader, _source) =
+        open_reader(dataset, task.spacing, task.time_pages, channels.as_deref())?;
     let scene_name = reader.resolved_name().to_string();
     let mut scene = Scene::new(dataset_of(reader.format(), &scene_name, reader.pyramid()));
     let store =
@@ -382,7 +396,9 @@ fn run_segment(
     stages: &mut stage::Stages,
 ) -> Result<Segment, Fault> {
     task.protocol.check_plugins()?;
-    let (reader, source) = open_reader(dataset, task.spacing, task.time_pages)?;
+    let channels = sampled_channels(task);
+    let (reader, source) =
+        open_reader(dataset, task.spacing, task.time_pages, channels.as_deref())?;
     let decode_before = reader.decode();
     let store =
         SpillStore::temporary(SPILL_BUDGET).map_err(|error| Fault::external(error.to_string()))?;

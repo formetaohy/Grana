@@ -314,8 +314,14 @@ impl Plan<'_> {
         let threshold = production.histogram.and_then(|histogram| {
             histogram.otsu().map(|otsu| {
                 let (low, high) = (intensity.min(), intensity.max());
-                let inverted = polarity.inverted().unwrap_or(otsu < histogram.background());
+                let detected_dark = otsu < histogram.background();
+                let dense_dark = polarity == Polarity::Auto
+                    && !detected_dark
+                    && histogram.cdf(otsu) >= 0.5
+                    && dense_dark_foreground(&image, otsu);
+                let inverted = polarity.inverted().unwrap_or(detected_dark || dense_dark);
                 let base = match polarity {
+                    Polarity::Auto if dense_dark => histogram.background_above(otsu),
                     Polarity::Auto => histogram.background(),
                     Polarity::Dark => histogram.background_above(otsu),
                     Polarity::Bright => histogram.background_below(otsu),
@@ -361,6 +367,75 @@ impl Plan<'_> {
             threshold,
         }))
     }
+}
+
+fn dense_dark_foreground(image: &DetectionImage, threshold: f32) -> bool {
+    const SIDE: usize = 1024;
+    const MINIMUM_AREA: usize = 16;
+    const MINIMUM_COMPONENTS: usize = 4;
+    const MINIMUM_FRAGMENT: f64 = 0.08;
+    let width = image.dims[0];
+    let height = image.dims[1];
+    let plane = image.plane;
+    let span_x = width.min(SIDE);
+    let span_y = height.min(SIDE);
+    let start_x = (width - span_x) / 2;
+    let start_y = (height - span_y) / 2;
+    let base = (image.dims[2] / 2) * plane;
+    let mut mask = vec![false; span_x * span_y];
+    let mut covered = 0usize;
+    for y in 0..span_y {
+        let row = base + (start_y + y) * width + start_x;
+        let values = image.storage.floats(row, span_x);
+        for (x, value) in values.iter().enumerate() {
+            if *value < threshold {
+                mask[y * span_x + x] = true;
+                covered += 1;
+            }
+        }
+    }
+    let total = (span_x * span_y) as f64;
+    if (covered as f64) < 0.5 * total {
+        return false;
+    }
+    let mut largest = 0usize;
+    let mut components = 0usize;
+    let mut queue = Vec::new();
+    for start in 0..mask.len() {
+        if !mask[start] {
+            continue;
+        }
+        mask[start] = false;
+        queue.clear();
+        queue.push(start);
+        let mut area = 0usize;
+        while let Some(at) = queue.pop() {
+            area += 1;
+            let x = at % span_x;
+            let y = at / span_x;
+            if x > 0 && mask[at - 1] {
+                mask[at - 1] = false;
+                queue.push(at - 1);
+            }
+            if x + 1 < span_x && mask[at + 1] {
+                mask[at + 1] = false;
+                queue.push(at + 1);
+            }
+            if y > 0 && mask[at - span_x] {
+                mask[at - span_x] = false;
+                queue.push(at - span_x);
+            }
+            if y + 1 < span_y && mask[at + span_x] {
+                mask[at + span_x] = false;
+                queue.push(at + span_x);
+            }
+        }
+        largest = largest.max(area);
+        if area >= MINIMUM_AREA {
+            components += 1;
+        }
+    }
+    components >= MINIMUM_COMPONENTS && ((covered - largest) as f64) / total >= MINIMUM_FRAGMENT
 }
 
 fn accumulate(histogram: Option<&mut Histogram>, values: &[f32]) {

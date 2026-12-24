@@ -43,6 +43,15 @@ impl Image {
     }
 
     pub fn open_with(path: &Path, series: usize, time_pages: bool) -> Result<Self, Error> {
+        Self::open_selected(path, series, time_pages, None)
+    }
+
+    pub fn open_selected(
+        path: &Path,
+        series: usize,
+        time_pages: bool,
+        channels: Option<&[String]>,
+    ) -> Result<Self, Error> {
         let document = open::open_with(path, time_pages)?;
         let scenes = scene::describe(path, &document.info)?;
         let image = document.info.images.get(series).ok_or_else(|| {
@@ -73,12 +82,41 @@ impl Image {
         let mut dataset = document.dataset;
         let source = source_identity(&identity_path, image.index)?;
         let regional = document.family.regional();
-        let probes = probe::measure(path, &mut *dataset, image, &views, source, frames, regional)?;
+        let deferrable = views
+            .first()
+            .is_some_and(|view| integer_range(view.format).is_some());
+        let selected = match (channels, deferrable) {
+            (Some(wanted), true) => views
+                .iter()
+                .enumerate()
+                .map(|(index, view)| {
+                    wanted
+                        .iter()
+                        .any(|name| name == &identity(image, *view, index).0)
+                })
+                .collect::<Vec<_>>(),
+            _ => vec![true; views.len()],
+        };
+        let probes = probe::measure(
+            &mut *dataset,
+            probe::Probe {
+                path,
+                info: image,
+                views: &views,
+                source,
+                frames,
+                regional,
+                selected: &selected,
+            },
+        )?;
         let channels = probes
             .into_iter()
             .zip(&views)
             .enumerate()
-            .map(|(index, (probe, view))| channel(image, *view, index, probe))
+            .map(|(index, (probe, view))| match probe {
+                Some(probe) => channel(image, *view, index, probe),
+                None => placeholder(image, *view, index),
+            })
             .collect();
         let stored = levels.len();
         let pyramid = Pyramid::new(levels, stored, channels, frames, interval, calibration);
@@ -438,7 +476,11 @@ fn views(image: &ImageInfo, format: VoxelFormat) -> Vec<View> {
         .collect()
 }
 
-fn channel(image: &ImageInfo, view: View, index: usize, probe: Measured) -> ChannelInfo {
+fn identity(
+    image: &ImageInfo,
+    view: View,
+    index: usize,
+) -> (String, [f32; 3], Option<Illumination>) {
     let source = image
         .channels
         .iter()
@@ -465,6 +507,11 @@ fn channel(image: &ImageInfo, view: View, index: usize, probe: Measured) -> Chan
     let illumination = source
         .and_then(|channel| channel.acquisition_mode.as_deref())
         .and_then(Illumination::of);
+    (name, tint, illumination)
+}
+
+fn channel(image: &ImageInfo, view: View, index: usize, probe: Measured) -> ChannelInfo {
+    let (name, tint, illumination) = identity(image, view, index);
     let info =
         ChannelInfo::measured(name, tint, probe, view.format).with_illumination(illumination);
     if image.samples_per_pixel > 1 {
@@ -473,6 +520,34 @@ fn channel(image: &ImageInfo, view: View, index: usize, probe: Measured) -> Chan
     } else {
         info
     }
+}
+
+fn placeholder(image: &ImageInfo, view: View, index: usize) -> ChannelInfo {
+    let (name, tint, illumination) = identity(image, view, index);
+    let range = integer_range(view.format)
+        .expect("a deferred channel is measured over an integer intensity range");
+    let info =
+        ChannelInfo::declared(name, tint, range, view.format).with_illumination(illumination);
+    if image.samples_per_pixel > 1 {
+        info.with_color()
+            .with_window(Intensity::new(0.0, view.format.display_maximum()))
+    } else {
+        info
+    }
+}
+
+fn integer_range(format: VoxelFormat) -> Option<Intensity> {
+    Some(match format {
+        VoxelFormat::U8 => Intensity::new(0.0, f32::from(u8::MAX)),
+        VoxelFormat::U16 => Intensity::new(0.0, f32::from(u16::MAX)),
+        VoxelFormat::U32 => Intensity::new(0.0, u32::MAX as f32),
+        VoxelFormat::U64 => Intensity::new(0.0, u64::MAX as f32),
+        VoxelFormat::I8 => Intensity::new(f32::from(i8::MIN), f32::from(i8::MAX)),
+        VoxelFormat::I16 => Intensity::new(f32::from(i16::MIN), f32::from(i16::MAX)),
+        VoxelFormat::I32 => Intensity::new(i32::MIN as f32, i32::MAX as f32),
+        VoxelFormat::I64 => Intensity::new(i64::MIN as f32, i64::MAX as f32),
+        VoxelFormat::F32 | VoxelFormat::F64 => return None,
+    })
 }
 
 fn format_of(pixel: PixelType) -> Option<VoxelFormat> {
