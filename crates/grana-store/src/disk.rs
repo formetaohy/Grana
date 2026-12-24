@@ -123,11 +123,16 @@ impl DiskCache {
             path: root.to_path_buf(),
             detail: error.to_string(),
         })?;
-        with_file(&root, true, || {
-            recover(&root)?;
-            let total = scan(&root);
-            write_total(&root, total)
-        })?;
+        if stored_total(&root).is_none() {
+            with_file(&root, true, || {
+                if stored_total(&root).is_none() {
+                    recover(&root)?;
+                    let total = scan(&root);
+                    write_total(&root, total)?;
+                }
+                Ok(())
+            })?;
+        }
         Ok(Self {
             root,
             recent: Mutex::new(HashMap::new()),
@@ -281,13 +286,16 @@ struct Recency {
     stamp: u128,
 }
 
+fn stored_total(root: &Path) -> Option<u64> {
+    std::fs::read_to_string(root.join(TOTAL_FILE))
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+}
+
 fn read_total(root: &Path) -> u64 {
-    if let Ok(text) = std::fs::read_to_string(root.join(TOTAL_FILE))
-        && let Ok(value) = text.trim().parse::<u64>()
-    {
-        return value;
-    }
-    scan(root)
+    stored_total(root).unwrap_or_else(|| scan(root))
 }
 
 fn write_total(root: &Path, total: u64) -> Result<(), Error> {
@@ -434,6 +442,24 @@ mod tests {
         assert_eq!(freed, used);
         assert_eq!(scan(&root), 0);
         assert_eq!(read_total(&root), 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn reopening_a_populated_cache_reads_the_recorded_total() {
+        let root = test_root("reopen");
+        let cache = DiskCache::open(&root, 1024, 512).unwrap();
+        let entry = DiskEntry::new("group", "entry");
+        cache.save(&entry, &payload(1)).unwrap();
+        let total = read_total(&root);
+        std::fs::create_dir_all(root.join("stray")).unwrap();
+        std::fs::write(root.join("stray").join("foreign.bin"), vec![0u8; 4096]).unwrap();
+        let reopened = DiskCache::open(&root, 1024, 512).unwrap();
+        assert_eq!(read_total(&root), total);
+        assert_eq!(reopened.load(&entry), Some(payload(1)));
+        std::fs::remove_file(root.join(TOTAL_FILE)).unwrap();
+        let _ = DiskCache::open(&root, 1024, 512).unwrap();
+        assert_eq!(read_total(&root), total + 4096);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -157,6 +157,97 @@ const CLEAN_AREA_FRACTION: f32 = 0.25;
 const CLEAN_FLOW: f64 = 5.5;
 const CLEAN_LOGIT: f64 = 2.0;
 
+pub(crate) struct Labels {
+    count: Vec<u32>,
+    logit: Vec<f64>,
+    flow: Vec<f64>,
+}
+
+impl Labels {
+    pub(crate) fn measure(labels: &[u32], logit: &[f32], flow_x: &[f32], flow_y: &[f32]) -> Self {
+        let maximum = labels.iter().copied().max().unwrap_or(0) as usize;
+        let mut count = vec![0u32; maximum + 1];
+        let mut sum_logit = vec![0f64; maximum + 1];
+        let mut sum_flow = vec![0f64; maximum + 1];
+        for (index, label) in labels.iter().enumerate() {
+            if *label == 0 {
+                continue;
+            }
+            let l = *label as usize;
+            count[l] += 1;
+            sum_logit[l] += f64::from(logit[index]);
+            sum_flow[l] += f64::from(flow_x[index].abs() + flow_y[index].abs());
+        }
+        Self {
+            count,
+            logit: sum_logit,
+            flow: sum_flow,
+        }
+    }
+}
+
+pub(crate) fn clean_shared(labels: &mut [u32], maps: &[Vec<u32>], planes: &[Labels]) {
+    let maximum = labels.iter().copied().max().unwrap_or(0) as usize;
+    if maximum == 0 {
+        return;
+    }
+    let mut count = vec![0u64; maximum + 1];
+    let mut sum_logit = vec![0f64; maximum + 1];
+    let mut sum_flow = vec![0f64; maximum + 1];
+    for (plane, stats) in planes.iter().enumerate() {
+        let Some(map) = maps.get(plane) else {
+            continue;
+        };
+        for local in 1..stats.count.len() {
+            let held = stats.count[local];
+            if held == 0 {
+                continue;
+            }
+            let Some(&target) = map.get(local) else {
+                continue;
+            };
+            let target = target as usize;
+            if target == 0 || target > maximum {
+                continue;
+            }
+            count[target] += u64::from(held);
+            sum_logit[target] += stats.logit[local];
+            sum_flow[target] += stats.flow[local];
+        }
+    }
+    let mut volumes = (1..=maximum)
+        .filter(|l| count[*l] > 0)
+        .map(|l| count[l])
+        .collect::<Vec<_>>();
+    if volumes.is_empty() {
+        return;
+    }
+    volumes.sort_unstable();
+    let middle = volumes.len() / 2;
+    let median = if volumes.len().is_multiple_of(2) {
+        (volumes[middle - 1] as f64 + volumes[middle] as f64) / 2.0
+    } else {
+        volumes[middle] as f64
+    };
+    let minimum = f64::from(CLEAN_AREA_FRACTION) * median;
+    let mut drop = vec![false; maximum + 1];
+    for l in 1..=maximum {
+        if count[l] == 0 {
+            continue;
+        }
+        let c = count[l] as f64;
+        let flow = sum_flow[l] / c;
+        let logit = sum_logit[l] / c;
+        drop[l] = (count[l] as f64) < minimum && (flow < CLEAN_FLOW || logit < CLEAN_LOGIT);
+    }
+    for label in labels.iter_mut() {
+        if *label > 0 && drop[*label as usize] {
+            *label = 0;
+        }
+    }
+    renumber(labels);
+}
+
 pub(crate) fn clean(labels: &mut [u32], logit: &[f32], flow_x: &[f32], flow_y: &[f32]) {
     let mut maximum = 0u32;
     for label in labels.iter() {

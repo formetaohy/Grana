@@ -169,6 +169,8 @@ impl Segmenter {
         let two_dimensional = depth == 1;
         let mut labels = vec![0u32; area * depth as usize];
         let mut offset = 0u32;
+        let mut offsets = Vec::with_capacity(depth as usize);
+        let mut shared = Vec::with_capacity(depth as usize);
         for (index, plane) in normalised.iter().enumerate() {
             if cancel.cancelled() {
                 return Err(Error::Cancelled);
@@ -190,9 +192,17 @@ impl Segmenter {
                     &prediction.channels[1],
                     &prediction.channels[2],
                 );
+            } else {
+                shared.push(postprocess::Labels::measure(
+                    &plane_labels,
+                    &prediction.channels[0],
+                    &prediction.channels[1],
+                    &prediction.channels[2],
+                ));
             }
             let label_ms = millis(labels_started);
             let local = plane_labels.iter().copied().max().unwrap_or(0);
+            offsets.push(offset);
             for value in &mut plane_labels {
                 if *value > 0 {
                     *value += offset;
@@ -218,7 +228,14 @@ impl Segmenter {
             }
         }
         if depth > 1 {
-            crate::stitch::link(&mut labels, width as usize, height as usize, depth as usize);
+            let maps = crate::stitch::link(
+                &mut labels,
+                width as usize,
+                height as usize,
+                depth as usize,
+                &offsets,
+            );
+            postprocess::clean_shared(&mut labels, &maps, &shared);
         }
         let mut volume = Volume::new(width, height, depth, labels);
         let mut measure = spacing[0] * spacing[1] * spacing[2];

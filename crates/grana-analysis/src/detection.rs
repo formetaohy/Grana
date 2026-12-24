@@ -49,7 +49,7 @@ fn flatten_haze(
     }
     let corrected = histogram.otsu().and_then(|otsu| {
         let base = histogram.background();
-        (otsu > base).then_some(AutoThreshold { base, otsu })
+        (otsu > base).then_some(AutoThreshold::plain(base, otsu))
     });
     if corrected.is_none() {
         image.storage.restore(&background, total);
@@ -68,16 +68,45 @@ pub(crate) enum FieldMode {
 pub(crate) struct AutoThreshold {
     base: f32,
     otsu: f32,
+    scale: f32,
 }
 
 impl AutoThreshold {
+    fn plain(base: f32, otsu: f32) -> Self {
+        Self {
+            base,
+            otsu,
+            scale: 1.0,
+        }
+    }
+
     pub(crate) fn resolve(self, local: f32) -> f32 {
         if self.otsu > self.base {
-            self.base + 2.0 * local * (self.otsu - self.base)
+            self.base + 2.0 * local * self.scale * (self.otsu - self.base)
         } else {
             self.base
         }
     }
+}
+
+const DENSE_OCCUPANCY: f32 = 0.04;
+const DENSE_CONTRAST: f32 = 2.0;
+const DENSE_SCALE: f32 = 0.8;
+
+fn dense_scale(histogram: &Histogram, otsu: f32, inverted: bool, intensity: Intensity) -> f32 {
+    let (low, high) = (intensity.min(), intensity.max());
+    let (occupancy, upper, oriented) = if inverted {
+        (
+            histogram.cdf(otsu) as f32,
+            low + high - histogram.quantile(0.01),
+            low + high - otsu,
+        )
+    } else {
+        (histogram.above(otsu), histogram.quantile(0.99), otsu)
+    };
+    let dense =
+        oriented > 0.0 && occupancy >= DENSE_OCCUPANCY && upper >= DENSE_CONTRAST * oriented;
+    if dense { DENSE_SCALE } else { 1.0 }
 }
 
 pub(crate) type Read<'a> = dyn Fn(&[Range<u32>; 3]) -> Result<VoxelData, Fault> + Sync + 'a;
@@ -294,17 +323,23 @@ impl Plan<'_> {
                     }
                     if inverted {
                         image.invert(low, high);
-                        return AutoThreshold { base, otsu };
+                        return AutoThreshold::plain(base, otsu);
                     }
                 }
+                let scale = if dims[2] == 1 {
+                    dense_scale(&histogram, otsu, inverted, intensity)
+                } else {
+                    1.0
+                };
                 if inverted {
                     image.invert(low, high);
                     AutoThreshold {
                         base: low + high - base,
                         otsu: low + high - otsu,
+                        scale,
                     }
                 } else {
-                    AutoThreshold { base, otsu }
+                    AutoThreshold { base, otsu, scale }
                 }
             })
         });

@@ -994,9 +994,74 @@ impl Dataset for HcsDataset {
                 }
                 Ok(plane)
             }
-            PlaneSlot::Tiled { .. } => {
-                let plane = self.read_plane(image, index)?;
-                crate::core::region::crop(plane, region, &self.where_is(image, index))
+            PlaneSlot::Tiled {
+                width: canvas_width,
+                height: canvas_height,
+                tiles,
+            } => {
+                let what = self.where_is(image, index);
+                region.check_within(canvas_width, canvas_height, &what)?;
+                if let Some(tile) = tiles.iter().find(|tile| tile.missing) {
+                    let path = p.path_of(&tile.name);
+                    return Err(Error::io(
+                        path,
+                        std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            format!(
+                                "the tile file {} of {what} is not on disk: this copy of the plate is incomplete (`grana validate` reports every missing file)",
+                                tile.name
+                            ),
+                        ),
+                    ));
+                }
+                let mut out = blank_plane(region.width, region.height, pt)?;
+                let sample_bytes = pt.bytes_per_sample();
+                let out_row = out.row_bytes();
+                for tile in tiles {
+                    let [ox, oy] = tile.offset;
+                    let Some((x0, y0, x1, y1)) = region.overlap(
+                        i64::from(ox),
+                        i64::from(oy),
+                        u64::from(p.size_x),
+                        u64::from(p.size_y),
+                    ) else {
+                        continue;
+                    };
+                    let local = Region::new(
+                        (x0 - i64::from(ox)) as u32,
+                        (y0 - i64::from(oy)) as u32,
+                        (x1 - x0) as u32,
+                        (y1 - y0) as u32,
+                    );
+                    let plane = read_file_region(
+                        &self.fs,
+                        &p.path_of(&tile.name),
+                        tile.page,
+                        local,
+                        p.size_x,
+                        p.size_y,
+                        pt,
+                    )?;
+                    if plane.samples_per_pixel != 1 {
+                        return Err(Error::corrupt(
+                            p.format_id,
+                            format!(
+                                "tile file {} ({what}) stores {} samples per pixel, expected 1",
+                                tile.name, plane.samples_per_pixel
+                            ),
+                        ));
+                    }
+                    let row_bytes = plane.row_bytes();
+                    let target_x = (x0 - i64::from(region.x)) as usize * sample_bytes;
+                    for row in 0..plane.height as usize {
+                        let source = row * row_bytes;
+                        let target =
+                            ((y0 - i64::from(region.y)) as usize + row) * out_row + target_x;
+                        out.data[target..target + row_bytes]
+                            .copy_from_slice(&plane.data[source..source + row_bytes]);
+                    }
+                }
+                Ok(out)
             }
             PlaneSlot::NotAcquired | PlaneSlot::NotRecorded => {
                 blank_plane(region.width, region.height, pt)
@@ -1837,6 +1902,46 @@ mod tests {
         assert_eq!(pixel(0, 4), 200);
         assert_eq!(pixel(4, 4), 300);
         assert_eq!(pixel(7, 7), 315);
+        for region in [
+            Region::new(0, 0, 3, 2),
+            Region::new(2, 2, 5, 4),
+            Region::new(4, 4, 4, 4),
+            Region::new(7, 7, 1, 1),
+        ] {
+            let got = dataset
+                .read_region(0, PlaneIndex { c: 0, z: 0, t: 0 }, 0, region)
+                .unwrap();
+            let want = crate::core::region::crop(plane.clone(), region, "test").unwrap();
+            assert_eq!(
+                (got.width, got.height),
+                (region.width, region.height),
+                "region {region}"
+            );
+            assert_eq!(got.data, want.data, "region {region}");
+        }
+        std::fs::write(root.join("br.tif"), b"not a tiff").unwrap();
+        let corner = dataset
+            .read_region(
+                0,
+                PlaneIndex { c: 0, z: 0, t: 0 },
+                0,
+                Region::new(0, 0, 4, 4),
+            )
+            .unwrap();
+        let corner_whole =
+            crate::core::region::crop(plane.clone(), Region::new(0, 0, 4, 4), "test").unwrap();
+        assert_eq!(corner.data, corner_whole.data);
+        assert!(
+            dataset
+                .read_region(
+                    0,
+                    PlaneIndex { c: 0, z: 0, t: 0 },
+                    0,
+                    Region::new(4, 4, 4, 4),
+                )
+                .is_err(),
+            "a window inside the damaged tile fails"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
