@@ -302,18 +302,18 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
         }
         _ => false,
     };
-    validate_root(&root, consolidated)
+    validate_root(&root, consolidated, true)
 }
 
 pub fn validate_url(url: &str) -> Result<Validation, Error> {
     let root = Root::remote(url)?;
-    validate_root(&root, false)
+    validate_root(&root, false, false)
 }
 
-fn validate_root(root: &Root, consolidated: bool) -> Result<Validation, Error> {
+fn validate_root(root: &Root, consolidated: bool, measured: bool) -> Result<Validation, Error> {
     match spatial::Container::of_root(root)? {
         Some(spatial::Container::Storage04 | spatial::Container::Storage05) => {
-            return validate_spatial(root, consolidated);
+            return validate_spatial(root, consolidated, measured);
         }
         Some(spatial::Container::Legacy) => return Err(spatial_legacy(root)),
         None => {}
@@ -323,13 +323,13 @@ fn validate_root(root: &Root, consolidated: bool) -> Result<Validation, Error> {
     }
     let label_names = crate::zarr::archive_names(root)?;
     if !label_names.is_empty() {
-        return validate_labels(root, &label_names, consolidated);
+        return validate_labels(root, &label_names, consolidated, measured);
     }
     if hcs::kind(root)? == hcs::Kind::Plate {
         let plate = hcs::open(root)?;
         let mut primary = None;
         for field in plate.fields() {
-            let image = Image::open_root(root.clone(), field.path())?;
+            let image = open_group_image(root.clone(), field.path(), measured)?;
             let summary = summarize(&image, &root.tag(field.path()))?;
             if primary.is_none() {
                 primary = Some(summary);
@@ -366,7 +366,7 @@ fn validate_root(root: &Root, consolidated: bool) -> Result<Validation, Error> {
     if let Some(collection) = collection::collection(root)? {
         let mut primary = None;
         for series in collection.series() {
-            let image = Image::open_root(root.clone(), series.path())?;
+            let image = open_group_image(root.clone(), series.path(), measured)?;
             let summary = summarize(&image, &root.tag(series.path()))?;
             if primary.is_none() {
                 primary = Some(summary);
@@ -400,7 +400,7 @@ fn validate_root(root: &Root, consolidated: bool) -> Result<Validation, Error> {
             notices: Vec::new(),
         });
     }
-    let image = Image::open_root(root.clone(), "/")?;
+    let image = open_group_image(root.clone(), "/", measured)?;
     let summary = summarize(&image, &root.tag("/"))?;
     Ok(Validation {
         kind: Kind::OmeZarr,
@@ -427,11 +427,30 @@ fn validate_root(root: &Root, consolidated: bool) -> Result<Validation, Error> {
     })
 }
 
-fn validate_labels(root: &Root, names: &[String], consolidated: bool) -> Result<Validation, Error> {
+fn open_group_image(root: Root, group: &str, measured: bool) -> Result<Image, Error> {
+    match measured {
+        true => Image::open_root(root, group),
+        false => Image::open_root_metadata(root, group),
+    }
+}
+
+fn open_spatial_image(root: Root, group: &str, measured: bool) -> Result<Image, Error> {
+    match measured {
+        true => Image::open_spatial(root, group),
+        false => Image::open_spatial_metadata(root, group),
+    }
+}
+
+fn validate_labels(
+    root: &Root,
+    names: &[String],
+    consolidated: bool,
+    measured: bool,
+) -> Result<Validation, Error> {
     let mut primary = None;
     for name in names {
         let group = format!("/{name}");
-        let image = Image::open_root(root.clone(), &group)?;
+        let image = open_group_image(root.clone(), &group, measured)?;
         let summary = summarize(&image, &root.tag(&group))?;
         if primary.is_none() {
             primary = Some(summary);
@@ -466,7 +485,7 @@ fn validate_labels(root: &Root, names: &[String], consolidated: bool) -> Result<
     })
 }
 
-fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error> {
+fn validate_spatial(root: &Root, consolidated: bool, measured: bool) -> Result<Validation, Error> {
     let mut notices = spatial::validate_with_notices(root)?;
     let inventory = spatial::inventory(root)?.ok_or_else(|| Error::Metadata {
         path: root.tag("/"),
@@ -480,7 +499,7 @@ fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error
     let mut primary = None;
     for name in inventory.images() {
         let group = hcs::join("/images", name);
-        let image = Image::open_spatial(root.clone(), &group)?;
+        let image = open_spatial_image(root.clone(), &group, measured)?;
         let summary = summarize(&image, &root.tag(&group))?;
         if primary.is_none() {
             primary = Some(summary);
@@ -488,7 +507,7 @@ fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error
     }
     for name in inventory.labels() {
         let group = hcs::join("/labels", name);
-        let image = Image::open_spatial(root.clone(), &group)?;
+        let image = open_spatial_image(root.clone(), &group, measured)?;
         let summary = summarize(&image, &root.tag(&group))?;
         if primary.is_none() {
             primary = Some(summary);

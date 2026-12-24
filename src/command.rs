@@ -759,10 +759,10 @@ pub(crate) enum S3Command {
         endpoint: String,
         #[arg(long, help = "S3 region")]
         region: String,
-        #[arg(long, help = "S3 access key")]
-        access_key: String,
-        #[arg(long, help = "S3 secret key")]
-        secret_key: String,
+        #[arg(long, help = "S3 access key; omit for anonymous public buckets")]
+        access_key: Option<String>,
+        #[arg(long, help = "S3 secret key; omit for anonymous public buckets")]
+        secret_key: Option<String>,
         #[arg(long, help = "Optional S3 session token")]
         session_token: Option<String>,
     },

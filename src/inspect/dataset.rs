@@ -40,7 +40,7 @@ pub(super) fn summary(
 ) -> Result<String, String> {
     let source = source(input, series, group, selection, spacing, time_pages);
     let inventory = grana_image::spatial_inventory(&source).map_err(|error| error.to_string())?;
-    let image = match Image::open(&source) {
+    let image = match Image::open_metadata(&source) {
         Ok(image) => image,
         Err(error) => {
             let image_group =

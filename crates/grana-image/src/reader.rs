@@ -51,7 +51,7 @@ impl Reader {
         if path.is_dir() {
             if is_zarr(path) {
                 let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
-                let (image, series) = open_zarr(root, path, series, group)?;
+                let (image, series) = open_zarr(root, path, series, group, true)?;
                 return Ok((Self::Zarr(image), series));
             }
             if grana_format::dicom::is_directory(path) {
@@ -97,7 +97,7 @@ impl Reader {
         }
         if grana_format::zarr::is_archive(path) {
             let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
-            let (image, series) = open_zarr(root, path, series, group)?;
+            let (image, series) = open_zarr(root, path, series, group, true)?;
             return Ok((Self::Zarr(image), series));
         }
         if is_czi(path)? {
@@ -261,7 +261,18 @@ impl Reader {
         selection: &grana_format::zarr::Selection,
     ) -> Result<(Self, Vec<Series>), Error> {
         let root = grana_format::zarr::Root::remote(url)?.with_selection(selection.clone());
-        let (image, series) = open_zarr(root, Path::new(url), series, group)?;
+        let (image, series) = open_zarr(root, Path::new(url), series, group, true)?;
+        Ok((Self::Zarr(image), series))
+    }
+
+    pub(crate) fn open_remote_metadata(
+        url: &str,
+        series: usize,
+        group: Option<&str>,
+        selection: &grana_format::zarr::Selection,
+    ) -> Result<(Self, Vec<Series>), Error> {
+        let root = grana_format::zarr::Root::remote(url)?.with_selection(selection.clone());
+        let (image, series) = open_zarr(root, Path::new(url), series, group, false)?;
         Ok((Self::Zarr(image), series))
     }
 
@@ -545,6 +556,7 @@ fn open_zarr(
     location: &Path,
     series: usize,
     group: Option<&str>,
+    measured: bool,
 ) -> Result<(grana_format::zarr::Image, Vec<Series>), Error> {
     let names = grana_format::zarr::archive_names(&root)?;
     if !names.is_empty() {
@@ -578,7 +590,7 @@ fn open_zarr(
         let mut listed = Vec::with_capacity(names.len());
         for held in &names {
             let group = format!("/{held}");
-            let opened = grana_format::zarr::Image::open_root(root.clone(), &group)?;
+            let opened = open_image(root.clone(), &group, measured)?;
             let pyramid = opened.pyramid();
             listed.push(Series::new(
                 pyramid.level(0).extent(),
@@ -587,16 +599,16 @@ fn open_zarr(
                 Some(held.clone()),
             ));
         }
-        let image = grana_format::zarr::Image::open_root(root, &format!("/{}", names[selected]))?;
+        let image = open_image(root, &format!("/{}", names[selected]), measured)?;
         return Ok((image, listed));
     }
     let kind = grana_format::zarr::group_kind(&root)?;
     if kind == grana_format::zarr::GroupKind::Spatial {
-        return open_spatial(root, location, series, group);
+        return open_spatial(root, location, series, group, measured);
     }
     let plate = kind == grana_format::zarr::GroupKind::Plate;
     if let Some(group) = group {
-        let image = grana_format::zarr::Image::open_root(root.clone(), group)?;
+        let image = open_image(root.clone(), group, measured)?;
         let listed = if plate {
             let name = plate_of_root(&root)?.and_then(|plate| {
                 plate
@@ -632,7 +644,7 @@ fn open_zarr(
                 plate.len()
             ),
         })?;
-        let image = grana_format::zarr::Image::open_root(root.clone(), field.path())?;
+        let image = open_image(root.clone(), field.path(), measured)?;
         let paths = plate
             .fields()
             .iter()
@@ -655,7 +667,7 @@ fn open_zarr(
         return Ok((image, listed));
     }
     let Some(collection) = collection_of_root(&root)? else {
-        let image = grana_format::zarr::Image::open_root(root, "/")?;
+        let image = open_image(root, "/", measured)?;
         let listed = single_series(image.pyramid(), location, series)?;
         return Ok((image, listed));
     };
@@ -668,9 +680,33 @@ fn open_zarr(
                 collection.series().len()
             ),
         })?;
-    let image = grana_format::zarr::Image::open_root(root.clone(), entry.path())?;
+    let image = open_image(root.clone(), entry.path(), measured)?;
     let listed = collection_series(&root, &collection, series, &image)?;
     Ok((image, listed))
+}
+
+fn open_image(
+    root: grana_format::zarr::Root,
+    group: &str,
+    measured: bool,
+) -> Result<grana_format::zarr::Image, Error> {
+    let opened = match measured {
+        true => grana_format::zarr::Image::open_root(root, group),
+        false => grana_format::zarr::Image::open_root_metadata(root, group),
+    };
+    opened.map_err(Into::into)
+}
+
+fn open_spatial_image(
+    root: grana_format::zarr::Root,
+    group: &str,
+    measured: bool,
+) -> Result<grana_format::zarr::Image, Error> {
+    let opened = match measured {
+        true => grana_format::zarr::Image::open_spatial(root, group),
+        false => grana_format::zarr::Image::open_spatial_metadata(root, group),
+    };
+    opened.map_err(Into::into)
 }
 
 fn open_spatial(
@@ -678,6 +714,7 @@ fn open_spatial(
     location: &Path,
     series: usize,
     group: Option<&str>,
+    measured: bool,
 ) -> Result<(grana_format::zarr::Image, Vec<Series>), Error> {
     if root.path().is_none()
         && let Some(group) = group
@@ -694,8 +731,7 @@ fn open_spatial(
                     "the group `{group}` is not an image of the SpatialData store"
                 ))
             })?;
-        let image =
-            grana_format::zarr::Image::open_spatial(root.clone(), &format!("/images/{name}"))?;
+        let image = open_spatial_image(root.clone(), &format!("/images/{name}"), measured)?;
         let path = format!("/images/{name}");
         let refs = [path.as_str()];
         let outlines = grana_format::zarr::outlines(&root, &refs)?;
@@ -746,7 +782,7 @@ fn open_spatial(
         .get(selected)
         .expect("the selected image was enumerated")
         .clone();
-    let image = grana_format::zarr::Image::open_spatial(root.clone(), &format!("/images/{name}"))?;
+    let image = open_spatial_image(root.clone(), &format!("/images/{name}"), measured)?;
     let paths = names
         .iter()
         .map(|held| format!("/images/{held}"))

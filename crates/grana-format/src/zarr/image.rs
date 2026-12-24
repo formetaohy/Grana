@@ -119,24 +119,33 @@ impl Image {
     }
 
     pub fn open_root(root: Root, group: &str) -> Result<Self, Error> {
-        Self::open_based(root, group, group)
+        Self::open_based(root, group, group, true)
     }
 
     pub fn open_spatial(root: Root, group: &str) -> Result<Self, Error> {
-        Self::open_based(root, group, "/")
+        Self::open_based(root, group, "/", true)
     }
 
-    fn open_based(root: Root, group: &str, base: &str) -> Result<Self, Error> {
+    pub fn open_root_metadata(root: Root, group: &str) -> Result<Self, Error> {
+        Self::open_based(root, group, group, false)
+    }
+
+    pub fn open_spatial_metadata(root: Root, group: &str) -> Result<Self, Error> {
+        Self::open_based(root, group, "/", false)
+    }
+
+    fn open_based(root: Root, group: &str, base: &str, measured: bool) -> Result<Self, Error> {
         let attributes = crate::zarr::hcs::attributes(&root, group)?;
         let fields = crate::zarr::hcs::fields(&attributes);
         if fields.contains_key("multiscales") {
-            let image = GroupImage::open(&root, group, attributes, Footprint::Display, base)?;
+            let image =
+                GroupImage::open(&root, group, attributes, Footprint::Display, base, measured)?;
             return Ok(Self {
                 kind: Kind::Group(Box::new(image)),
             });
         }
         if fields.contains_key("scene") {
-            let scene = Scene::open(root, group, &attributes)?;
+            let scene = Scene::open(root, group, &attributes, measured)?;
             return Ok(Self {
                 kind: Kind::Scene(Box::new(scene)),
             });
@@ -296,12 +305,12 @@ impl GroupImage {
     pub fn open_group(path: &Path, group: &str) -> Result<Self, Error> {
         let root = Root::local(path)?;
         let attributes = crate::zarr::hcs::attributes(&root, group)?;
-        Self::open(&root, group, attributes, Footprint::Display, group)
+        Self::open(&root, group, attributes, Footprint::Display, group, true)
     }
 
-    pub(crate) fn open_member(root: &Root, group: &str) -> Result<Self, Error> {
+    pub(crate) fn open_member(root: &Root, group: &str, measured: bool) -> Result<Self, Error> {
         let attributes = crate::zarr::hcs::attributes(root, group)?;
-        Self::open(root, group, attributes, Footprint::Source, group)
+        Self::open(root, group, attributes, Footprint::Source, group, measured)
     }
 
     pub(crate) fn open(
@@ -310,6 +319,7 @@ impl GroupImage {
         attributes: Map<String, Value>,
         footprint: Footprint,
         base: &str,
+        measured: bool,
     ) -> Result<Self, Error> {
         let tag = root.tag(group);
         let metadata = metadata::parse(root, group, &attributes)?;
@@ -446,7 +456,11 @@ impl GroupImage {
             }
             _ => grana_warp::Warp::IDENTITY,
         };
-        let digest = dataset_digest(root, &levels)?;
+        let digest = if measured {
+            dataset_digest(root, &levels)?
+        } else {
+            None
+        };
         let mut identity = digest.map(|digest| crate::zarr::identity::fold(&origin, digest));
         if !warp.identity() {
             identity =
@@ -465,7 +479,7 @@ impl GroupImage {
             levels: &levels,
             views: &views,
         };
-        let channels = channels(channel_set, semantics)?;
+        let channels = channels(channel_set, semantics, measured)?;
         let name = metadata
             .name
             .clone()
@@ -894,7 +908,7 @@ fn levels_ordered(levels: &[LevelArray]) -> bool {
     })
 }
 
-const MANIFEST_LIMIT: u64 = 1 << 14;
+const MANIFEST_LIMIT: u64 = 256;
 
 fn dataset_digest(root: &Root, levels: &[LevelArray]) -> Result<Option<u64>, Error> {
     let metadata = levels
@@ -925,9 +939,17 @@ fn dataset_digest(root: &Root, levels: &[LevelArray]) -> Result<Option<u64>, Err
         hash = crate::zarr::witness::mix(hash, &entries.to_le_bytes());
         return Ok(Some(hash));
     }
+    let location = root.display();
+    if location.starts_with("s3://") {
+        let listing = s3_listing(&location, levels)?;
+        hash = crate::zarr::witness::mix(hash, &listing.to_le_bytes());
+        return Ok(Some(hash));
+    }
     let mut budget = MANIFEST_LIMIT;
-    for level in levels {
-        let keys = sample_keys(&level.array, budget);
+    for (index, level) in levels.iter().enumerate() {
+        let remaining = (levels.len() - index) as u64;
+        let quota = budget.div_ceil(remaining).max(1);
+        let keys = sample_keys(&level.array, quota);
         budget = budget.saturating_sub(keys.len() as u64);
         let Some(stamp) = root.witness(&level.path).stamp(keys.into_iter())? else {
             return Ok(None);
@@ -935,6 +957,35 @@ fn dataset_digest(root: &Root, levels: &[LevelArray]) -> Result<Option<u64>, Err
         hash = crate::zarr::witness::mix(hash, &stamp.to_le_bytes());
     }
     Ok(Some(hash))
+}
+
+fn s3_listing(location: &str, levels: &[LevelArray]) -> Result<u64, Error> {
+    let client = grana_net::Client::shared();
+    let mut hash = crate::zarr::witness::START;
+    for level in levels {
+        let prefix = format!(
+            "{}/{}",
+            location.trim_end_matches('/'),
+            level.path.trim_matches('/')
+        );
+        let objects = client.list_objects(&prefix).map_err(|error| Error::Read {
+            array: location.to_string(),
+            detail: error.to_string(),
+        })?;
+        hash = crate::zarr::witness::mix(hash, level.path.as_bytes());
+        hash = crate::zarr::witness::mix(hash, &(objects.len() as u64).to_le_bytes());
+        for object in objects {
+            hash = crate::zarr::witness::mix(hash, object.key.as_bytes());
+            hash = crate::zarr::witness::mix(hash, &object.size.to_le_bytes());
+            if let Some(etag) = &object.etag {
+                hash = crate::zarr::witness::mix(hash, &[1]);
+                hash = crate::zarr::witness::mix(hash, etag.as_bytes());
+            } else {
+                hash = crate::zarr::witness::mix(hash, &[0]);
+            }
+        }
+    }
+    Ok(hash)
 }
 
 fn sample_keys(array: &Array<dyn ReadableStorageTraits>, budget: u64) -> Vec<String> {
@@ -1026,7 +1077,11 @@ struct ChannelSet<'a> {
     views: &'a [View],
 }
 
-fn channels(set: ChannelSet<'_>, semantics: VoxelSemantics) -> Result<Vec<ChannelInfo>, Error> {
+fn channels(
+    set: ChannelSet<'_>,
+    semantics: VoxelSemantics,
+    measured: bool,
+) -> Result<Vec<ChannelInfo>, Error> {
     let ChannelSet {
         store,
         origin,
@@ -1088,6 +1143,27 @@ fn channels(set: ChannelSet<'_>, semantics: VoxelSemantics) -> Result<Vec<Channe
                 .filter(|window| {
                     !(window.min() == 0.0 && window.max() == format.display_maximum())
                 });
+            if !measured {
+                let extent = format.display_maximum();
+                let statistics = Statistics::declared(
+                    Intensity::new(0.0, extent.max(1.0)),
+                    match semantics {
+                        VoxelSemantics::Label => VoxelSemantics::Label,
+                        other => other,
+                    },
+                );
+                let info = ChannelInfo::new(name, tint, statistics, format);
+                let info = info.with_no_data(no_data);
+                let info = info.with_illumination(prior.illumination);
+                let info = match appearance {
+                    Some(appearance) => info.with_appearance(appearance),
+                    None => info,
+                };
+                return Ok(match omero_window {
+                    Some(window) => info.with_window(window),
+                    None => info,
+                });
+            }
             let sampled =
                 sample_range(store, levels, element, view, frames, no_data)?.ok_or_else(|| {
                     Error::Metadata {

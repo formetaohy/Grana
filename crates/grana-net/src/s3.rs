@@ -33,12 +33,38 @@ pub struct Config {
     pub session_token: Option<String>,
 }
 
+const DEFAULT_ENDPOINT: &str = "https://s3.amazonaws.com";
+
 impl Config {
     pub fn ready(&self) -> bool {
         !self.endpoint.trim().is_empty()
             && !self.region.trim().is_empty()
             && !self.access_key.trim().is_empty()
             && !self.secret_key.trim().is_empty()
+    }
+
+    pub fn anonymous(&self) -> bool {
+        self.access_key.trim().is_empty()
+            && self.secret_key.trim().is_empty()
+            && self
+                .session_token
+                .as_deref()
+                .is_none_or(|token| token.trim().is_empty())
+            && (!self.endpoint.trim().is_empty() || !self.region.trim().is_empty())
+    }
+
+    pub fn incomplete(&self) -> bool {
+        if self.ready() || self.anonymous() {
+            return false;
+        }
+        let addressed = !self.endpoint.trim().is_empty() || !self.region.trim().is_empty();
+        let keyed = !self.access_key.trim().is_empty()
+            || !self.secret_key.trim().is_empty()
+            || self
+                .session_token
+                .as_deref()
+                .is_some_and(|token| !token.trim().is_empty());
+        addressed || keyed
     }
 
     pub fn load() -> Self {
@@ -144,7 +170,7 @@ fn timestamps() -> (String, String) {
     (stamp, date)
 }
 
-pub(crate) fn signed(
+pub(crate) fn request(
     config: &Config,
     method: &str,
     bucket: &str,
@@ -152,7 +178,39 @@ pub(crate) fn signed(
     query: &[(&str, String)],
     extra: &[(&str, String)],
 ) -> Result<Signed, Error> {
-    let endpoint = config.endpoint.trim().trim_end_matches('/');
+    if config.ready() {
+        return signed(config, method, bucket, key, query, extra);
+    }
+    if !config.incomplete() {
+        return unsigned(config, bucket, key, query, extra);
+    }
+    Err(Error::S3 {
+        detail:
+            "the s3 storage configuration needs both keys or neither; run `grana config s3 set`"
+                .to_string(),
+    })
+}
+
+fn endpoint_of(config: &Config) -> String {
+    let endpoint = config.endpoint.trim();
+    if !endpoint.is_empty() {
+        return endpoint.to_string();
+    }
+    let region = config.region.trim();
+    if region.is_empty() {
+        DEFAULT_ENDPOINT.to_string()
+    } else {
+        format!("https://s3.{region}.amazonaws.com")
+    }
+}
+
+fn locate(
+    endpoint: &str,
+    bucket: &str,
+    key: &str,
+    query: &[(&str, String)],
+) -> Result<(String, String, String, String), Error> {
+    let endpoint = endpoint.trim().trim_end_matches('/');
     let (scheme, rest) = if let Some(rest) = endpoint.strip_prefix("https://") {
         ("https", rest)
     } else if let Some(rest) = endpoint.strip_prefix("http://") {
@@ -198,6 +256,41 @@ pub(crate) fn signed(
         .map(|(name, value)| format!("{name}={value}"))
         .collect::<Vec<_>>()
         .join("&");
+    let url = format!(
+        "{scheme}://{host}{uri}{}",
+        if canonical_query.is_empty() {
+            String::new()
+        } else {
+            format!("?{canonical_query}")
+        }
+    );
+    Ok((url, host, uri, canonical_query))
+}
+
+fn unsigned(
+    config: &Config,
+    bucket: &str,
+    key: &str,
+    query: &[(&str, String)],
+    extra: &[(&str, String)],
+) -> Result<Signed, Error> {
+    let (url, _, _, _) = locate(&endpoint_of(config), bucket, key, query)?;
+    let headers = extra
+        .iter()
+        .map(|(name, value)| (name.to_ascii_lowercase(), value.clone()))
+        .collect();
+    Ok(Signed { url, headers })
+}
+
+fn signed(
+    config: &Config,
+    method: &str,
+    bucket: &str,
+    key: &str,
+    query: &[(&str, String)],
+    extra: &[(&str, String)],
+) -> Result<Signed, Error> {
+    let (url, host, uri, canonical_query) = locate(&config.endpoint, bucket, key, query)?;
     let (amz_date, date_stamp) = timestamps();
     let payload = EMPTY_SHA256;
     let mut headers = vec![
@@ -246,14 +339,6 @@ pub(crate) fn signed(
         config.access_key.trim()
     );
     headers.push(("authorization".to_string(), authorization));
-    let url = format!(
-        "{scheme}://{host}{uri}{}",
-        if canonical_query.is_empty() {
-            String::new()
-        } else {
-            format!("?{canonical_query}")
-        }
-    );
     Ok(Signed { url, headers })
 }
 
@@ -274,4 +359,46 @@ fn hex(bytes: &[u8]) -> String {
         let _ = write!(&mut text, "{byte:02x}");
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anonymous_requests_use_public_endpoints_without_authorization() {
+        let config = Config::default();
+        assert!(!config.incomplete());
+        let get = request(
+            &config,
+            "GET",
+            "bucket",
+            "a b/c",
+            &[("list-type", "2".to_string())],
+            &[("range", "bytes=0-1".to_string())],
+        )
+        .unwrap();
+        assert!(
+            get.url
+                .starts_with("https://s3.amazonaws.com/bucket/a%20b/c?")
+        );
+        assert!(get.headers.iter().any(|(name, _)| name == "range"));
+        assert!(get.headers.iter().all(|(name, _)| name != "authorization"));
+        let oss = Config {
+            endpoint: "https://oss-cn-hangzhou.aliyuncs.com".to_string(),
+            region: "oss-cn-hangzhou".to_string(),
+            ..Config::default()
+        };
+        assert!(oss.anonymous());
+        let oss_get = request(&oss, "GET", "bucket", "k", &[], &[]).unwrap();
+        assert_eq!(oss_get.url, "https://oss-cn-hangzhou.aliyuncs.com/bucket/k");
+        let partial = Config {
+            endpoint: "https://s3.example.com".to_string(),
+            region: "us-east-1".to_string(),
+            access_key: "key".to_string(),
+            ..Config::default()
+        };
+        assert!(partial.incomplete());
+        assert!(request(&partial, "GET", "bucket", "k", &[], &[]).is_err());
+    }
 }

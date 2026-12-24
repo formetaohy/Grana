@@ -318,13 +318,22 @@ fn check_remote(report: &mut Report) {
             "remote",
             format!("s3 on {} {}", config.endpoint.trim(), config.region.trim()),
         );
+    } else if config.anonymous() {
+        report.ok(
+            "remote",
+            format!(
+                "s3 anonymous {} {}",
+                config.endpoint.trim(),
+                config.region.trim()
+            ),
+        );
     } else if fields.iter().all(|field| field.trim().is_empty()) {
         report.ok("remote", "s3 off");
     } else {
         report.warn("remote", "s3 incomplete");
         report.fix(
             "remote",
-            "grana config s3 set --endpoint <url> --region <region> --access-key <key> --secret-key <secret>",
+            "grana config s3 set --endpoint <url> --region <region> (omit keys for public buckets)",
         );
     }
 }

@@ -34,17 +34,22 @@ impl Image {
     }
 
     pub fn open_with_cache(source: &Source, cache: Option<PathBuf>) -> Result<Self, Error> {
-        Self::open_inner(source, cache, true)
+        Self::open_inner(source, cache, true, false)
     }
 
     pub fn open_stored_with_cache(source: &Source, cache: Option<PathBuf>) -> Result<Self, Error> {
-        Self::open_inner(source, cache, false)
+        Self::open_inner(source, cache, false, false)
+    }
+
+    pub fn open_metadata(source: &Source) -> Result<Self, Error> {
+        Self::open_inner(source, default_root(), true, true)
     }
 
     fn open_inner(
         source: &Source,
         cache: Option<PathBuf>,
         registered: bool,
+        metadata: bool,
     ) -> Result<Self, Error> {
         let (reader, series) = match source {
             Source::File {
@@ -61,7 +66,10 @@ impl Image {
                 group,
                 selection,
                 ..
-            } => Reader::open_remote(url, *series, group.as_deref(), selection)?,
+            } => match metadata {
+                true => Reader::open_remote_metadata(url, *series, group.as_deref(), selection)?,
+                false => Reader::open_remote(url, *series, group.as_deref(), selection)?,
+            },
         };
         let frames = reader.pyramid().frame_count();
         let warps = if registered {

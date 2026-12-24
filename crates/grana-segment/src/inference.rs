@@ -236,6 +236,13 @@ impl Segmenter {
                 &offsets,
             );
             postprocess::clean_shared(&mut labels, &maps, &shared);
+            postprocess::trim_out_of_focus(
+                &mut labels,
+                planes,
+                width as usize,
+                height as usize,
+                depth as usize,
+            );
         }
         let mut volume = Volume::new(width, height, depth, labels);
         let mut measure = spacing[0] * spacing[1] * spacing[2];

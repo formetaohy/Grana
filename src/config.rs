@@ -38,6 +38,15 @@ fn show() -> Result<String, Error> {
             output.push_str(&format!(" {}", s3.region.trim()));
         }
         output.push('\n');
+    } else if s3.anonymous() {
+        output.push_str("  s3 anonymous");
+        if !s3.endpoint.trim().is_empty() {
+            output.push_str(&format!(" {}", s3.endpoint.trim()));
+        }
+        if !s3.region.trim().is_empty() {
+            output.push_str(&format!(" {}", s3.region.trim()));
+        }
+        output.push('\n');
     } else {
         output.push_str("  s3 off\n");
     }
@@ -56,14 +65,14 @@ fn s3(command: S3Command) -> Result<String, Error> {
             let config = grana_net::s3::Config {
                 endpoint,
                 region,
-                access_key,
-                secret_key,
+                access_key: access_key.unwrap_or_default(),
+                secret_key: secret_key.unwrap_or_default(),
                 session_token: session_token.filter(|token| !token.trim().is_empty()),
             };
-            if !config.ready() {
+            if config.incomplete() || (!config.ready() && !config.anonymous()) {
                 return Err(Error::invalid_hint(
-                    "s3 needs non-empty endpoint, region, access key and secret key",
-                    "pass --endpoint, --region, --access-key and --secret-key",
+                    "s3 needs an endpoint and region; private buckets also need both access and secret keys",
+                    "pass --endpoint and --region, plus --access-key and --secret-key for private buckets",
                 ));
             }
             config.save().map_err(|detail| {

@@ -40,6 +40,7 @@ impl Scene {
         root: Root,
         group: &str,
         attributes: &Map<String, Value>,
+        measured: bool,
     ) -> Result<Self, Error> {
         let tag = root.tag(group);
         let fields = hcs::fields(attributes);
@@ -61,7 +62,7 @@ impl Scene {
         let groups = groups_of(&endpoints);
         let mut images = Vec::with_capacity(groups.len());
         for member in &groups {
-            images.push(GroupImage::open_member(&root, member)?);
+            images.push(GroupImage::open_member(&root, member, measured)?);
         }
         let nodes = nodes(&systems, &groups, &images);
         let matrices = crate::zarr::matrix::Source::new(&root, group);

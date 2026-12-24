@@ -156,6 +156,95 @@ pub(crate) fn labels(
 const CLEAN_AREA_FRACTION: f32 = 0.25;
 const CLEAN_FLOW: f64 = 5.5;
 const CLEAN_LOGIT: f64 = 2.0;
+const FOCUS_RATIO: f32 = 0.7;
+const FOCUS_DEPTH_FLOOR: usize = 8;
+
+pub(crate) fn trim_out_of_focus(
+    labels: &mut [u32],
+    planes: &[Vec<f32>],
+    width: usize,
+    height: usize,
+    depth: usize,
+) {
+    if depth < FOCUS_DEPTH_FLOOR {
+        return;
+    }
+    let maximum = labels.iter().copied().max().unwrap_or(0) as usize;
+    if maximum == 0 {
+        return;
+    }
+    let area = width * height;
+    let mut profiles = vec![Vec::<(u32, f32)>::new(); maximum + 1];
+    let mut sums = vec![0.0f64; maximum + 1];
+    let mut counts = vec![0u32; maximum + 1];
+    let mut touched = Vec::new();
+    for z in 0..depth {
+        let label_plane = &labels[z * area..(z + 1) * area];
+        let value_plane = &planes[z];
+        touched.clear();
+        for (&label, &value) in label_plane.iter().zip(value_plane) {
+            if label == 0 {
+                continue;
+            }
+            let slot = label as usize;
+            if counts[slot] == 0 {
+                touched.push(slot);
+            }
+            counts[slot] += 1;
+            sums[slot] += f64::from(value);
+        }
+        for &slot in &touched {
+            let mean = (sums[slot] / f64::from(counts[slot])) as f32;
+            profiles[slot].push((z as u32, mean));
+            sums[slot] = 0.0;
+            counts[slot] = 0;
+        }
+    }
+    let mut low = vec![u32::MAX; maximum + 1];
+    let mut high = vec![0u32; maximum + 1];
+    let mut changed = false;
+    for (slot, profile) in profiles.iter().enumerate().skip(1) {
+        if profile.len() < 2 {
+            continue;
+        }
+        let mut peak = f32::MIN;
+        for &(_, mean) in profile {
+            peak = peak.max(mean);
+        }
+        if peak <= 0.0 {
+            continue;
+        }
+        let cutoff = peak * FOCUS_RATIO;
+        let Some(&(first, _)) = profile.iter().find(|(_, mean)| *mean >= cutoff) else {
+            continue;
+        };
+        let Some(&(last, _)) = profile.iter().rev().find(|(_, mean)| *mean >= cutoff) else {
+            continue;
+        };
+        let start = profile[0].0;
+        let end = profile[profile.len() - 1].0;
+        if first > start || last < end {
+            low[slot] = first;
+            high[slot] = last;
+            changed = true;
+        }
+    }
+    if !changed {
+        return;
+    }
+    for z in 0..depth {
+        let zz = z as u32;
+        for label in &mut labels[z * area..(z + 1) * area] {
+            if *label == 0 {
+                continue;
+            }
+            let slot = *label as usize;
+            if low[slot] != u32::MAX && (zz < low[slot] || zz > high[slot]) {
+                *label = 0;
+            }
+        }
+    }
+}
 
 pub(crate) struct Labels {
     count: Vec<u32>,

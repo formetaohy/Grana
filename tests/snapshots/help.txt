@@ -1011,13 +1011,13 @@ Examples:
 === grana config s3 set --help ===
 Store s3 credentials
 
-Usage: grana config s3 set [OPTIONS] --endpoint <ENDPOINT> --region <REGION> --access-key <ACCESS_KEY> --secret-key <SECRET_KEY>
+Usage: grana config s3 set [OPTIONS] --endpoint <ENDPOINT> --region <REGION>
 
 Options:
       --endpoint <ENDPOINT>            S3 endpoint url
       --region <REGION>                S3 region
-      --access-key <ACCESS_KEY>        S3 access key
-      --secret-key <SECRET_KEY>        S3 secret key
+      --access-key <ACCESS_KEY>        S3 access key; omit for anonymous public buckets
+      --secret-key <SECRET_KEY>        S3 secret key; omit for anonymous public buckets
       --session-token <SESSION_TOKEN>  Optional S3 session token
   -h, --help                           Print help
 

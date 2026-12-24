@@ -1195,16 +1195,10 @@ impl Client {
         if location.starts_with("s3://") {
             let (bucket, key) = s3::parse_location(location)?;
             let config = s3::configured();
-            if !config.ready() {
-                return Err(Error::S3 {
-                    detail: "the s3 storage needs an endpoint, region and credentials; run `grana config s3 set`"
-                        .to_string(),
-                });
-            }
-            let signed = s3::signed(&config, method, &bucket, &key, query, extra)?;
+            let prepared = s3::request(&config, method, &bucket, &key, query, extra)?;
             return Ok(Prepared {
-                url: signed.url,
-                headers: signed.headers,
+                url: prepared.url,
+                headers: prepared.headers,
             });
         }
         Ok(Prepared {
@@ -1283,12 +1277,6 @@ impl Client {
         token: Option<&str>,
     ) -> Result<ListedPage, Error> {
         let config = s3::configured();
-        if !config.ready() {
-            return Err(Error::S3 {
-                detail: "the s3 storage needs an endpoint, region and credentials; run `grana config s3 set`"
-                    .to_string(),
-            });
-        }
         let mut query = vec![
             ("list-type", "2".to_string()),
             ("prefix", prefix.to_string()),
@@ -1301,12 +1289,12 @@ impl Client {
         }
         let mut last = None;
         for round in 0..ATTEMPTS {
-            let signed = s3::signed(&config, "GET", bucket, "", &query, &[])?;
+            let prepared = s3::request(&config, "GET", bucket, "", &query, &[])?;
             let mut request = self
                 .agent
-                .get(&signed.url)
+                .get(&prepared.url)
                 .header("Accept-Encoding", "identity");
-            for (name, value) in &signed.headers {
+            for (name, value) in &prepared.headers {
                 request = request.header(name.as_str(), value.as_str());
             }
             let mut wait = None;
