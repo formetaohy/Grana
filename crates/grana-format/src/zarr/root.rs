@@ -172,6 +172,72 @@ impl Root {
         matches!(self.store, Store::Local(_) | Store::Zip(_))
     }
 
+    pub(crate) fn attributes(
+        &self,
+        group: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, Error> {
+        let trimmed = group.trim_matches('/');
+        let base = if trimmed.is_empty() {
+            String::new()
+        } else {
+            format!("{trimmed}/")
+        };
+        let readable = self.readable();
+        let read = |name: &str| -> Result<Option<Vec<u8>>, Error> {
+            let key = StoreKey::new(name).map_err(|error| Error::Open {
+                path: self.tag(group),
+                detail: error.to_string(),
+            })?;
+            readable
+                .get(&key)
+                .map(|value| value.map(|bytes| bytes.to_vec()))
+                .map_err(|error| Error::Read {
+                    array: self.tag(group),
+                    detail: error.to_string(),
+                })
+        };
+        let v3 = format!("{base}zarr.json");
+        if let Some(bytes) = read(&v3)? {
+            let document: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|error| Error::Metadata {
+                    path: self.tag(group),
+                    detail: format!("the metadata of `{v3}` is not JSON: {error}"),
+                })?;
+            let attributes = document
+                .get("attributes")
+                .and_then(serde_json::Value::as_object)
+                .cloned()
+                .ok_or_else(|| Error::Metadata {
+                    path: self.tag(group),
+                    detail: format!("the metadata `{v3}` carries no attributes object"),
+                })?;
+            return Ok(attributes);
+        }
+        let v2 = format!("{base}.zattrs");
+        if let Some(bytes) = read(&v2)? {
+            let document: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|error| Error::Metadata {
+                    path: self.tag(group),
+                    detail: format!("the metadata of `{v2}` is not JSON: {error}"),
+                })?;
+            return document
+                .as_object()
+                .cloned()
+                .ok_or_else(|| Error::Metadata {
+                    path: self.tag(group),
+                    detail: format!("the metadata `{v2}` is not an object"),
+                });
+        }
+        let v2_group = format!("{base}.zgroup");
+        if read(&v2_group)?.is_some() {
+            return Ok(serde_json::Map::new());
+        }
+        Err(Error::Open {
+            path: self.tag(group),
+            detail: format!("the group holds neither {v3} nor {v2_group}"),
+        })
+    }
+
     pub(crate) fn zarr_format(&self) -> Result<u32, Error> {
         let readable = self.readable();
         let read = |name: &str| -> Result<Option<Vec<u8>>, Error> {

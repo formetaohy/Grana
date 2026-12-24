@@ -282,9 +282,9 @@ impl Camera {
         Vec2::new(radius * angle.cos(), radius * angle.sin())
     }
 
-    pub fn fit(&mut self, world_size: Vec3, aspect: f32) {
+    pub fn fit(&mut self, world_size: Vec3, aspect: f32) -> Result<(), String> {
         if self.slice.is_some() {
-            return;
+            return Ok(());
         }
         assert!(world_size.length() > 0.0, "world size must be positive");
         assert!(aspect > 0.0, "aspect ratio must be positive");
@@ -306,9 +306,17 @@ impl Camera {
             let vertical = corner.dot(up).abs() / tan_vertical;
             distance = distance.max(horizontal.max(vertical) - depth);
         }
+        let fitted = distance * 1.06;
+        if !(fitted.is_finite() && fitted > 0.0 && fitted <= FOCUS_LIMIT) {
+            return Err(format!(
+                "the scene extent {:.4e} x {:.4e} x {:.4e} is too large to frame; check the voxel spacing",
+                world_size.x, world_size.y, world_size.z
+            ));
+        }
         self.pivot = Vec3::ZERO;
-        self.distance = distance * 1.06;
-        self.focus = self.distance;
+        self.distance = fitted;
+        self.focus = fitted;
+        Ok(())
     }
 
     pub fn digest(&self) -> u64 {

@@ -369,7 +369,9 @@ pub(crate) fn run(request: &Request, plate: Option<Plate>) -> Result<RenderRun, 
             .scene()
             .expect("an opened plate field holds a scene");
         let mut camera = Camera::new(35.0);
-        camera.fit(scene.dataset.world_size(), size.aspect());
+        camera
+            .fit(scene.dataset.world_size(), size.aspect())
+            .map_err(Fault::external)?;
         let world_per_point = camera.world_per_point(size.height() as f32, camera.distance());
         let space = scene.space();
         let orientation = grana_offscreen::display_orientation(scene, &camera.state(), convention);

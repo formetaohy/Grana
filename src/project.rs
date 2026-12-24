@@ -254,7 +254,7 @@ fn execute(arguments: ProjectArgs) -> Result<String, Error> {
                 }
             })?;
         let snapshot = directory.join(format!("step-{index:04}.grana"));
-        let view = default_view(&workspace);
+        let view = default_view(&workspace)?;
         crate::open::save_project_cancelled(&mut workspace, &snapshot, view, &cancel).map_err(
             |fault| {
                 let code = crate::recovery::fault_code(&fault);
@@ -282,7 +282,7 @@ fn execute(arguments: ProjectArgs) -> Result<String, Error> {
     )?;
     let view = match workspace.take_view() {
         Some(view) => view,
-        None => default_view(&workspace),
+        None => default_view(&workspace)?,
     };
     crate::open::save_project_cancelled(&mut workspace, &output, view, &cancel).map_err(
         |fault| {
@@ -305,16 +305,18 @@ fn execute(arguments: ProjectArgs) -> Result<String, Error> {
     Ok(format!("{}\n", output.display()))
 }
 
-fn default_view(workspace: &Workspace) -> ViewState {
+fn default_view(workspace: &Workspace) -> Result<ViewState, Error> {
     let scene = workspace
         .scene()
         .expect("a saved project reads an open scene");
     let mut camera = Camera::new(35.0);
     let aspect = OutputSize::ASPECT[0] as f32 / OutputSize::ASPECT[1] as f32;
-    camera.fit(scene.dataset.world_size(), aspect);
-    ViewState {
+    camera
+        .fit(scene.dataset.world_size(), aspect)
+        .map_err(Error::failed)?;
+    Ok(ViewState {
         camera: camera.state(),
         timeline: workspace.timeline().clone(),
         export: workspace.export(),
-    }
+    })
 }

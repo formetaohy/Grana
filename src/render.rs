@@ -455,14 +455,16 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
         };
         let size = if even { size.even() } else { size };
         if saved_view.is_none() {
-            camera.fit(
-                workspace
-                    .scene()
-                    .expect("the opened workspace holds a scene")
-                    .dataset
-                    .world_size(),
-                aspect(size.to_array()),
-            );
+            camera
+                .fit(
+                    workspace
+                        .scene()
+                        .expect("the opened workspace holds a scene")
+                        .dataset
+                        .world_size(),
+                    aspect(size.to_array()),
+                )
+                .map_err(Fault::external)?;
         }
         params
             .apply_camera(&workspace, &mut camera, aspect(size.to_array()))

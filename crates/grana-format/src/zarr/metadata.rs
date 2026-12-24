@@ -1868,18 +1868,6 @@ fn axes_of(path: &str, value: Option<&Value>) -> Result<Vec<Axis>, Error> {
             ));
         }
     }
-    let mut spatial_units = axes
-        .iter()
-        .filter(|axis| axis.kind == AxisKind::Space)
-        .map(|axis| axis.unit.is_some());
-    if let Some(first) = spatial_units.next()
-        && spatial_units.any(|unit| unit != first)
-    {
-        return Err(metadata_error(
-            path,
-            "the coordinate system mixes spatial axes with and without units",
-        ));
-    }
     Ok(axes)
 }
 

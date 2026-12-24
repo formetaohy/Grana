@@ -1524,7 +1524,7 @@ impl Step {
                 let mut camera = Camera::new(35.0);
                 let aspect = OutputSize::ASPECT[0] as f32 / OutputSize::ASPECT[1] as f32;
                 let world = require_scene(workspace)?.dataset.world_size();
-                camera.fit(world, aspect);
+                camera.fit(world, aspect).map_err(Error::detail)?;
                 params.apply_scene(workspace)?;
                 params.apply_camera(workspace, &mut camera, aspect)?;
                 let mut export = workspace.export();

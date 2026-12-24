@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
 use serde_json::{Map, Value};
-use zarrs::group::Group;
 
 use crate::zarr::Error;
 use crate::zarr::root::Root;
@@ -224,23 +224,27 @@ pub fn open(root: &Root) -> Result<Plate, Error> {
     wells.sort_by(|left, right| {
         (left.row, left.column, &left.path).cmp(&(right.row, right.column, &right.path))
     });
-    let mut collected = Vec::with_capacity(wells.len());
+    let mut collected = wells
+        .par_iter()
+        .map(|spec| {
+            let label = format!("{}{}", rows[spec.row], columns[spec.column]);
+            let mut fields = well_fields(root, spec, &label)?;
+            fields.sort_by(|left, right| natural(&left.path, &right.path));
+            Ok(Well {
+                label,
+                row: spec.row,
+                column: spec.column,
+                fields,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
     let mut flat = Vec::new();
-    for spec in &wells {
-        let label = format!("{}{}", rows[spec.row], columns[spec.column]);
-        let mut fields = well_fields(root, spec, &label)?;
-        fields.sort_by(|left, right| natural(&left.path, &right.path));
-        for (index, field) in fields.iter_mut().enumerate() {
+    for well in &mut collected {
+        for (index, field) in well.fields.iter_mut().enumerate() {
             field.series = flat.len();
             field.index = index;
             flat.push(field.clone());
         }
-        collected.push(Well {
-            label,
-            row: spec.row,
-            column: spec.column,
-            fields,
-        });
     }
     let mut cells = vec![None; rows.len() * columns.len()];
     for (index, well) in collected.iter().enumerate() {
@@ -444,11 +448,7 @@ pub(crate) fn join(group: &str, path: &str) -> String {
 }
 
 pub(crate) fn attributes(root: &Root, group: &str) -> Result<Map<String, Value>, Error> {
-    let opened = Group::open(root.listable(), group).map_err(|error| Error::Open {
-        path: root.tag(group),
-        detail: error.to_string(),
-    })?;
-    Ok(opened.attributes().clone())
+    root.attributes(group)
 }
 
 pub(crate) fn fields(attributes: &Map<String, Value>) -> &Map<String, Value> {

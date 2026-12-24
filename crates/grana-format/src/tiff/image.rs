@@ -1218,7 +1218,9 @@ fn resolution(
             Some(declared) => f64::from(declared),
             None => return Ok(None),
         },
+        2 if value < 1.0 => return Ok(None),
         2 => 25_400.0,
+        3 if value < 1.0 => return Ok(None),
         3 => 10_000.0,
         other => {
             return Err(crate::error::Error::metadata(

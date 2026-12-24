@@ -582,7 +582,7 @@ fn run_segment(
         &scene,
         &measure,
         project_source(dataset, &scene),
-        view_state(None, None, &scene),
+        view_state(None, None, &scene)?,
         Vec::new(),
         Vec::new(),
         task.evidence.content,
@@ -1111,7 +1111,7 @@ fn export_stage(
                 index: task.index,
                 label: Stage::Captures(reader.name().to_string()),
             });
-            let view = view_state(task.protocol.view(), animation.as_ref(), scene);
+            let view = view_state(task.protocol.view(), animation.as_ref(), scene)?;
             ViewCapture {
                 capture,
                 render: &render,
@@ -1144,7 +1144,7 @@ fn export_stage(
                         dataset: reader.name().to_string(),
                     },
                 });
-                let view = view_state(Some(named.view()), None, scene);
+                let view = view_state(Some(named.view()), None, scene)?;
                 let capture = ViewCapture {
                     capture,
                     render: &render,
@@ -1218,7 +1218,7 @@ fn export_stage(
             .view()
             .map_or(scene.time(), |view| view.time());
         scene.set_time(time.min(scene.frame_count().saturating_sub(1)));
-        let view = view_state(task.protocol.view(), None, scene);
+        let view = view_state(task.protocol.view(), None, scene)?;
         let request = CaptureRequest {
             view,
             size: super::REPORT_THUMB_SIZE,
@@ -1259,7 +1259,7 @@ fn export_stage(
                     .map_err(|error| Fault::external(error.to_string()))?;
                 Ok(NamedView::new(
                     named.name().to_string(),
-                    view_state(Some(named.view()), None, scene),
+                    view_state(Some(named.view()), None, scene)?,
                     named
                         .view()
                         .time()
@@ -1268,7 +1268,7 @@ fn export_stage(
                 ))
             })
             .collect::<Result<Vec<_>, Fault>>()?;
-        let main_view = view_state(task.protocol.view(), animation.as_ref(), scene);
+        let main_view = view_state(task.protocol.view(), animation.as_ref(), scene)?;
         let animations = match task.protocol.animation_library() {
             Some(library) => library.clamped(scene.frame_count()),
             None => Animations::new(main_view.timeline.clone().clamped(scene.frame_count())),
@@ -1622,13 +1622,17 @@ fn dataset_of(format: Option<Format>, name: &str, pyramid: &Pyramid) -> Dataset 
     }
 }
 
-fn view_state(view: Option<&ViewSpec>, animation: Option<&Timeline>, scene: &Scene) -> ViewState {
+fn view_state(
+    view: Option<&ViewSpec>,
+    animation: Option<&Timeline>,
+    scene: &Scene,
+) -> Result<ViewState, Fault> {
     let duration = (scene.frame_count() as f32 * scene.dataset.frame_interval())
         .clamp(1.0, Timeline::MAX_DURATION);
     let fitted = || Timeline::new(30, duration);
     let frames = scene.frame_count();
     match view {
-        Some(view) => ViewState {
+        Some(view) => Ok(ViewState {
             camera: view.camera(),
             timeline: animation
                 .cloned()
@@ -1636,15 +1640,17 @@ fn view_state(view: Option<&ViewSpec>, animation: Option<&Timeline>, scene: &Sce
                 .unwrap_or_else(fitted)
                 .clamped(frames),
             export: view.export().unwrap_or(Export::NATIVE),
-        },
+        }),
         None => {
             let mut camera = Camera::new(35.0);
-            camera.fit(scene.dataset.world_size(), 1.6);
-            ViewState {
+            camera
+                .fit(scene.dataset.world_size(), 1.6)
+                .map_err(Fault::external)?;
+            Ok(ViewState {
                 camera: camera.state(),
                 timeline: animation.cloned().unwrap_or_else(fitted).clamped(frames),
                 export: Export::NATIVE,
-            }
+            })
         }
     }
 }
