@@ -1,19 +1,17 @@
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use hdf5_pure::{CompoundTypeBuilder, Datatype, FileBuilder};
+use hdf5_pure::{AttrValue, CompoundTypeBuilder, Datatype, FileBuilder};
 
 use crate::readout::error::Error;
 
-const NANOMETER: f32 = 0.001;
-
-const UNGROUPED: i64 = -1;
+const UM_PER_NM: f32 = 0.001;
 
 pub struct Metadata {
     frames: u32,
     width: u32,
     height: u32,
-    pixel: f32,
+    pixel_um: f32,
     volume: bool,
     origin: [f32; 3],
 }
@@ -23,7 +21,7 @@ impl Metadata {
         frames: u32,
         width: u32,
         height: u32,
-        pixel: f32,
+        pixel_um: f32,
         volume: bool,
         origin: [f32; 3],
     ) -> Self {
@@ -33,7 +31,7 @@ impl Metadata {
             "a localization table covers a positive camera field"
         );
         assert!(
-            pixel.is_finite() && pixel > 0.0,
+            pixel_um.is_finite() && pixel_um > 0.0,
             "a localization table carries a positive camera pixel"
         );
         assert!(
@@ -44,109 +42,46 @@ impl Metadata {
             frames,
             width,
             height,
-            pixel,
+            pixel_um,
             volume,
             origin,
         }
     }
-}
 
-struct Group {
-    localizations: u64,
-    events: u64,
-    length: f64,
-    square: f64,
-    run: f64,
-    last: Option<u32>,
-}
-
-impl Group {
-    fn new() -> Self {
-        Self {
-            localizations: 0,
-            events: 0,
-            length: 0.0,
-            square: 0.0,
-            run: 0.0,
-            last: None,
-        }
+    fn pixel_nm(&self) -> f32 {
+        self.pixel_um / UM_PER_NM
     }
 
-    fn push(&mut self, time: u32) {
-        self.localizations += 1;
-        match self.last {
-            Some(last) if time == last + 1 => self.run += 1.0,
-            Some(_) => {
-                self.close();
-                self.run = 1.0;
-            }
-            None => self.run = 1.0,
-        }
-        self.last = Some(time);
+    fn pixel_nm_exact(&self) -> f64 {
+        self.pixel_nm()
+            .to_string()
+            .parse()
+            .expect("a finite f32 formats to a finite decimal")
     }
 
-    fn close(&mut self) {
-        self.events += 1;
-        self.length += self.run;
-        self.square += self.run * self.run;
+    fn row_bytes(&self) -> usize {
+        if self.volume { 32 } else { 28 }
     }
-
-    fn summary(&self, path: &Path, id: i64) -> Result<Summary, Error> {
-        let count = self.events as f64;
-        let length = self.length / count;
-        let spread = (self.square / count - length * length).sqrt();
-        if !length.is_finite() || !spread.is_finite() {
-            return Err(crate::error::Error::write(
-                crate::error::Format::Readout,
-                path,
-                "a group carries no finite length",
-            ));
-        }
-        Ok(Summary {
-            group: id,
-            locs: self.localizations,
-            events: self.events,
-            length,
-            spread,
-        })
-    }
-}
-
-struct Summary {
-    group: i64,
-    locs: u64,
-    events: u64,
-    length: f64,
-    spread: f64,
 }
 
 pub struct Table {
     path: PathBuf,
     metadata: Metadata,
-    datatype: Datatype,
     encoded: Vec<u8>,
-    groups: BTreeMap<i64, Group>,
-    reach: [f32; 2],
+    groups: Vec<Option<u32>>,
     rows: u64,
 }
 
 impl Table {
     pub fn new(path: &Path, metadata: Metadata) -> Result<Self, Error> {
-        let datatype = if metadata.volume {
-            volume_datatype()
-        } else {
-            plane_datatype()
-        }
-        .map_err(|error| {
+        datatype(metadata.volume, false).map_err(|error| {
             crate::error::Error::write(crate::error::Format::Readout, path, error.to_string())
         })?;
         Ok(Self {
             path: path.to_path_buf(),
             metadata,
-            datatype,
             encoded: Vec::new(),
-            groups: BTreeMap::new(),
-            reach: [f32::NEG_INFINITY; 2],
+            groups: Vec::new(),
             rows: 0,
         })
     }
@@ -158,7 +93,7 @@ impl Table {
         sigma: [f32; 3],
         quality: f32,
         group: Option<u32>,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         if !center.iter().all(|value| value.is_finite()) {
             return Err(crate::error::Error::write(
                 crate::error::Format::Readout,
@@ -173,172 +108,140 @@ impl Table {
                 "a localization carries a non-positive precision",
             ));
         }
-        let pixel = self.metadata.pixel * NANOMETER;
         let origin = self.metadata.origin;
-        let x = (center[0] - origin[0]) / pixel;
-        let y = (center[1] - origin[1]) / pixel;
-        let z = (center[2] - origin[2]) / NANOMETER;
-        let sx = sigma[0] / pixel;
-        let sy = sigma[1] / pixel;
-        let sz = sigma[2] / NANOMETER;
-        self.reach[0] = self.reach[0].max(x);
-        self.reach[1] = self.reach[1].max(y);
+        let x = (center[0] - origin[0]) / UM_PER_NM;
+        let y = (center[1] - origin[1]) / UM_PER_NM;
+        let z = (center[2] - origin[2]) / UM_PER_NM;
+        let lpx = sigma[0] / UM_PER_NM;
+        let lpy = sigma[1] / UM_PER_NM;
+        let lpz = sigma[2] / UM_PER_NM;
+        if ![x, y, z, lpx, lpy, lpz, quality]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            return Err(crate::error::Error::write(
+                crate::error::Format::Readout,
+                &self.path,
+                "a localization carries non-finite values",
+            ));
+        }
+        let pixel_nm = self.metadata.pixel_nm_exact();
+        let width_nm = f64::from(self.metadata.width) * pixel_nm;
+        let height_nm = f64::from(self.metadata.height) * pixel_nm;
+        if !(f64::from(x) >= 0.0
+            && f64::from(y) >= 0.0
+            && f64::from(x) < width_nm
+            && f64::from(y) < height_nm)
+        {
+            return Ok(false);
+        }
         self.encoded.extend_from_slice(&time.to_le_bytes());
         self.encoded.extend_from_slice(&x.to_le_bytes());
         self.encoded.extend_from_slice(&y.to_le_bytes());
         if self.metadata.volume {
             self.encoded.extend_from_slice(&z.to_le_bytes());
         }
-        for value in [quality, sx, sy, sx, sy] {
+        for value in [quality, lpx, lpy, lpz] {
             self.encoded.extend_from_slice(&value.to_le_bytes());
         }
-        if self.metadata.volume {
-            self.encoded.extend_from_slice(&sz.to_le_bytes());
-        }
-        let named = group.map_or(UNGROUPED, i64::from);
-        self.encoded.extend_from_slice(&named.to_le_bytes());
+        self.groups.push(group);
         self.rows += 1;
-        if group.is_some() {
-            self.groups
-                .entry(named)
-                .or_insert_with(Group::new)
-                .push(time);
-        }
-        Ok(())
+        Ok(true)
     }
 
-    pub fn write(mut self) -> Result<(), Error> {
+    pub fn write(self) -> Result<(), Error> {
         if self.rows == 0 {
             return Err(crate::error::Error::write(
                 crate::error::Format::Readout,
                 &self.path,
-                "the localization table holds no localization",
+                "the localization table holds no localization inside the field of view",
             ));
         }
-        let groups = self.summaries()?;
-        let width = reach(self.reach[0], self.metadata.width);
-        let height = reach(self.reach[1], self.metadata.height);
-        let Table {
-            path,
-            metadata,
-            datatype,
-            encoded,
-            rows,
-            ..
-        } = self;
+        let grouped = self.groups.iter().any(Option::is_some);
+        let compound = datatype(self.metadata.volume, grouped).map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Readout, &self.path, error.to_string())
+        })?;
+        let data = if grouped {
+            self.with_groups()
+        } else {
+            self.encoded
+        };
         let mut builder = FileBuilder::new();
+        builder.set_attr("picasso_format", AttrValue::VarLenString("1.0".to_string()));
         builder
             .create_dataset("locs")
-            .with_compound_data(datatype, encoded, rows);
-        if !groups.is_empty() {
-            write_groups(&mut builder, &path, &groups)?;
-        }
-        write_metadata(&mut builder, &metadata, width, height)?;
-        let file = grana_file::Atomic::file(&path).map_err(|error| {
-            crate::error::Error::write(crate::error::Format::Readout, &path, error.to_string())
+            .with_compound_data(compound, data, self.rows);
+        write_metadata(&mut builder, &self.metadata);
+        let file = grana_file::Atomic::file(&self.path).map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Readout, &self.path, error.to_string())
         })?;
         builder.write(file.staging()).map_err(|error| {
-            crate::error::Error::write(crate::error::Format::Readout, &path, error.to_string())
+            crate::error::Error::write(crate::error::Format::Readout, &self.path, error.to_string())
         })?;
         file.commit().map_err(|error| {
-            crate::error::Error::write(crate::error::Format::Readout, &path, error.to_string())
+            crate::error::Error::write(crate::error::Format::Readout, &self.path, error.to_string())
         })
     }
 
-    fn summaries(&mut self) -> Result<Vec<Summary>, Error> {
-        let path = self.path.clone();
-        let mut summaries = Vec::with_capacity(self.groups.len());
-        for (id, group) in &mut self.groups {
-            group.close();
-            summaries.push(group.summary(&path, *id)?);
+    fn with_groups(&self) -> Vec<u8> {
+        let used: BTreeSet<u32> = self.groups.iter().flatten().copied().collect();
+        let mut next_free = 0u32;
+        let stride = self.metadata.row_bytes();
+        let mut out = Vec::with_capacity(self.encoded.len() + self.groups.len() * 4);
+        for (chunk, group) in self.encoded.chunks_exact(stride).zip(&self.groups) {
+            out.extend_from_slice(chunk);
+            let id = match group {
+                Some(id) => *id,
+                None => {
+                    while used.contains(&next_free) {
+                        next_free += 1;
+                    }
+                    let id = next_free;
+                    next_free += 1;
+                    id
+                }
+            };
+            out.extend_from_slice(&id.to_le_bytes());
         }
-        Ok(summaries)
+        out
     }
 }
 
-fn write_groups(builder: &mut FileBuilder, path: &Path, groups: &[Summary]) -> Result<(), Error> {
-    let datatype = CompoundTypeBuilder::new()
-        .i64_field("group")
-        .u64_field("locs")
-        .u64_field("n_events")
-        .f64_field("len_mean")
-        .f64_field("len_std")
-        .build()
-        .map_err(|error| {
-            crate::error::Error::write(crate::error::Format::Readout, path, error.to_string())
-        })?;
-    let mut raw = Vec::with_capacity(groups.len() * 40);
-    for group in groups {
-        raw.extend_from_slice(&group.group.to_le_bytes());
-        raw.extend_from_slice(&group.locs.to_le_bytes());
-        raw.extend_from_slice(&group.events.to_le_bytes());
-        raw.extend_from_slice(&group.length.to_le_bytes());
-        raw.extend_from_slice(&group.spread.to_le_bytes());
-    }
-    builder
-        .create_dataset("groups")
-        .with_compound_data(datatype, raw, groups.len() as u64);
-    Ok(())
-}
-
-fn reach(highest: f32, held: u32) -> u32 {
-    let highest = highest.max(0.0).floor();
-    if highest < held as f32 {
-        return held;
-    }
-    if highest >= u32::MAX as f32 - 1.0 {
-        return u32::MAX;
-    }
-    highest as u32 + 1
-}
-
-fn write_metadata(
-    builder: &mut FileBuilder,
-    metadata: &Metadata,
-    width: u32,
-    height: u32,
-) -> Result<(), Error> {
+fn write_metadata(builder: &mut FileBuilder, metadata: &Metadata) {
+    let pixel_nm = metadata.pixel_nm();
     let json = format!(
-        r#"[{{"Generated by": "Grana {version}"}}, {{"Pixelsize": {pixel}, "Width": {width}, "Height": {height}, "Frames": {frames}}}]"#,
+        r#"[{{"Generated by": "Grana {version}"}}, {{"Pixelsize": {pixel_nm}, "Width": {width}, "Height": {height}, "Frames": {frames}}}]"#,
         version = env!("CARGO_PKG_VERSION"),
-        pixel = metadata.pixel,
-        width = width,
-        height = height,
+        pixel_nm = pixel_nm,
+        width = metadata.width,
+        height = metadata.height,
         frames = metadata.frames,
     );
     builder
         .create_dataset("metadata")
         .with_vlen_strings(&[json.as_str()])
         .with_shape(&[]);
-    Ok(())
 }
 
-fn plane_datatype() -> Result<Datatype, hdf5_pure::FormatError> {
-    CompoundTypeBuilder::new()
+fn datatype(volume: bool, grouped: bool) -> Result<Datatype, hdf5_pure::FormatError> {
+    let builder = CompoundTypeBuilder::new()
         .u32_field("frame")
         .f32_field("x")
-        .f32_field("y")
+        .f32_field("y");
+    let builder = if volume {
+        builder.f32_field("z")
+    } else {
+        builder
+    };
+    let builder = builder
         .f32_field("photons")
-        .f32_field("sx")
-        .f32_field("sy")
         .f32_field("lpx")
         .f32_field("lpy")
-        .i64_field("group")
-        .build()
-}
-
-fn volume_datatype() -> Result<Datatype, hdf5_pure::FormatError> {
-    CompoundTypeBuilder::new()
-        .u32_field("frame")
-        .f32_field("x")
-        .f32_field("y")
-        .f32_field("z")
-        .f32_field("photons")
-        .f32_field("sx")
-        .f32_field("sy")
-        .f32_field("lpx")
-        .f32_field("lpy")
-        .f32_field("lpz")
-        .i64_field("group")
-        .build()
+        .f32_field("lpz");
+    let builder = if grouped {
+        builder.u32_field("group")
+    } else {
+        builder
+    };
+    builder.build()
 }

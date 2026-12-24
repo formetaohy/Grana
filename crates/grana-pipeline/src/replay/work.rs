@@ -7,8 +7,9 @@ use grana_base::fault::Fault;
 use grana_base::sync::{Cancel, Mutex};
 use grana_core::Spacing;
 use grana_image::Image;
-use grana_measure::{ColocPair, ColocThresholds};
+use grana_measure::ColocPair;
 use grana_object::{FilamentEdit, ObjectIdSource, SpotEdit, SurfaceCut, SurfaceEdit, SurfaceSet};
+use grana_protocol::ColocThresholdSpec;
 use grana_scene::{
     Drifts, Job, LabelExport, LocalizationSource, ObjectFrame, ObjectSetId, ObjectSource, Revision,
     Scene,
@@ -971,7 +972,7 @@ impl RelationWork {
 
 pub struct ColocWork {
     pair: ColocPair,
-    thresholds: Option<ColocThresholds>,
+    thresholds: Option<ColocThresholdSpec>,
     first: String,
     second: String,
     stage: Stage,
@@ -981,7 +982,7 @@ pub struct ColocWork {
 
 pub(super) struct ColocFields {
     pub(super) pair: ColocPair,
-    pub(super) thresholds: Option<ColocThresholds>,
+    pub(super) thresholds: Option<ColocThresholdSpec>,
     pub(super) first: String,
     pub(super) second: String,
     pub(super) channels: Arc<Channels>,
@@ -1023,8 +1024,21 @@ impl ColocWork {
 
     fn apply(&self, scene: &mut Scene, event: Event) -> Result<Applied, Fault> {
         if let Event::Coloc { series, .. } = event {
+            let resolved = self.thresholds.as_ref().map(|rule| {
+                rule.resolve(&series).unwrap_or_else(|detail| {
+                    grana_base::warn!(
+                        target: "grana::coloc",
+                        detail = %detail,
+                        "Costes threshold unavailable; using Otsu thresholds"
+                    );
+                    grana_base::alert!(
+                        "warn coloc Costes threshold unavailable; using Otsu thresholds ({detail})"
+                    );
+                    series.otsu()
+                })
+            });
             scene.coloc.install(*series);
-            if let Some(thresholds) = self.thresholds {
+            if let Some(thresholds) = resolved {
                 scene.coloc.set_thresholds(thresholds);
             }
         }

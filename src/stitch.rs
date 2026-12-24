@@ -209,6 +209,29 @@ fn execute(
         tiles = summary.offsets().len(),
         "the stitched volume was written"
     );
+    let positions_path = tile_positions_path(&arguments.output);
+    let mut csv = String::from("tile,file,row,column,x_px,y_px,center_x_um,center_y_um\n");
+    for (index, offset) in summary.offsets().iter().enumerate() {
+        let row = index / request.columns;
+        let column = index % request.columns;
+        let x_px = offset[0];
+        let y_px = offset[1];
+        let center = summary.centers_um()[index];
+        let label = request.tiles[index].label().replace('"', "\"\"");
+        csv.push_str(&format!(
+            "{},\"{label}\",{row},{column},{x_px:.4},{y_px:.4},{:.6},{:.6}\n",
+            index + 1,
+            center[0],
+            center[1],
+        ));
+    }
+    std::fs::write(&positions_path, csv).map_err(|error| {
+        Error::hinted(
+            format!("failed to write {}: {error}", positions_path.display()),
+            "check the output directory permissions",
+        )
+        .coded(Code::Output)
+    })?;
     grana_artifact::record_path_with("stitch", &arguments.output, Some(&fingerprint)).map_err(
         |error| {
             Error::hinted(
@@ -219,7 +242,7 @@ fn execute(
         },
     )?;
     Ok(format!(
-        "{}\n  volume {}x{}x{} voxels, {}, {}, {}, {}\n",
+        "{}\n  volume {}x{}x{} voxels, {}, {}, {}, {}\n  tile positions {}\n",
         arguments.output.display(),
         summary.width(),
         summary.height(),
@@ -227,7 +250,8 @@ fn execute(
         crate::format::noun(summary.channels(), "channel"),
         crate::format::noun(summary.frames() as usize, "frame"),
         crate::format::noun(summary.levels(), "level"),
-        crate::format::bytes(summary.bytes())
+        crate::format::bytes(summary.bytes()),
+        positions_path.display(),
     ))
 }
 
@@ -236,4 +260,14 @@ fn grid_size(text: &str) -> Option<(usize, usize)> {
     let rows = rows.parse().ok()?;
     let columns = columns.parse().ok()?;
     (rows > 0 && columns > 0).then_some((rows, columns))
+}
+
+fn tile_positions_path(output: &Path) -> std::path::PathBuf {
+    let parent = output.parent().unwrap_or_else(|| Path::new("."));
+    let stem = output.file_stem().map_or_else(
+        || "stitched".to_string(),
+        |stem| stem.to_string_lossy().into_owned(),
+    );
+    let stem = stem.strip_suffix(".ome").unwrap_or(&stem);
+    parent.join(format!("{stem}.tile-positions.csv"))
 }

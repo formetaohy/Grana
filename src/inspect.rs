@@ -18,6 +18,7 @@ pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
         "--spacing",
         "pass --spacing 0.2,0.2,1.0",
     )?;
+    let time_pages = arguments.selection.time_pages;
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     describe(
         &arguments.input,
@@ -25,6 +26,7 @@ pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
         group.as_deref(),
         &selection,
         spacing,
+        time_pages,
     )
     .map_err(|detail| Error::hinted(detail, INSPECT_HINT).coded(Code::Input))
 }
@@ -35,6 +37,7 @@ fn describe(
     group: Option<&str>,
     selection: &grana_image::Selection,
     spacing: Option<grana_core::Spacing>,
+    time_pages: bool,
 ) -> Result<String, String> {
     let path = Path::new(input);
     if grana_project::is_project(path) {
@@ -78,12 +81,19 @@ fn describe(
         return csv_summary(path);
     }
     if series.is_none() && group.is_none() && selection.is_empty() {
-        let source = dataset::source(input, 0, None, selection, spacing);
+        let source = dataset::source(input, 0, None, selection, spacing, time_pages);
         if let Some(plate) = grana_image::plate(&source).map_err(|error| error.to_string())? {
             return plate::summary(&plate);
         }
     }
-    dataset::summary(input, series.unwrap_or(0), group, selection, spacing)
+    dataset::summary(
+        input,
+        series.unwrap_or(0),
+        group,
+        selection,
+        spacing,
+        time_pages,
+    )
 }
 
 fn csv_summary(path: &Path) -> Result<String, String> {

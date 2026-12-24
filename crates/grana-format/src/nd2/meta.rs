@@ -404,6 +404,42 @@ pub(crate) struct PlaneDesc {
     pub(crate) color_abgr: Option<u32>,
     pub(crate) modality_mask: Option<u64>,
     pub(crate) fluorophore: Option<String>,
+    pub(crate) filter: Option<String>,
+    pub(crate) optical_config: Option<String>,
+}
+
+fn first_text_in(value: &Value, keys: &[&str]) -> Option<String> {
+    let Value::Level(items) = value else {
+        return None;
+    };
+    for (key, held) in items {
+        if keys.contains(&key.as_str())
+            && let Some(text) = held
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty() && *text != "Empty")
+        {
+            return Some(text.to_string());
+        }
+    }
+    for (_, held) in items {
+        if let Some(found) = first_text_in(held, keys) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn setting_configs(planes_root: &Value) -> Vec<(String, String)> {
+    let Some(Value::Level(items)) = planes_root.get("sSampleSetting") else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|(name, held)| {
+            first_text_in(held, &["sOpticalConfigName"]).map(|text| (name.clone(), text))
+        })
+        .collect()
 }
 
 pub(crate) fn planes_from_value(value: &Value) -> Vec<PlaneDesc> {
@@ -420,6 +456,7 @@ pub(crate) fn planes_from_value(value: &Value) -> Vec<PlaneDesc> {
     let Value::Level(items) = planes else {
         return Vec::new();
     };
+    let settings = setting_configs(planes_root);
     let mut ordered: Vec<&(String, Value)> = items.iter().collect();
     ordered.sort_by_key(|(name, _)| {
         name.trim_start_matches('a')
@@ -428,8 +465,12 @@ pub(crate) fn planes_from_value(value: &Value) -> Vec<PlaneDesc> {
     });
     ordered
         .into_iter()
-        .map(|(_, plane)| {
+        .map(|(entry_name, plane)| {
             let probe = plane.get("pFluorescentProbe");
+            let setting_config = settings
+                .iter()
+                .find(|(key, _)| key == entry_name)
+                .map(|(_, text)| text.clone());
             PlaneDesc {
                 description: str_at(plane, "sDescription")
                     .or_else(|| str_at(plane, "sOpticalConfigName")),
@@ -453,6 +494,10 @@ pub(crate) fn planes_from_value(value: &Value) -> Vec<PlaneDesc> {
                             .map(modality_mask_from_enum)
                     }),
                 fluorophore: probe.and_then(|probe| str_at(probe, "m_sName")),
+                filter: plane
+                    .get("pFilterPath")
+                    .and_then(|held| first_text_in(held, &["m_sName", "m_sUserName"])),
+                optical_config: str_at(plane, "sOpticalConfigName").or(setting_config),
             }
         })
         .collect()

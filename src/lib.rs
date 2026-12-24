@@ -204,6 +204,12 @@ impl Error {
 }
 
 pub fn run() -> i32 {
+    if std::env::var_os("VK_LOADER_LAYERS_DISABLE").is_none() {
+        unsafe { std::env::set_var("VK_LOADER_LAYERS_DISABLE", "~implicit~") };
+    }
+    if std::env::var_os("DISABLE_VULKAN_OBS_CAPTURE").is_none() {
+        unsafe { std::env::set_var("DISABLE_VULKAN_OBS_CAPTURE", "1") };
+    }
     grana_artifact::metric::start();
     let arguments = match Arguments::try_parse() {
         Ok(arguments) => arguments,
@@ -249,7 +255,6 @@ fn parse_failure(error: clap::Error) -> i32 {
             | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
     ) {
         let _ = error.print();
-        print_update_notification();
         return code;
     }
     let text = error.to_string();

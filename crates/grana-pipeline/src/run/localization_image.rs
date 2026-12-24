@@ -150,7 +150,7 @@ pub fn localization_image(
             })?;
             None
         }
-        Raster::Stack => Some(write_stack(
+        Raster::Stack => Some(write_quantitative(
             &path,
             &name,
             &mut renderer,
@@ -185,6 +185,131 @@ pub fn localization_overlay(
         [origin[0], origin[1] + height, z],
     ];
     Overlay::new(bitmap, corners, grana_core::srgb_to_linear(tint), opacity)
+}
+
+fn write_quantitative(
+    path: &Path,
+    name: &str,
+    renderer: &mut LocalizationRenderer<'_>,
+    space: StackSpace,
+    cancel: &Cancel,
+) -> Result<LocalizationPreview, Fault> {
+    let StackSpace {
+        geometry,
+        depth,
+        spacing,
+        calibration,
+    } = space;
+    let size = geometry.size();
+    let layers = depth.layers();
+    let mut planes = Vec::with_capacity(layers as usize);
+    for layer in 0..layers {
+        if cancel.cancelled() {
+            return Err(Fault::Cancelled);
+        }
+        planes.push(renderer.layer_intensity(layer).map_err(Fault::from)?);
+    }
+    let layer = layers / 2;
+    renderer.begin(layer).map_err(Fault::from)?;
+    let mut rgb = vec![0u8; size[0] as usize * size[1] as usize * 3];
+    for row in rgb.chunks_mut(size[0] as usize * 3) {
+        renderer.row_rgb(row).map_err(Fault::from)?;
+    }
+    let preview = LocalizationPreview::of_layer(geometry, depth, layer, &rgb);
+    let level = Level::new(
+        Extent::new(size[0], size[1], layers),
+        Spacing::new(spacing[0], spacing[1], spacing[2]),
+    );
+    let levels = [level];
+    let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+    for plane_values in &planes {
+        for &value in plane_values {
+            if value < low {
+                low = value;
+            }
+            if value > high {
+                high = value;
+            }
+        }
+    }
+    let (low, high) = if low.is_finite() && high.is_finite() {
+        (low, high.max(low + 1.0e-6))
+    } else {
+        (0.0, 1.0)
+    };
+    let channel = Channel {
+        name,
+        tint: [1.0, 1.0, 1.0],
+        data: grana_core::Intensity::new(low, high),
+        window: grana_core::Intensity::new(low, high),
+        background: 0.0,
+        color_table: None,
+        illumination: None,
+        appearance: None,
+        no_data: grana_core::NoData::zero(grana_core::VoxelFormat::F32),
+        semantics: grana_core::VoxelSemantics::Scalar,
+    };
+    let channels = std::slice::from_ref(&channel);
+    let origin_xy = geometry.origin();
+    let z_center = 0.5 * (depth.lower(0) + depth.upper(0));
+    let target_corner = [
+        f64::from(origin_xy[0]),
+        f64::from(origin_xy[1]),
+        f64::from(z_center) - 0.5 * f64::from(spacing[2]),
+    ];
+    let level_origin = level.origin();
+    let placement = [
+        (target_corner[0] - f64::from(level_origin[0])) as f32,
+        (target_corner[1] - f64::from(level_origin[1])) as f32,
+        (target_corner[2] - f64::from(level_origin[2])) as f32,
+    ];
+    let fill = |block: Block| -> Result<VoxelData, String> {
+        if block.channel != 0 || block.origin[2] >= layers {
+            return Err(
+                "a quantitative localization plane names its single channel and layer".to_string(),
+            );
+        }
+        let plane_values = &planes[block.origin[2] as usize];
+        let width = size[0] as usize;
+        let height = size[1] as usize;
+        let mut values = vec![0.0f32; block.voxels()];
+        for line in 0..block.extent[1] as usize {
+            let y = block.origin[1] as usize + line;
+            if y >= height {
+                continue;
+            }
+            let row_start = y * width + block.origin[0] as usize;
+            let dst = line * block.extent[0] as usize;
+            let take = (block.extent[0] as usize).min(width - block.origin[0] as usize);
+            values[dst..dst + take].copy_from_slice(&plane_values[row_start..row_start + take]);
+        }
+        Ok(VoxelData::F32(values))
+    };
+    let mut progress = |_: usize, _: usize| {};
+    grana_format::tiff::write_archive(
+        path,
+        &mut ImageSpec {
+            name,
+            channels,
+            levels: &levels,
+            placement,
+            frames: 1,
+            interval: None,
+            sample: grana_core::VoxelFormat::F32,
+            calibration,
+            orientations: [None; 3],
+            fill: Fill::EveryLevel(&fill),
+            cancel,
+            progress: &mut progress,
+            sidecar: None,
+            metadata: &[],
+        },
+    )
+    .map_err(|error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    Ok(preview)
 }
 
 struct StackSpace {

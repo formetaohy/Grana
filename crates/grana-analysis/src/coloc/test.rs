@@ -80,34 +80,33 @@ pub(super) fn permutation(
 #[derive(Clone, Copy, Default)]
 struct Totals {
     count: u64,
-    a: f64,
-    b: f64,
-    aa: f64,
-    bb: f64,
-    ab: f64,
+    mean_a: f64,
+    mean_b: f64,
+    m2_a: f64,
+    m2_b: f64,
+    co: f64,
 }
 
 impl Totals {
     fn push(&mut self, a: f64, b: f64) {
         self.count += 1;
-        self.a += a;
-        self.b += b;
-        self.aa += a * a;
-        self.bb += b * b;
-        self.ab += a * b;
+        let n = self.count as f64;
+        let f = (n - 1.0) / n;
+        let dx = a - self.mean_a;
+        let dy = b - self.mean_b;
+        self.mean_a += dx / n;
+        self.mean_b += dy / n;
+        self.m2_a += dx * dx * f;
+        self.m2_b += dy * dy * f;
+        self.co += dx * dy * f;
     }
 
     fn pearson(self) -> Option<f64> {
-        if self.count < MINIMUM {
+        if self.count < MINIMUM || self.m2_a <= 0.0 || self.m2_b <= 0.0 {
             return None;
         }
-        let count = self.count as f64;
-        let left = count * self.aa - self.a * self.a;
-        let right = count * self.bb - self.b * self.b;
-        if left <= 0.0 || right <= 0.0 {
-            return None;
-        }
-        Some(((count * self.ab - self.a * self.b) / (left * right).sqrt()).clamp(-1.0, 1.0))
+        let value = self.co / (self.m2_a * self.m2_b).sqrt();
+        value.is_finite().then(|| value.clamp(-1.0, 1.0))
     }
 }
 

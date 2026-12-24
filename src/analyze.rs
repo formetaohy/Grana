@@ -27,6 +27,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         .layout
         .map(|layout| layout.layout())
         .unwrap_or(grana_figure::PlateLayout::Well);
+    let time_pages = arguments.selection.time_pages || protocol.time_pages();
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let discovered = discover(&arguments.datasets, protocol.stitch()).map_err(|error| {
         let hint = crate::recovery::fault_hint(crate::recovery::Command::Analyze, &error).or(Some(
@@ -98,6 +99,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         project: arguments.project,
         channels: arguments.channels,
         spacing,
+        time_pages,
         resume: arguments.resume,
         plate_report: grana_pipeline::PlateReportOptions {
             layout,

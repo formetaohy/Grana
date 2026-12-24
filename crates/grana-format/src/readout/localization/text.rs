@@ -54,9 +54,6 @@ struct Columns {
     precision_y: Option<usize>,
     lateral: Option<usize>,
     vertical: Option<usize>,
-    psf: Option<usize>,
-    psf_x: Option<usize>,
-    psf_y: Option<usize>,
     group: Option<usize>,
     shift: Option<u32>,
 }
@@ -72,16 +69,8 @@ impl Columns {
 
     fn sigma(&self, space: Space) -> Option<usize> {
         match space {
-            Space::X => self
-                .precision_x
-                .or(self.lateral)
-                .or(self.psf)
-                .or(self.psf_x),
-            Space::Y => self
-                .precision_y
-                .or(self.lateral)
-                .or(self.psf)
-                .or(self.psf_y),
+            Space::X => self.precision_x.or(self.lateral),
+            Space::Y => self.precision_y.or(self.lateral),
             Space::Z => self.vertical,
         }
     }
@@ -89,7 +78,7 @@ impl Columns {
     fn unit(&self, column: Option<usize>) -> Option<Unit> {
         column
             .and_then(|column| self.cells.get(column))
-            .and_then(|cell| cell.unit)
+            .and_then(|cell| cell.unit.or_else(|| infer_unit(&cell.name)))
     }
 }
 
@@ -303,22 +292,46 @@ fn parse(path: &Path, text: &str) -> Result<Columns, Error> {
             .iter()
             .position(|column| wanted.contains(&column.name.as_str()))
     };
-    let x =
-        find(&["x", "posx", "positionx", "xpos", "xcoord", "xcoordinate"]).ok_or_else(|| {
-            crate::error::Error::table(
-                crate::error::Format::Readout,
-                path,
-                "the table carries no x column",
-            )
-        })?;
-    let y =
-        find(&["y", "posy", "positiony", "ypos", "ycoord", "ycoordinate"]).ok_or_else(|| {
-            crate::error::Error::table(
-                crate::error::Format::Readout,
-                path,
-                "the table carries no y column",
-            )
-        })?;
+    let x = find(&[
+        "x",
+        "posx",
+        "positionx",
+        "xpos",
+        "xcoord",
+        "xcoordinate",
+        "xnano",
+        "xnm",
+        "xmicron",
+        "xum",
+        "xvx",
+    ])
+    .ok_or_else(|| {
+        crate::error::Error::table(
+            crate::error::Format::Readout,
+            path,
+            "the table carries no x column",
+        )
+    })?;
+    let y = find(&[
+        "y",
+        "posy",
+        "positiony",
+        "ypos",
+        "ycoord",
+        "ycoordinate",
+        "ynano",
+        "ynm",
+        "ymicron",
+        "yum",
+        "yvx",
+    ])
+    .ok_or_else(|| {
+        crate::error::Error::table(
+            crate::error::Format::Readout,
+            path,
+            "the table carries no y column",
+        )
+    })?;
     if x == y {
         return Err(crate::error::Error::table(
             crate::error::Format::Readout,
@@ -326,28 +339,91 @@ fn parse(path: &Path, text: &str) -> Result<Columns, Error> {
             "the table names x and y once",
         ));
     }
-    let z = find(&["z", "posz", "positionz", "zpos", "zcoord", "zcoordinate"]);
+    let z = find(&[
+        "z",
+        "posz",
+        "positionz",
+        "zpos",
+        "zcoord",
+        "zcoordinate",
+        "znano",
+        "znm",
+        "zmicron",
+        "zum",
+        "zvx",
+    ]);
     let frame = find(&["frame", "t", "time", "frameindex", "frameid", "image"]);
-    let quality = find(&["photons", "photon", "intensity", "amplitude", "brightness"]);
-    let precision_x = find(&["lpx", "precisionx", "localizationprecisionx"]);
-    let precision_y = find(&["lpy", "precisiony", "localizationprecisiony"]);
-    let lateral = find(&["uncertaintyxy", "uncertaintylateral", "precisionlateral"]);
+    let quality = find(&[
+        "photons",
+        "photon",
+        "intensity",
+        "amplitude",
+        "brightness",
+        "contrast",
+    ]);
+    let precision_x = find(&[
+        "lpx",
+        "precisionx",
+        "localizationprecisionx",
+        "precisionxum",
+        "precisionxnm",
+        "precisionxvx",
+        "locprecx",
+        "locprecxnm",
+        "uncertaintyx",
+        "errorx",
+        "crlbx",
+    ]);
+    let precision_y = find(&[
+        "lpy",
+        "precisiony",
+        "localizationprecisiony",
+        "precisionyum",
+        "precisionynm",
+        "precisionyvx",
+        "locprecy",
+        "locprecynm",
+        "uncertaintyy",
+        "errory",
+        "crlby",
+    ]);
+    let lateral = find(&[
+        "uncertaintyxy",
+        "uncertaintylateral",
+        "precisionlateral",
+        "uncertainty",
+        "uncertaintynm",
+        "locprecnm",
+        "locprec",
+        "precision",
+        "precisionxy",
+        "xyerrnm",
+    ]);
     let vertical = find(&[
         "lpz",
         "uncertaintyz",
         "uncertaintyaxial",
         "precisionaxial",
-        "sz",
-        "sigmaz",
+        "locprecz",
+        "locprecznm",
+        "uncertaintyznm",
+        "errorz",
+        "crlbz",
+        "zerrnm",
         "precisionz",
+        "precisionzum",
+        "precisionznm",
+        "precisionzvx",
         "localizationprecisionz",
     ]);
-    let psf = find(&["sigma", "psfsigma"]);
-    let psf_x = find(&["sx", "sigmax", "sigma1"]);
-    let psf_y = find(&["sy", "sigmay", "sigma2"]);
     let group = find(&["group", "groupid"]);
     let named = |wanted: &str| cells.iter().any(|column| wanted == column.name);
-    let shift = if named("offset") && named("bkgstd") {
+    let shift = if named("groundtruth")
+        || (named("xnano") && named("ynano"))
+        || (named("offset") && named("bkgstd"))
+        || named("precisionxum")
+        || named("precisionxvx")
+    {
         Some(1)
     } else if named("lpx") || named("lpy") {
         Some(0)
@@ -366,9 +442,6 @@ fn parse(path: &Path, text: &str) -> Result<Columns, Error> {
         precision_y,
         lateral,
         vertical,
-        psf,
-        psf_x,
-        psf_y,
         group,
         shift,
     })
@@ -415,8 +488,23 @@ fn split_unit(cell: &str) -> (String, Option<Unit>) {
     (normalize(cell), None)
 }
 
+fn infer_unit(name: &str) -> Option<Unit> {
+    if name.contains("nano") || name.ends_with("nm") {
+        Some(Unit::Nanometer)
+    } else if name.contains("micron") || name.ends_with("um") {
+        Some(Unit::Micrometer)
+    } else if name.ends_with("px") {
+        Some(Unit::Pixel)
+    } else if name.ends_with("vx") {
+        Some(Unit::Micrometer)
+    } else {
+        None
+    }
+}
+
 fn parse_unit(token: &str) -> Option<Unit> {
-    match normalize(token).as_str() {
+    let token = token.replace(['\u{00B5}', '\u{03BC}'], "u");
+    match normalize(&token).as_str() {
         "nm" | "nanometer" | "nanometers" | "nanometre" | "nanometres" => Some(Unit::Nanometer),
         "um" | "micrometer" | "micrometers" | "micrometre" | "micrometres" | "micron"
         | "microns" => Some(Unit::Micrometer),
@@ -427,6 +515,8 @@ fn parse_unit(token: &str) -> Option<Unit> {
 
 struct Scales {
     space: [f64; 3],
+    offset: [f64; 3],
+    default_center: [f32; 3],
     sigma: [f64; 3],
     fallback: [f32; 3],
 }
@@ -434,23 +524,44 @@ struct Scales {
 fn scales(path: &Path, columns: &Columns, level: Level) -> Result<Scales, Error> {
     let voxel = level.voxel();
     let fallback = [0, 1, 2].map(|axis| 0.5 * voxel[axis].max(f32::MIN_POSITIVE));
+    let default_center = level.center();
     let mut space = [0.0; 3];
+    let mut offset = [0.0; 3];
     for (axis, space_axis) in Space::ALL.into_iter().enumerate() {
         let step = f64::from(voxel[axis]);
+        let corner = f64::from(level.origin()[axis]);
         space[axis] = match columns.space(space_axis) {
             Some(column) => {
+                let cell = &columns.cells[column];
                 let unit = columns.unit(Some(column)).ok_or_else(|| {
                     crate::error::Error::table(crate::error::Format::Readout,
                         path,
                         format!(
                             "the {} coordinate column declares no unit; name it with a unit such as [nm], [um] or [px]",
-                            columns.cells[column].name
+                            cell.name
                         ),
                     )
                 })?;
-                step_of(unit, step)
+                if cell.unit.is_none()
+                    && matches!(
+                        cell.name.as_str(),
+                        "xum" | "yum" | "zum" | "xvx" | "yvx" | "zvx"
+                    )
+                {
+                    offset[axis] = 0.0;
+                    1.0
+                } else if cell.unit.is_none() && cell.name.contains("nano") {
+                    offset[axis] = corner;
+                    step_of(unit, step)
+                } else {
+                    offset[axis] = corner + 0.5 * step;
+                    step_of(unit, step)
+                }
             }
-            None => step,
+            None => {
+                offset[axis] = f64::from(default_center[axis]);
+                step
+            }
         };
     }
     let mut sigma = [0.0; 3];
@@ -458,15 +569,7 @@ fn scales(path: &Path, columns: &Columns, level: Level) -> Result<Scales, Error>
         let step = f64::from(voxel[axis]);
         sigma[axis] = match columns.sigma(space_axis) {
             Some(column) => {
-                let unit = columns.unit(Some(column)).ok_or_else(|| {
-                    crate::error::Error::table(crate::error::Format::Readout,
-                        path,
-                        format!(
-                            "the {} column declares no unit; name it with a unit such as [nm], [um] or [px]",
-                            columns.cells[column].name
-                        ),
-                    )
-                })?;
+                let unit = columns.unit(Some(column)).unwrap_or(Unit::Nanometer);
                 step_of(unit, step)
             }
             None => space[axis],
@@ -474,6 +577,8 @@ fn scales(path: &Path, columns: &Columns, level: Level) -> Result<Scales, Error>
     }
     Ok(Scales {
         space,
+        offset,
+        default_center,
         sigma,
         fallback,
     })
@@ -495,14 +600,14 @@ fn row(
     line: usize,
     at: u64,
 ) -> Result<Row, Error> {
-    let mut center = [0.0f32; 3];
+    let mut center = scales.default_center;
     for space in Space::ALL {
         let Some(column) = columns.space(space) else {
             continue;
         };
         let axis = space.index();
         let value = number(path, fields, column, line)?;
-        center[axis] = narrow(path, value * scales.space[axis], at)?;
+        center[axis] = narrow(path, value * scales.space[axis] + scales.offset[axis], at)?;
     }
     let mut sigma = scales.fallback;
     for space in Space::ALL {
@@ -559,4 +664,17 @@ fn number(path: &Path, fields: &[&str], column: usize, line: usize) -> Result<f6
         ));
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn micrometre_unit_symbols_parse_as_micrometres() {
+        assert!(matches!(parse_unit("\u{00B5}m"), Some(Unit::Micrometer)));
+        assert!(matches!(parse_unit("\u{03BC}m"), Some(Unit::Micrometer)));
+        assert!(matches!(parse_unit("um"), Some(Unit::Micrometer)));
+        assert!(matches!(parse_unit("nm"), Some(Unit::Nanometer)));
+    }
 }

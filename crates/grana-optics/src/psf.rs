@@ -173,7 +173,46 @@ impl Kernel {
             clamp_half(radius / spacing.y(), HALF_LIMIT[1]),
             clamp_half(height / spacing.z(), HALF_LIMIT[2]),
         ];
-        crop(&sampled, half)
+        let dims = [2 * half[0] + 1, 2 * half[1] + 1, 2 * half[2] + 1];
+        let center = [
+            (sampled.dims[0] / 2) as f32,
+            (sampled.dims[1] / 2) as f32,
+            (sampled.dims[2] / 2) as f32,
+        ];
+        let mut mass = 0.0f64;
+        let mut moment = 0.0f64;
+        for z in 0..sampled.dims[2] {
+            let mut slice = 0.0f64;
+            for y in 0..sampled.dims[1] {
+                for x in 0..sampled.dims[0] {
+                    slice += f64::from(
+                        sampled.values[(x + sampled.dims[0] * (y + sampled.dims[1] * z)) as usize],
+                    );
+                }
+            }
+            mass += slice;
+            moment += slice * f64::from(z);
+        }
+        let axial_center = if mass > 0.0 {
+            (moment / mass) as f32
+        } else {
+            center[2]
+        };
+        let mut values = vec![0.0f32; (dims[0] * dims[1] * dims[2]) as usize];
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    let at = [
+                        center[0] + (x as f32 - half[0] as f32),
+                        center[1] + (y as f32 - half[1] as f32),
+                        axial_center + (z as f32 - half[2] as f32),
+                    ];
+                    values[(x + dims[0] * (y + dims[1] * z)) as usize] =
+                        sample_grid(sampled.dims, &sampled.values, at);
+                }
+            }
+        }
+        Self::from_values(dims, values)
     }
 
     pub fn from_values(dims: [u32; 3], values: Vec<f32>) -> Self {
@@ -295,34 +334,7 @@ impl Kernel {
     }
 
     fn sample(&self, at: [f32; 3]) -> f32 {
-        let source = self.dims;
-        let low = [0, 1, 2].map(|axis| at[axis].floor() as i64);
-        let weight = [0, 1, 2].map(|axis| at[axis] - at[axis].floor());
-        let mut total = 0.0f32;
-        for z in 0..2 {
-            for y in 0..2 {
-                for x in 0..2 {
-                    let corner = [low[0] + x, low[1] + y, low[2] + z];
-                    if corner
-                        .iter()
-                        .enumerate()
-                        .any(|(axis, value)| *value < 0 || *value >= i64::from(source[axis]))
-                    {
-                        continue;
-                    }
-                    let corner_weight = [
-                        if x == 0 { 1.0 - weight[0] } else { weight[0] },
-                        if y == 0 { 1.0 - weight[1] } else { weight[1] },
-                        if z == 0 { 1.0 - weight[2] } else { weight[2] },
-                    ];
-                    let index = (corner[0]
-                        + i64::from(source[0]) * (corner[1] + i64::from(source[1]) * corner[2]))
-                        as usize;
-                    total += self.values[index] * corner_weight.iter().product::<f32>();
-                }
-            }
-        }
-        total
+        sample_grid(self.dims, &self.values, at)
     }
 
     fn padded(&self, dims: [u32; 3]) -> Vec<f32> {
@@ -462,17 +474,26 @@ impl KernelBank {
 pub struct MeasuredPsf {
     spacing: Spacing,
     kernels: Vec<Kernel>,
+    physical_spacing: bool,
     digest: u64,
 }
 
 impl PartialEq for MeasuredPsf {
     fn eq(&self, other: &Self) -> bool {
-        self.digest == other.digest
+        self.digest == other.digest && self.physical_spacing == other.physical_spacing
     }
 }
 
 impl MeasuredPsf {
     pub fn new(spacing: Spacing, kernels: Vec<Kernel>) -> Self {
+        Self::build(spacing, kernels, true)
+    }
+
+    pub fn on_voxel_grid(kernels: Vec<Kernel>) -> Self {
+        Self::build(Spacing::new(1.0, 1.0, 1.0), kernels, false)
+    }
+
+    fn build(spacing: Spacing, kernels: Vec<Kernel>, physical_spacing: bool) -> Self {
         assert!(
             !kernels.is_empty() && kernels.len() <= LAYER_LIMIT as usize,
             "a measured point spread function holds one to {LAYER_LIMIT} depth bands"
@@ -482,10 +503,11 @@ impl MeasuredPsf {
             kernels.iter().all(|kernel| kernel.dims() == dims),
             "the depth bands of a measured point spread function share one extent"
         );
-        let digest = digest(spacing, &kernels);
+        let digest = digest(spacing, &kernels) ^ if physical_spacing { 0 } else { 0x9e37_79b9 };
         Self {
             spacing,
             kernels,
+            physical_spacing,
             digest,
         }
     }
@@ -511,7 +533,7 @@ impl MeasuredPsf {
     }
 
     pub fn bank(&self, spacing: Spacing, planes: u32) -> KernelBank {
-        let kernels = if spacing == self.spacing {
+        let kernels = if !self.physical_spacing || spacing == self.spacing {
             self.kernels.clone()
         } else {
             self.kernels
@@ -624,6 +646,36 @@ fn samples(params: PsfParams, spacing: Spacing, half: [u32; 3]) -> Sampled {
     Sampled { dims, values }
 }
 
+fn sample_grid(dims: [u32; 3], values: &[f32], at: [f32; 3]) -> f32 {
+    let low = [0, 1, 2].map(|axis| at[axis].floor() as i64);
+    let weight = [0, 1, 2].map(|axis| at[axis] - at[axis].floor());
+    let mut total = 0.0f32;
+    for z in 0..2 {
+        for y in 0..2 {
+            for x in 0..2 {
+                let corner = [low[0] + x, low[1] + y, low[2] + z];
+                if corner
+                    .iter()
+                    .enumerate()
+                    .any(|(axis, value)| *value < 0 || *value >= i64::from(dims[axis]))
+                {
+                    continue;
+                }
+                let corner_weight = [
+                    if x == 0 { 1.0 - weight[0] } else { weight[0] },
+                    if y == 0 { 1.0 - weight[1] } else { weight[1] },
+                    if z == 0 { 1.0 - weight[2] } else { weight[2] },
+                ];
+                let index = (corner[0]
+                    + i64::from(dims[0]) * (corner[1] + i64::from(dims[1]) * corner[2]))
+                    as usize;
+                total += values[index] * corner_weight.iter().product::<f32>();
+            }
+        }
+    }
+    total
+}
+
 fn enclosure(dims: [u32; 3], values: &[f32], spacing: Spacing) -> (f32, f32) {
     let [width, height, depth] = dims;
     let mut lateral = Vec::with_capacity(values.len());
@@ -634,13 +686,13 @@ fn enclosure(dims: [u32; 3], values: &[f32], spacing: Spacing) -> (f32, f32) {
         for y in 0..height {
             for x in 0..width {
                 let value = f64::from(values[(x + width * (y + height * z)) as usize]);
-                let dx = (x as f32 - width as f32 / 2.0) * spacing.x();
-                let dy = (y as f32 - height as f32 / 2.0) * spacing.y();
+                let dx = (x as f32 - (width / 2) as f32) * spacing.x();
+                let dy = (y as f32 - (height / 2) as f32) * spacing.y();
                 lateral.push((f64::from(dx.abs().max(dy.abs())), value));
                 slice += value;
             }
         }
-        let dz = (z as f32 - depth as f32 / 2.0) * spacing.z();
+        let dz = (z as f32 - (depth / 2) as f32) * spacing.z();
         axial.push((f64::from(dz.abs()), slice));
         total += slice;
     }
@@ -665,33 +717,4 @@ fn quantile(mut bins: Vec<(f64, f64)>, total: f64) -> f32 {
 fn clamp_half(half: f32, limit: u32) -> u32 {
     assert!(half.is_finite(), "a kernel half extent is finite");
     half.ceil().max(1.0).min(limit as f32) as u32
-}
-
-fn crop(sampled: &Sampled, half: [u32; 3]) -> Kernel {
-    let source = sampled.dims;
-    let dims = [2 * half[0] + 1, 2 * half[1] + 1, 2 * half[2] + 1];
-    let center = [source[0] / 2, source[1] / 2, source[2] / 2];
-    let mut values = vec![0.0f32; (dims[0] * dims[1] * dims[2]) as usize];
-    let mut total = 0.0f32;
-    for z in 0..dims[2] {
-        for y in 0..dims[1] {
-            for x in 0..dims[0] {
-                let source_z = center[2] + z - half[2];
-                let source_y = center[1] + y - half[1];
-                let source_x = center[0] + x - half[0];
-                let value = sampled.values
-                    [(source_x + source[0] * (source_y + source[1] * source_z)) as usize];
-                values[(x + dims[0] * (y + dims[1] * z)) as usize] = value;
-                total += value;
-            }
-        }
-    }
-    assert!(
-        total > 0.0 && total.is_finite(),
-        "a point spread function carries energy"
-    );
-    for value in &mut values {
-        *value /= total;
-    }
-    Kernel { dims, values }
 }

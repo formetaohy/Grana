@@ -34,6 +34,7 @@ mod localization;
 mod localization_cluster;
 mod localization_detect;
 mod localization_drift;
+mod localization_export;
 mod localization_image;
 mod localization_report;
 mod localization_window;
@@ -56,6 +57,7 @@ pub use self::localization::{
 pub use self::localization_cluster::{LocalizationClusterRequest, localization_cluster};
 pub use self::localization_detect::{DetectLocalizationRequest, detect_localization};
 pub use self::localization_drift::{LocalizationDriftRequest, localization_drift};
+pub use self::localization_export::localization_table;
 pub use self::localization_image::{
     CompositionSource, LocalizationCompositionRequest, LocalizationImageRequest,
     localization_composition, localization_image, localization_overlay,

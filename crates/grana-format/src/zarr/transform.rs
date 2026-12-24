@@ -543,7 +543,10 @@ pub(crate) fn parse(
         }
         "projectAxis" => {
             let dropped = indices(path, value, "droppedInputs")?;
-            let created = indices(path, value, "createdOutputs")?;
+            let created = match value.get("createdOutputs") {
+                Some(_) => indices(path, value, "createdOutputs")?,
+                None => Vec::new(),
+            };
             Affine::project(input, output, &dropped, &created).map_err(unsupported)?
         }
         "sequence" => {

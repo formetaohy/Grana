@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use grana_measure::{
     ColocCost, ColocPair, ColocSeries, ColocSeriesInfo, ColocSettings, ColocStatistics,
-    ColocThresholdRange, ColocThresholds,
+    ColocThresholds,
 };
 
 use crate::mask::MaskFilter;
@@ -52,7 +52,7 @@ pub struct ColocResult {
 
 impl ColocResult {
     pub fn new(series: ColocSeries) -> Self {
-        let thresholds = series.otsu();
+        let thresholds = series.costes().unwrap_or_else(|| series.otsu());
         Self::from_parts(thresholds, series)
     }
 
@@ -103,7 +103,7 @@ impl ColocResult {
         self.series.significance()
     }
 
-    pub fn costes(&self) -> Option<ColocThresholdRange> {
+    pub fn costes(&self) -> Option<ColocThresholds> {
         self.series.costes()
     }
 

@@ -13,6 +13,7 @@ pub(super) fn source(
     group: Option<&str>,
     selection: &Selection,
     spacing: Option<Spacing>,
+    time_pages: bool,
 ) -> Source {
     let source = if input.starts_with("s3://")
         || input.starts_with("http://")
@@ -26,6 +27,7 @@ pub(super) fn source(
         .with_group(group.map(str::to_string))
         .with_selection(selection.clone())
         .with_spacing(spacing)
+        .with_time_pages(time_pages)
 }
 
 pub(super) fn summary(
@@ -34,8 +36,9 @@ pub(super) fn summary(
     group: Option<&str>,
     selection: &Selection,
     spacing: Option<Spacing>,
+    time_pages: bool,
 ) -> Result<String, String> {
-    let source = source(input, series, group, selection, spacing);
+    let source = source(input, series, group, selection, spacing, time_pages);
     let inventory = grana_image::spatial_inventory(&source).map_err(|error| error.to_string())?;
     let image = match Image::open(&source) {
         Ok(image) => image,

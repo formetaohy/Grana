@@ -128,6 +128,47 @@ impl<'a> LocalizationRenderer<'a> {
         Ok(())
     }
 
+    pub fn layer_intensity(&mut self, layer: u32) -> Result<Vec<f32>, String> {
+        if layer >= self.depth.layers() {
+            return Err(format!(
+                "the localization image holds {} slices and slice {layer} was asked for",
+                self.depth.layers()
+            ));
+        }
+        let width = self.geometry.size()[0] as usize;
+        let height = self.geometry.size()[1] as usize;
+        let border = self.geometry.border() as usize;
+        let reach = border.div_ceil(SIDE) as i64;
+        let mut out = vec![0.0f32; width * height];
+        let mut band = 0usize;
+        while band * SIDE < height {
+            let start = band * SIDE;
+            let rows = (height - start).min(SIDE);
+            for column in 0..self.cells.columns {
+                let column_start = column * SIDE;
+                let mut grid = self.cells.grid(column, start, rows, &self.geometry);
+                self.cells
+                    .add(&mut grid, &self.groups, layer as usize, column, band, reach);
+                grid.blur(self.geometry.blur());
+                let grid_width = grid.size()[0] as usize;
+                let painted = (width - column_start).min(SIDE);
+                for line in 0..rows {
+                    let source_row = line + border;
+                    let target_row = start + line;
+                    for across in 0..painted {
+                        out[target_row * width + column_start + across] =
+                            grid.values()[source_row * grid_width + across + border];
+                    }
+                }
+            }
+            band += 1;
+            if !(self.progress)(band, self.cells.rows.max(1)) {
+                return Err("the localization image render was cancelled".to_string());
+            }
+        }
+        Ok(out)
+    }
+
     pub fn row_rgb(&mut self, row: &mut [u8]) -> Result<(), String> {
         assert_eq!(
             row.len(),

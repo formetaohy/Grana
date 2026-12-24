@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use grana_analysis::localization::LocalizationReport;
 use grana_base::fault::Fault;
-use grana_measure::{ColocPair, ColocSettings, ColocThresholds};
+use grana_measure::{ColocPair, ColocSettings};
 use grana_optics::MeasuredPsf;
+use grana_protocol::ColocThresholdSpec;
 use grana_protocol::{Protocol, Step};
 use grana_scene::{Drift, Job, ObjectSetId, Registration, Revision, Scene};
 use grana_store::SpillStore;
@@ -127,7 +128,7 @@ enum Phase {
 pub struct Replay {
     sets: Vec<ObjectSetId>,
     pairs: Vec<ColocPair>,
-    thresholds: Vec<ColocThresholds>,
+    thresholds: Vec<ColocThresholdSpec>,
     steps: Vec<Step>,
     settings: ColocSettings,
     cursor: usize,
@@ -168,7 +169,7 @@ impl Replay {
             coloc
                 .pairs()
                 .iter()
-                .map(|spec| ColocThresholds::new(spec.thresholds()[0], spec.thresholds()[1]))
+                .map(|spec| spec.thresholds().clone())
                 .collect()
         });
         let steps = staged.steps().to_vec();
@@ -257,8 +258,8 @@ impl Replay {
         self.settings
     }
 
-    pub fn pair(&self, index: usize) -> (ColocPair, ColocThresholds) {
-        (self.pairs[index], self.thresholds[index])
+    pub fn pair(&self, index: usize) -> (ColocPair, ColocThresholdSpec) {
+        (self.pairs[index], self.thresholds[index].clone())
     }
 
     pub fn step(&self) -> &Step {

@@ -202,6 +202,7 @@ fn execute(arguments: ProjectArgs) -> Result<String, Error> {
                 ))
         })?
     } else {
+        let time_pages = arguments.selection.time_pages;
         let (group, selection) = crate::selection::resolve(arguments.selection)?;
         crate::open::open_cancelled_selected(
             &arguments.input,
@@ -209,6 +210,7 @@ fn execute(arguments: ProjectArgs) -> Result<String, Error> {
             group.as_deref(),
             &selection,
             spacing,
+            time_pages,
             &cancel,
         )
         .map_err(|fault| {

@@ -2105,8 +2105,8 @@ impl Encode for ColocPair {
 
 impl Encode for ColocThresholds {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.f32(self.a());
-        writer.f32(self.b());
+        writer.f64(self.a());
+        writer.f64(self.b());
     }
 }
 
@@ -2129,6 +2129,18 @@ impl Encode for ColocSeries {
         self.cost().encode(writer);
         self.total().spearman().encode(writer);
         self.total().icq().encode(writer);
+        for range in self.ranges() {
+            writer.f32(range[0]);
+            writer.f32(range[1]);
+        }
+        writer.count(self.raw_frame_pairs().len());
+        for frame in self.raw_frame_pairs() {
+            writer.count(frame.len());
+            for &(a, b) in frame {
+                writer.f32(a);
+                writer.f32(b);
+            }
+        }
     }
 }
 

@@ -455,7 +455,10 @@ impl Protocol {
                     ColocPairSpec {
                         a: channels[pair.a()].clone(),
                         b: channels[pair.b()].clone(),
-                        thresholds: [result.thresholds().a(), result.thresholds().b()],
+                        thresholds: crate::ColocThresholdSpec::Raw([
+                            result.thresholds().a(),
+                            result.thresholds().b(),
+                        ]),
                     }
                 })
                 .collect::<Vec<_>>();
@@ -559,6 +562,7 @@ impl Protocol {
             stitch: carried.and_then(|protocol| protocol.stitch.clone()),
             region: RegionSpec::of(scene.region, scene.dataset.world_size()),
             render: Some(RenderSpec::of(scene.shading, scene.exposure, scene.clip)),
+            time_pages: carried.is_some_and(|held| held.time_pages),
             channels: specs,
             derived,
             drifts,

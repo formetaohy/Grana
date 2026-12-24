@@ -4,9 +4,7 @@ use crate::{Histogram, Intensity, NoData, Noise, VoxelData, VoxelSemantics};
 
 const DISTINCT_LIMIT: usize = 65536;
 
-const CONSTANCY: f64 = 0.7;
-
-const SPARSITY: f64 = 0.25;
+const CONSTANCY: f64 = 0.85;
 
 const ADJACENCY_FLOOR: u64 = 64;
 
@@ -20,8 +18,6 @@ pub(crate) struct Evidence {
     pairs: u64,
     held: u64,
     held_equal: u64,
-    held_jumps: u64,
-    held_spread: f64,
 }
 
 impl Evidence {
@@ -31,8 +27,6 @@ impl Evidence {
             pairs: 0,
             held: 0,
             held_equal: 0,
-            held_jumps: 0,
-            held_spread: 0.0,
         }
     }
 
@@ -45,12 +39,7 @@ impl Evidence {
             self.pairs += 1;
             if last != 0.0 || value != 0.0 {
                 self.held += 1;
-                let same = last.to_bits() == value.to_bits();
-                self.held_equal += u64::from(same);
-                if !same {
-                    self.held_jumps += 1;
-                    self.held_spread += (value - last).abs();
-                }
+                self.held_equal += u64::from(last.to_bits() == value.to_bits());
             }
         }
         *previous = Some(value);
@@ -61,8 +50,6 @@ impl Evidence {
         self.pairs += other.pairs;
         self.held += other.held;
         self.held_equal += other.held_equal;
-        self.held_jumps += other.held_jumps;
-        self.held_spread += other.held_spread;
     }
 
     pub(crate) fn domain(self, low: f64, high: f64, distinct: u32) -> Option<u32> {
@@ -76,9 +63,7 @@ impl Evidence {
         if span > NAMED_EVERY * distinct || self.held < ADJACENCY_FLOOR {
             return None;
         }
-        let constancy = self.held_equal as f64 >= CONSTANCY * self.held as f64;
-        let sparsity = self.held_spread >= SPARSITY * self.held_jumps.max(1) as f64 * (high - low);
-        (constancy || sparsity).then_some(span)
+        (self.held_equal as f64 >= CONSTANCY * self.held as f64).then_some(span)
     }
 }
 
@@ -350,5 +335,39 @@ fn infer(intensity: Intensity, distinct: u32) -> VoxelSemantics {
         VoxelSemantics::Presence
     } else {
         VoxelSemantics::Scalar
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::VoxelData;
+
+    #[test]
+    fn label_domain_requires_neighbour_constancy() {
+        let noise: Vec<u16> = (0..64 * 64)
+            .map(|i| {
+                (i as u64)
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407)
+            })
+            .map(|v| ((v >> 40) as u16) % 41)
+            .collect();
+        let measured = Statistics::census(&VoxelData::U16(noise), None);
+        assert_eq!(
+            measured.labels(),
+            None,
+            "uniform integer noise is not a label image"
+        );
+
+        let mut labels = Vec::with_capacity(64 * 64);
+        for y in 0..64 {
+            for x in 0..64 {
+                let value = (x / 32) + 2 * (y / 32);
+                labels.push(value as u16);
+            }
+        }
+        let measured = Statistics::census(&VoxelData::U16(labels), None);
+        assert_eq!(measured.labels(), Some(3));
     }
 }

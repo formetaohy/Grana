@@ -172,7 +172,8 @@ fn smooth(values: &[f32], span: usize) -> Vec<f32> {
 
 fn crossing(frequencies: &[f32], values: &[f32]) -> Option<f32> {
     let threshold = Frc::THRESHOLD;
-    for index in 1..values.len().min(frequencies.len()) {
+    let count = values.len().min(frequencies.len());
+    for index in 1..count {
         if values[index - 1] >= threshold && values[index] < threshold {
             let low = f64::from(frequencies[index - 1]);
             let high = f64::from(frequencies[index]);

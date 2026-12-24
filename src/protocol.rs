@@ -50,6 +50,7 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
         "--spacing",
         "pass --spacing 0.2,0.2,1.0",
     )?;
+    let time_pages = arguments.selection.time_pages;
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let source = if arguments.input.starts_with("s3://")
         || arguments.input.starts_with("http://")
@@ -61,7 +62,8 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
     }
     .with_group(group)
     .with_selection(selection)
-    .with_spacing(spacing);
+    .with_spacing(spacing)
+    .with_time_pages(time_pages);
     let image = grana_image::Image::open(&source).map_err(|error| {
         Error::hinted(
             format!("failed to open {}: {error}", arguments.input),
@@ -79,7 +81,8 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
         arguments.channel.as_deref(),
         arguments.secondary.as_deref(),
         scale,
-    )?;
+    )?
+    .with_time_pages(time_pages);
     emit(&protocol, arguments.output)
 }
 
@@ -116,28 +119,41 @@ fn estimate_object_diameter(image: &grana_image::Image, channel: Option<&str>) -
     let ranges = [0..extent.x(), 0..extent.y(), 0..extent.z()];
     let time = pyramid.frame_count() / 2;
     let plane = image
-        .read_region(time, level_index, index, &ranges, image.warp_at(time))
+        .read_region(
+            time,
+            level_index,
+            index,
+            &ranges,
+            &grana_warp::Warp::IDENTITY,
+        )
         .ok()?;
     let spacing = level.spacing();
     grana_protocol::estimate_diameter(&plane, extent.x(), extent.y(), (spacing.x(), spacing.y()))
 }
 
 fn capture(arguments: ProtocolCaptureArgs) -> Result<String, Error> {
+    let time_pages = arguments.selection.time_pages;
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
-    let mut workspace =
-        crate::open::open_selected(&arguments.input, 0, group.as_deref(), &selection).map_err(
-            |fault| {
-                Error::failed(fault.to_string())
-                    .coded(Code::Input)
-                    .with_hint(crate::recovery::fault_hint(
-                        crate::recovery::Command::Project,
-                        &fault,
-                    ))
-            },
-        )?;
+    let mut workspace = crate::open::open_selected(
+        &arguments.input,
+        0,
+        group.as_deref(),
+        &selection,
+        time_pages,
+    )
+    .map_err(|fault| {
+        Error::failed(fault.to_string())
+            .coded(Code::Input)
+            .with_hint(crate::recovery::fault_hint(
+                crate::recovery::Command::Project,
+                &fault,
+            ))
+    })?;
     let protocol = workspace
         .capture_current_protocol()
         .map_err(|fault| Error::failed(fault.to_string()).coded(Code::Input))?;
+    let time_pages = time_pages || protocol.time_pages();
+    let protocol = protocol.with_time_pages(time_pages);
     emit(&protocol, arguments.output)
 }
 

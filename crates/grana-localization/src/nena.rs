@@ -6,11 +6,9 @@ use super::LocalizationSource;
 use super::fit::{PARAMETERS, fit};
 use super::report::NeNa;
 
-const BINS: usize = 1000;
+const BINS: usize = 256;
 
 const MINIMUM_PAIRS: f64 = 100.0;
-
-const FLOOR: f64 = 1.0e-9;
 
 pub(super) fn measure(
     source: &dyn LocalizationSource,
@@ -37,40 +35,48 @@ pub(super) fn measure(
     let area = (1..BINS)
         .map(|bin| 0.5 * (counts[bin] + counts[bin - 1]) * width)
         .sum::<f64>();
-    let peak = counts
-        .iter()
-        .enumerate()
-        .max_by(|left, right| left.1.total_cmp(right.1))
-        .map_or(0.0, |(bin, _)| (bin as f64 + 0.5) * width);
     let reach = f64::from(reach) * 1000.0;
-    let sigma = f64::from(sigma).max(FLOOR);
+    let survey_sigma = f64::from(sigma).max(1.0);
+    let s_lo = (0.25 * survey_sigma).max(2.0 * width);
+    let s_hi = (3.0 * survey_sigma)
+        .min(0.6 * reach)
+        .max(s_lo * 1.5)
+        .min(reach);
+    if s_lo.partial_cmp(&s_hi) != Some(std::cmp::Ordering::Less) {
+        return Ok(Some(None));
+    }
+    let s2_lo = s_hi;
+    let s2_hi = (3.0 * reach).max(2.0 * s2_lo);
+    let area = area.max(1.0);
     let model = |distance: f64, parameters: &[f64; PARAMETERS]| {
-        let [amplitude, scale, short_amplitude, short_center, short_scale] = *parameters;
-        let single = amplitude * distance / (2.0 * scale * scale)
-            * (-(distance * distance) / (4.0 * scale * scale)).exp();
-        let short = short_amplitude / (short_scale * (2.0 * std::f64::consts::PI).sqrt())
-            * (-0.5 * ((distance - short_center) / short_scale).powi(2)).exp();
-        single + short
+        let [a1, s1, a2, s2] = *parameters;
+        let r = distance.max(0.0);
+        let rayleigh =
+            |scale: f64| r / (2.0 * scale * scale) * (-r * r / (4.0 * scale * scale)).exp();
+        a1 * rayleigh(s1) + a2 * rayleigh(s2)
     };
     let starts = [
-        [0.8 * area, sigma, 0.1 * area, 2.0 * sigma, sigma],
         [
-            0.8 * area,
-            peak / 2.0f64.sqrt(),
-            0.1 * area,
-            0.7 * reach,
-            0.3 * reach,
+            0.6 * area,
+            s_lo + 0.3 * (s_hi - s_lo),
+            0.4 * area,
+            0.5 * (s2_lo + s2_hi),
         ],
-        [0.8 * area, sigma, 0.1 * area, 0.5 * reach, sigma],
+        [0.8 * area, 0.5 * (s_lo + s_hi), 0.2 * area, s2_lo * 1.5],
+        [0.4 * area, s_hi * 0.8, 0.6 * area, 0.5 * (s2_lo + s2_hi)],
     ];
-    let Some((parameters, _)) = fit(&bins, &counts, &starts, model) else {
-        return Err("the next-frame neighbour distances do not fit a NeNA model".to_string());
+    let bounds = [
+        (0.0, 2.0 * area),
+        (s_lo, s_hi),
+        (0.0, 2.0 * area),
+        (s2_lo, s2_hi),
+    ];
+    let Some((parameters, _)) = fit(&bins, &counts, &starts, &bounds, model) else {
+        return Ok(Some(None));
     };
     let precision = parameters[1];
-    if !(precision.is_finite() && precision > FLOOR) || precision > reach {
-        return Err(format!(
-            "the next-frame neighbour distances fit the precision {precision:.3} nm"
-        ));
+    if !(precision.is_finite() && precision >= s_lo && precision <= s_hi) {
+        return Ok(Some(None));
     }
     let fitted = bins
         .iter()

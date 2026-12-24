@@ -112,7 +112,7 @@ fn parse_psf_entries(
             if file.is_empty() {
                 return Err(Error::invalid_hint(
                     format!("--psf {channel}= names no file"),
-                    "pass --psf CHANNEL=FILE with a toml psf path",
+                    "pass --psf CHANNEL=FILE with a .toml or PSF image path",
                 ));
             }
             if mapped.insert(channel, PathBuf::from(file)).is_some() {
@@ -134,30 +134,208 @@ fn parse_psf_entries(
 }
 
 fn read_psf(path: &Path) -> Result<(Psf, String), Error> {
+    let is_toml = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"));
     let bytes = std::fs::read(path).map_err(|error| {
         Error::hinted(
             format!(
                 "failed to read the point spread function {}: {error}",
                 path.display()
             ),
-            "pass an existing psf toml file to --psf",
+            "pass an existing psf toml file or psf image volume to --psf",
         )
         .coded(crate::Code::Input)
     })?;
-    let psf = Psf::read_file(path).map_err(|detail| {
+    let digest = hex(&grana_file::sha256_bytes(&bytes));
+    if is_toml {
+        let psf = Psf::read_file(path).map_err(|detail| {
+            Error::hinted(
+                format!(
+                    "failed to read the point spread function {}: {detail}",
+                    path.display()
+                ),
+                "fix the psf toml file; run grana validate on it",
+            )
+            .coded(crate::Code::Input)
+        })?;
+        return Ok((psf, format!("file:{digest}")));
+    }
+    let psf = read_psf_image(path)?;
+    Ok((psf, format!("image:{digest}")))
+}
+
+fn read_psf_image(path: &Path) -> Result<Psf, Error> {
+    let image = grana_image::Image::open_stored_with_cache(
+        &grana_image::Source::file(path.to_path_buf()),
+        None,
+    )
+    .map_err(|error| {
         Error::hinted(
+            format!("failed to open psf image {}: {error}", path.display()),
+            "pass a readable single-channel psf volume or a psf toml file to --psf",
+        )
+        .coded(crate::Code::Input)
+    })?;
+    let pyramid = image.pyramid();
+    if pyramid.channel_count() == 0 || pyramid.level_count() == 0 {
+        return Err(Error::hinted(
+            format!("psf image {} holds no voxels", path.display()),
+            "pass a non-empty psf volume",
+        )
+        .coded(crate::Code::Input));
+    }
+    let extent = pyramid.level(0).extent();
+    let dims = [extent.x(), extent.y(), extent.z()];
+    let ranges = [0..dims[0], 0..dims[1], 0..dims[2]];
+    let data = image
+        .read_region(0, 0, 0, &ranges, &grana_warp::Warp::IDENTITY)
+        .map_err(|error| {
+            Error::hinted(
+                format!("failed to read psf image {}: {error}", path.display()),
+                "pass a readable single-channel psf volume",
+            )
+            .coded(crate::Code::Input)
+        })?;
+    let mut values = (0..data.voxel_count())
+        .map(|i| data.value(i))
+        .collect::<Vec<f32>>();
+    if dims.iter().any(|&d| d < 3) {
+        return Err(Error::hinted(
             format!(
-                "failed to read the point spread function {}: {detail}",
+                "psf image {} measures {}x{}x{}, smaller than 3x3x3",
+                path.display(),
+                dims[0],
+                dims[1],
+                dims[2]
+            ),
+            "pass a three-dimensional psf volume",
+        )
+        .coded(crate::Code::Input));
+    }
+    let (nx, ny, nz) = (dims[0] as usize, dims[1] as usize, dims[2] as usize);
+    let idx = |x: usize, y: usize, z: usize| x + nx * (y + ny * z);
+    let low = values.iter().copied().fold(f32::INFINITY, f32::min);
+    let mut sample = values.clone();
+    let mid = sample.len() / 2;
+    let median = {
+        let (_, held, _) =
+            sample.select_nth_unstable_by(mid, |left: &f32, right: &f32| left.total_cmp(right));
+        *held
+    };
+    let span = median - low;
+    let mut background = low;
+    if span.is_finite() && span > 0.0 {
+        const MODE_BINS: usize = 256;
+        let mut counts = vec![0usize; MODE_BINS];
+        for &value in &values {
+            let scaled = ((value - low) / span) * MODE_BINS as f32;
+            let slot = (scaled.floor() as usize).min(MODE_BINS - 1);
+            counts[slot] += 1;
+        }
+        let best = counts
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, count)| **count)
+            .map_or(0, |(index, _)| index);
+        background = low + (best as f32 + 0.5) * (span / MODE_BINS as f32);
+    }
+    for value in &mut values {
+        let adjusted = *value - background;
+        *value = if adjusted.is_finite() && adjusted > 0.0 {
+            adjusted
+        } else {
+            0.0
+        };
+    }
+    let best = values.iter().copied().fold(0.0f32, f32::max);
+    if best <= 0.0 {
+        return Err(Error::hinted(
+            format!(
+                "psf image {} has no signal above its background mode",
                 path.display()
             ),
-            "fix the psf toml file; run grana validate on it",
+            "pass a psf volume with positive intensity above background",
         )
-        .coded(crate::Code::Input)
-    })?;
-    Ok((
-        psf,
-        format!("file:{}", hex(&grana_file::sha256_bytes(&bytes))),
-    ))
+        .coded(crate::Code::Input));
+    }
+    let smoothed = box_smooth(&box_smooth(&values, dims, 1), dims, 1);
+    let mut peak = [0usize; 3];
+    let mut best_smooth = -1.0f32;
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                let v = smoothed[idx(x, y, z)];
+                if v > best_smooth {
+                    best_smooth = v;
+                    peak = [x, y, z];
+                }
+            }
+        }
+    }
+    let mut centered = vec![0.0f32; values.len()];
+    let center = [nx / 2, ny / 2, nz / 2];
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                let sx = (x + nx - center[0] + peak[0]) % nx;
+                let sy = (y + ny - center[1] + peak[1]) % ny;
+                let sz = (z + nz - center[2] + peak[2]) % nz;
+                centered[idx(x, y, z)] = values[idx(sx, sy, sz)];
+            }
+        }
+    }
+    let total: f32 = centered.iter().sum();
+    let mut half = [0usize; 3];
+    for axis in 0..3 {
+        let n = dims[axis] as usize;
+        let mut profile = vec![0.0f32; n];
+        for z in 0..nz {
+            for y in 0..ny {
+                for x in 0..nx {
+                    let coord = [x, y, z][axis];
+                    profile[coord] += centered[idx(x, y, z)];
+                }
+            }
+        }
+        let max_half = ((n - 1) / 2).min(31);
+        let mut chosen = max_half;
+        let mut mass = profile[center[axis]];
+        for h in 0..=max_half {
+            if h > 0 {
+                mass += profile[center[axis] - h] + profile[center[axis] + h];
+            }
+            if h >= 2 && mass >= total * 0.9995 {
+                chosen = h;
+                break;
+            }
+        }
+        half[axis] = chosen;
+    }
+    let kd = [
+        2 * half[0] as u32 + 1,
+        2 * half[1] as u32 + 1,
+        2 * half[2] as u32 + 1,
+    ];
+    let mut cropped = Vec::with_capacity((kd[0] * kd[1] * kd[2]) as usize);
+    for z in 0..kd[2] as usize {
+        for y in 0..kd[1] as usize {
+            for x in 0..kd[0] as usize {
+                let sx = center[0] + x - half[0];
+                let sy = center[1] + y - half[1];
+                let sz = center[2] + z - half[2];
+                cropped.push(centered[idx(sx, sy, sz)]);
+            }
+        }
+    }
+    let kernel = grana_optics::Kernel::from_values(kd, cropped);
+    let measured = if pyramid.calibration().measured() {
+        grana_optics::MeasuredPsf::new(pyramid.level(0).spacing(), vec![kernel])
+    } else {
+        grana_optics::MeasuredPsf::on_voxel_grid(vec![kernel])
+    };
+    Ok(Psf::measured(measured))
 }
 
 fn assigned_channels(
@@ -289,10 +467,12 @@ fn assigned_channels(
 }
 
 fn short_source(tag: &str) -> String {
-    tag.strip_prefix("file:").map_or_else(
-        || tag.to_string(),
-        |hash| format!("file:{}", &hash[..hash.len().min(16)]),
-    )
+    for prefix in ["file:", "image:"] {
+        if let Some(hash) = tag.strip_prefix(prefix) {
+            return format!("{prefix}{}", &hash[..hash.len().min(16)]);
+        }
+    }
+    tag.to_string()
 }
 
 pub(super) fn resolve(optics: &Optics<'_>, selected: &[u32]) -> Result<(Table, String), Error> {
@@ -423,6 +603,49 @@ pub(super) fn resolve(optics: &Optics<'_>, selected: &[u32]) -> Result<(Table, S
         .collect::<Vec<_>>()
         .join("|");
     Ok((entries, key))
+}
+
+fn box_smooth(values: &[f32], dims: [u32; 3], radius: usize) -> Vec<f32> {
+    let (nx, ny, nz) = (dims[0] as usize, dims[1] as usize, dims[2] as usize);
+    let mut out = vec![0.0f32; values.len()];
+    let mut pass = vec![0.0f32; values.len()];
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                let mut sum = 0.0f32;
+                for dx in 0..=(2 * radius) {
+                    let xx = (x + dx).saturating_sub(radius).min(nx - 1);
+                    sum += values[xx + nx * (y + ny * z)];
+                }
+                pass[x + nx * (y + ny * z)] = sum;
+            }
+        }
+    }
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                let mut sum = 0.0f32;
+                for dy in 0..=(2 * radius) {
+                    let yy = (y + dy).saturating_sub(radius).min(ny - 1);
+                    sum += pass[x + nx * (yy + ny * z)];
+                }
+                out[x + nx * (y + ny * z)] = sum;
+            }
+        }
+    }
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                let mut sum = 0.0f32;
+                for dz in 0..=(2 * radius) {
+                    let zz = (z + dz).saturating_sub(radius).min(nz - 1);
+                    sum += out[x + nx * (y + ny * zz)];
+                }
+                pass[x + nx * (y + ny * z)] = sum;
+            }
+        }
+    }
+    pass
 }
 
 #[cfg(test)]

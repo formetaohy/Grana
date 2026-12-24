@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use grana_core::{
     Census, ChannelInfo, Extent, Illumination, Intensity, Level, Measured, Pyramid, Statistics,
-    VoxelData, VoxelFormat, VoxelSemantics, name_of, tint_of,
+    VoxelData, VoxelFormat, VoxelSemantics, name_of, tint_for_name, tint_of,
 };
 
 use crate::czi::Error;
@@ -231,6 +231,7 @@ impl Image {
                 source
                     .and_then(|channel| channel.tint)
                     .or_else(|| display.and_then(|display| display.tint))
+                    .or_else(|| tint_for_name(&name))
                     .unwrap_or_else(|| tint_of(position as u32))
             });
             let illumination = source.and_then(|channel| {

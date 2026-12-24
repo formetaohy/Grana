@@ -11,6 +11,7 @@ pub enum Source {
         group: Option<String>,
         selection: Selection,
         spacing: Option<Spacing>,
+        time_pages: bool,
     },
     Remote {
         url: String,
@@ -29,6 +30,7 @@ impl Source {
             group: None,
             selection: Selection::new(),
             spacing: None,
+            time_pages: false,
         }
     }
 
@@ -39,6 +41,7 @@ impl Source {
             group: None,
             selection: Selection::new(),
             spacing: None,
+            time_pages: false,
         }
     }
 
@@ -49,6 +52,7 @@ impl Source {
             group: Some(group),
             selection: Selection::new(),
             spacing: None,
+            time_pages: false,
         }
     }
 
@@ -99,6 +103,23 @@ impl Source {
             } => *held = selection,
         }
         self
+    }
+
+    pub fn with_time_pages(mut self, time_pages: bool) -> Self {
+        if let Self::File {
+            time_pages: held, ..
+        } = &mut self
+        {
+            *held = time_pages;
+        }
+        self
+    }
+
+    pub fn time_pages(&self) -> bool {
+        match self {
+            Self::File { time_pages, .. } => *time_pages,
+            Self::Remote { .. } => false,
+        }
     }
 
     pub fn with_spacing(mut self, spacing: Option<Spacing>) -> Self {

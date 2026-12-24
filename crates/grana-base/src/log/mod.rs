@@ -90,14 +90,15 @@ fn directory() -> PathBuf {
 fn file_name(offset: UtcOffset) -> String {
     let now = OffsetDateTime::now_utc().to_offset(offset);
     format!(
-        "{PREFIX}.{:04}-{:02}-{:02}-{:02}-{:02}-{:02}-{:03}.{SUFFIX}",
+        "{PREFIX}.{:04}-{:02}-{:02}-{:02}-{:02}-{:02}-{:03}-{}.{SUFFIX}",
         now.year(),
         u8::from(now.month()),
         now.day(),
         now.hour(),
         now.minute(),
         now.second(),
-        now.millisecond()
+        now.millisecond(),
+        std::process::id()
     )
 }
 
@@ -122,34 +123,24 @@ fn open(directory: &Path, path: &Path) -> Option<File> {
 }
 
 fn prune(directory: &Path, current: &Path) {
-    loop {
-        let mut names = log_names(directory);
-        if names.len() <= LIMIT {
-            return;
+    let mut names = log_names(directory);
+    if names.len() <= LIMIT {
+        return;
+    }
+    names.sort();
+    let mut excess = names.len() - LIMIT;
+    for name in names {
+        if excess == 0 {
+            break;
         }
-        names.sort();
-        let mut excess = names.len() - LIMIT;
-        for name in names {
-            if excess == 0 {
-                break;
-            }
-            let path = directory.join(&name);
-            if path == current {
-                continue;
-            }
-            match fs::remove_file(&path) {
-                Ok(()) => excess -= 1,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => excess -= 1,
-                Err(error) => {
-                    eprintln!(
-                        "grana: failed to remove the old log file {}: {error}",
-                        path.display()
-                    );
-                }
-            }
+        let path = directory.join(&name);
+        if path == current {
+            continue;
         }
-        if excess > 0 {
-            return;
+        match fs::remove_file(&path) {
+            Ok(()) => excess -= 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => excess -= 1,
+            Err(_) => {}
         }
     }
 }

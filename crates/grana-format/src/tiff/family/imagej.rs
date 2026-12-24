@@ -256,13 +256,54 @@ impl TiffDataset {
         let pages = self.main().ifds.len();
         let l = PageLayout::from_ifd(page0, order)?;
         let pt = l.pixel_type()?;
-        let stack = ImageJStack::of(ij, &l, pages);
+        let mut stack = ImageJStack::of(ij, &l, pages);
+        let mm = match (
+            page0.uints(tags::IMAGEJ_META_COUNTS),
+            page0.bytes(tags::IMAGEJ_META),
+        ) {
+            (Some(counts), Some(data)) => {
+                let big = order == crate::tiff::family::container::ByteOrder::Big;
+                let header_len = counts.first().copied().unwrap_or(0) as usize;
+                if header_len <= data.len() {
+                    crate::tiff::imagej::mm_from_binary(
+                        &counts,
+                        &data[..header_len],
+                        big,
+                        |pos, len| {
+                            let start = usize::try_from(pos).ok()?;
+                            data.get(start..start.checked_add(len)?).map(<[u8]>::to_vec)
+                        },
+                    )
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(mm) = &mm
+            && !stack.sample_channels
+            && (mm.slices.is_some() || mm.channels.is_some())
+        {
+            let z = mm.slices.unwrap_or(stack.size_z).max(1);
+            let c = mm.channels.unwrap_or(stack.size_c).max(1);
+            let per = u64::from(z) * u64::from(c);
+            if (pages as u64).is_multiple_of(per) && pages as u64 >= per {
+                stack.size_z = z;
+                stack.size_c = c;
+                stack.size_t = (pages as u64 / per) as u32;
+            }
+        }
         let mut info = ImageInfo::new(0, l.width, l.height, pt);
         info.size_c = stack.size_c;
         info.size_z = stack.size_z;
         info.size_t = stack.size_t;
         info.samples_per_pixel = stack.samples_per_pixel;
         imagej_metadata(&mut info, ij, page0);
+        if info.physical_size.z.is_none()
+            && let Some(mm) = &mm
+        {
+            info.physical_size.z = mm.z_step_um.map(f64::from);
+        }
         let n_planes = u64::from(info.size_c)
             .saturating_mul(u64::from(info.size_z))
             .saturating_mul(u64::from(info.size_t));

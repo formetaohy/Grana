@@ -303,7 +303,7 @@ impl Protocol {
                         pairs: vec![ColocPairSpec {
                             a: primary,
                             b: second,
-                            thresholds: [0.5, 0.5],
+                            thresholds: crate::ColocThresholdSpec::costes(),
                         }],
                         mask: None,
                     })
@@ -320,6 +320,7 @@ impl Protocol {
             stitch: None,
             region: None,
             render: None,
+            time_pages: false,
             channels: channel_specs,
             derived: Vec::new(),
             drifts: Vec::new(),

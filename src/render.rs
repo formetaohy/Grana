@@ -27,6 +27,7 @@ pub(crate) struct Request {
     pub filter: crate::plate::PlateFilter,
     pub group: Option<String>,
     pub selection: Selection,
+    pub time_pages: bool,
     pub spacing: Option<Spacing>,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -135,6 +136,7 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         gpu: Some(budget.unwrap_or(grana_render::DEFAULT_BUDGET)),
         memory,
     };
+    let time_pages = arguments.selection.time_pages;
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let spacing = crate::resources::spacing(
         arguments.spacing.as_deref(),
@@ -152,6 +154,7 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         filter,
         group,
         selection,
+        time_pages,
         spacing,
         width: arguments.width,
         height: arguments.height,
@@ -331,6 +334,7 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
         request.group.as_deref(),
         &request.selection,
         request.spacing,
+        request.time_pages,
         &cancel,
     )?;
     let opened = opening.elapsed();

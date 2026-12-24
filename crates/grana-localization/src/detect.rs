@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::f64::consts::PI;
 
 use grana_core::Level;
@@ -7,16 +6,17 @@ use rayon::prelude::*;
 
 const SMOOTH_LIMIT: usize = 12;
 const MINIMUM_SMOOTH_SIGMA: f32 = 0.5;
-const REACH_FACTOR: f32 = 2.5;
-const REACH_LIMIT: usize = 8;
+const REACH_FACTOR: f32 = 2.0;
+const SIGMA_MIN_RATIO: f64 = 0.5;
+const SIGMA_MAX_RATIO: f64 = 1.6;
+const MERGE_PX: f64 = 0.8;
+const MIN_SEP_PX: f64 = 1.2;
+const REACH_LIMIT: usize = 12;
 const MINIMUM_SIGMA: f64 = 0.2;
-const SIGMA_FACTOR: f64 = 4.0;
-const MINIMUM_SIGMA_LIMIT: f64 = 4.0;
 const CENTER_MOVE: f64 = 1.5;
 const ITERATIONS: usize = 40;
 const ATTEMPTS: usize = 8;
 const SAMPLE_LIMIT: usize = 1 << 18;
-const MERGE_FRACTION: f32 = 0.75;
 const PARAMETER_LIMIT: f64 = 1.0e30;
 
 #[derive(Clone, Copy)]
@@ -31,6 +31,41 @@ struct Sample {
     y: f64,
     z: f64,
     value: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Fit {
+    spot: Spot,
+    cx: f64,
+    cy: f64,
+    sx: f64,
+    sy: f64,
+    cz: f64,
+    amplitude: f64,
+}
+
+impl Fit {
+    fn subtract_from(&self, values: &mut [f32], dims: [usize; 3]) {
+        let [nx, ny, nz] = dims;
+        let radius = 5i64;
+        let x0 = (self.cx.floor() as i64 - radius).max(0) as usize;
+        let x1 = ((self.cx.ceil() as i64 + radius) as usize).min(nx - 1);
+        let y0 = (self.cy.floor() as i64 - radius).max(0) as usize;
+        let y1 = ((self.cy.ceil() as i64 + radius) as usize).min(ny - 1);
+        for z in 0..nz.min(1) {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let dx = x as f64 - self.cx;
+                    let dy = y as f64 - self.cy;
+                    let model = self.amplitude
+                        * (-0.5 * (dx * dx / (self.sx * self.sx) + dy * dy / (self.sy * self.sy)))
+                            .exp();
+                    let slot = x + nx * (y + ny * z);
+                    values[slot] = (f64::from(values[slot]) - model) as f32;
+                }
+            }
+        }
+    }
 }
 
 struct Spatial {
@@ -60,29 +95,64 @@ pub fn detect_frame(level: Level, values: &[f32], params: LocalizationParams) ->
     let (background, noise) = statistics(values);
     let volume = dims[2] > 1;
     let spatial = Spatial::new(dims, spacing, params, volume);
-    let smoothed = spatial.smooth(values, background as f32, dims);
-    let threshold = background + f64::from(params.contrast()) * noise / spatial.gain;
-    let candidates = spatial.candidates(&smoothed, dims, threshold);
-    if candidates.is_empty() {
-        return Vec::new();
-    }
-    let seeds = spatial.sigma;
-    let fitted = candidates
-        .par_iter()
-        .map(|candidate| {
-            let samples = spatial.samples(values, dims, *candidate);
-            if samples.len() < if spatial.volume { 27 } else { 9 } {
-                return None;
-            }
-            if spatial.volume {
-                fit_volume(level, &samples, *candidate, seeds, spacing)
-            } else {
-                fit_plane(level, &samples, *candidate, seeds, spacing)
-            }
-        })
+    let contrast = f64::from(params.contrast());
+    let threshold = background + contrast * noise * spatial.gain;
+    let mut first = fit_pass(level, &spatial, values, dims, background, threshold);
+    merge_fits(&mut first, volume);
+    if !volume && !first.is_empty() {
+        let mut residual = values.to_vec();
+        for f in &first {
+            f.subtract_from(&mut residual, dims);
+        }
+        let r_bg = {
+            let mut v: Vec<f32> = residual.iter().step_by(4).copied().collect();
+            v.sort_by(f32::total_cmp);
+            f64::from(v[v.len() / 2])
+        };
+        let mut second = fit_pass(
+            level,
+            &spatial,
+            &residual,
+            dims,
+            r_bg,
+            r_bg + contrast * noise * spatial.gain,
+        )
+        .into_iter()
+        .filter(|f| f.amplitude >= contrast * noise)
         .collect::<Vec<_>>();
-    let mut spots = fitted.into_iter().flatten().collect::<Vec<_>>();
-    spatial.merge(level, &mut spots);
+        let min_sep = MIN_SEP_PX;
+        let mut buckets = std::collections::HashMap::<(i64, i64), Vec<(f64, f64)>>::new();
+        for h in &first {
+            buckets
+                .entry((
+                    (h.cx / min_sep).floor() as i64,
+                    (h.cy / min_sep).floor() as i64,
+                ))
+                .or_default()
+                .push((h.cx, h.cy));
+        }
+        second.retain(|f| {
+            let kx = (f.cx / min_sep).floor() as i64;
+            let ky = (f.cy / min_sep).floor() as i64;
+            let mut near = false;
+            'outer: for ox in -1..=1 {
+                for oy in -1..=1 {
+                    if let Some(list) = buckets.get(&(kx + ox, ky + oy))
+                        && list.iter().any(|(hx, hy)| {
+                            (hx - f.cx).abs() < min_sep && (hy - f.cy).abs() < min_sep
+                        })
+                    {
+                        near = true;
+                        break 'outer;
+                    }
+                }
+            }
+            !near
+        });
+        first.extend(second);
+        merge_fits(&mut first, volume);
+    }
+    let mut spots = first.into_iter().map(|f| f.spot).collect::<Vec<Spot>>();
     spots.sort_by(|left, right| {
         let a = left.center();
         let b = right.center();
@@ -297,7 +367,7 @@ impl Spatial {
                     if x < 0 || x >= nx as i64 {
                         continue;
                     }
-                    let value = values[x as usize + nx * (y as usize + ny * z as usize)];
+                    let value = f64::from(values[x as usize + nx * (y as usize + ny * z as usize)]);
                     if !value.is_finite() {
                         continue;
                     }
@@ -305,49 +375,66 @@ impl Spatial {
                         x: dx as f64,
                         y: dy as f64,
                         z: dz as f64,
-                        value: f64::from(value),
+                        value,
                     });
                 }
             }
         }
         out
     }
+}
 
-    fn merge(&self, level: Level, spots: &mut Vec<Spot>) {
-        if spots.len() < 2 {
-            return;
-        }
-        spots.sort_by(|left, right| {
-            right.quality().total_cmp(&left.quality()).then_with(|| {
-                let a = left.center();
-                let b = right.center();
-                a[0].total_cmp(&b[0])
-                    .then(a[1].total_cmp(&b[1]))
-                    .then(a[2].total_cmp(&b[2]))
-            })
-        });
-        let spacing = level.voxel();
-        let merge = MERGE_FRACTION * spacing[0].min(spacing[1]);
-        let cell = merge.max(f32::MIN_POSITIVE);
-        let mut grid = HashMap::<[i32; 3], Vec<usize>>::new();
-        let mut kept: Vec<Spot> = Vec::with_capacity(spots.len());
-        for spot in spots.iter() {
-            let center = spot.center();
-            let key = [
-                (center[0] / cell).floor() as i32,
-                (center[1] / cell).floor() as i32,
-                (center[2] / cell).floor() as i32,
-            ];
-            let mut close = false;
-            'search: for dz in -1..=1 {
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        let Some(held) = grid.get(&[key[0] + dx, key[1] + dy, key[2] + dz]) else {
-                            continue;
-                        };
-                        for index in held {
-                            let other = kept[*index].center();
-                            if (0..3).all(|axis| (other[axis] - center[axis]).abs() < merge) {
+fn fit_pass(
+    level: Level,
+    spatial: &Spatial,
+    data: &[f32],
+    dims: [usize; 3],
+    background: f64,
+    threshold: f64,
+) -> Vec<Fit> {
+    let smoothed = spatial.smooth(data, background as f32, dims);
+    let candidates = spatial.candidates(&smoothed, dims, threshold);
+    let seeds = spatial.sigma;
+    let spacing = level.voxel();
+    candidates
+        .par_iter()
+        .filter_map(|candidate| {
+            let samples = spatial.samples(data, dims, *candidate);
+            if samples.len() < 9 {
+                return None;
+            }
+            if spatial.volume {
+                fit_volume(level, &samples, *candidate, seeds, spacing)
+            } else {
+                fit_plane(level, &samples, *candidate, seeds, spacing)
+            }
+        })
+        .collect()
+}
+
+fn merge_fits(fits: &mut Vec<Fit>, volume: bool) {
+    fits.sort_by(|left, right| right.spot.quality().total_cmp(&left.spot.quality()));
+    let cell = MERGE_PX;
+    let mut buckets = std::collections::HashMap::<(i64, i64, i64), Vec<usize>>::new();
+    let mut positions: Vec<(f64, f64, f64)> = Vec::with_capacity(fits.len());
+    let mut kept: Vec<Fit> = Vec::with_capacity(fits.len());
+    for fit in fits.drain(..) {
+        let key = (
+            (fit.cx / cell).floor() as i64,
+            (fit.cy / cell).floor() as i64,
+            (fit.cz / cell).floor() as i64,
+        );
+        let mut close = false;
+        'search: for ox in -1..=1 {
+            for oy in -1..=1 {
+                for oz in if volume { -1..=1 } else { 0..=0 } {
+                    if let Some(indices) = buckets.get(&(key.0 + ox, key.1 + oy, key.2 + oz)) {
+                        for &index in indices {
+                            let (cx, cy, cz) = positions[index];
+                            if (cx - fit.cx).abs() < cell
+                                && (cy - fit.cy).abs() < cell
+                                && (!volume || (cz - fit.cz).abs() < cell)
+                            {
                                 close = true;
                                 break 'search;
                             }
@@ -355,14 +442,15 @@ impl Spatial {
                     }
                 }
             }
-            if close {
-                continue;
-            }
-            grid.entry(key).or_default().push(kept.len());
-            kept.push(*spot);
         }
-        *spots = kept;
+        if !close {
+            let index = positions.len();
+            positions.push((fit.cx, fit.cy, fit.cz));
+            buckets.entry(key).or_default().push(index);
+            kept.push(fit);
+        }
     }
+    *fits = kept;
 }
 
 fn kernel_of(sigma: f32) -> Vec<f32> {
@@ -417,12 +505,18 @@ fn sample_maximum(samples: &[Sample]) -> f64 {
         .fold(f64::NEG_INFINITY, f64::max)
 }
 
-fn precision_variance(sx: f64, sy: f64, photons: f64, background: f64, pixel: [f64; 2]) -> f64 {
-    let area = pixel[0] * pixel[1];
-    let physical = sx * sy * area;
-    let model = physical + area / 12.0;
-    let noise = 16.0 / 9.0 + 8.0 * PI * physical * background / (photons * area);
-    model / photons * noise
+fn position_error<const P: usize>(normal: [[f64; P]; P], rss: f64, n: usize) -> [f64; 3] {
+    let dof = n.saturating_sub(P).max(1) as f64;
+    let scale = (rss.max(1.0e-6) / dof).max(0.0);
+    let mut out = [0.0f64; 3];
+    for axis in 0..3 {
+        let mut unit = [0.0f64; P];
+        unit[axis] = 1.0;
+        out[axis] = solve::<P>(normal, unit)
+            .map_or(0.0, |col| col[axis].max(0.0) * scale)
+            .sqrt();
+    }
+    out
 }
 
 fn fit_plane(
@@ -431,17 +525,18 @@ fn fit_plane(
     candidate: Candidate,
     seeds: [f64; 3],
     spacing: [f32; 3],
-) -> Option<Spot> {
+) -> Option<Fit> {
     let background = sample_median(samples);
     let amplitude = (sample_maximum(samples) - background).max(1.0e-6);
-    let sx_max = (seeds[0] * SIGMA_FACTOR).max(MINIMUM_SIGMA_LIMIT);
-    let sy_max = (seeds[1] * SIGMA_FACTOR).max(MINIMUM_SIGMA_LIMIT);
+    let sigma_min = (seeds[0].min(seeds[1]) * SIGMA_MIN_RATIO).max(MINIMUM_SIGMA);
+    let sx_max = (seeds[0] * SIGMA_MAX_RATIO).max(4.0);
+    let sy_max = (seeds[1] * SIGMA_MAX_RATIO).max(4.0);
     let start = [0.0, 0.0, seeds[0], seeds[1], amplitude, background];
     let low = [
         -CENTER_MOVE,
         -CENTER_MOVE,
-        MINIMUM_SIGMA,
-        MINIMUM_SIGMA,
+        sigma_min,
+        sigma_min,
         0.0,
         -PARAMETER_LIMIT,
     ];
@@ -458,26 +553,25 @@ fn fit_plane(
         let dy = sample.y - p[1];
         let sx = p[2];
         let sy = p[3];
-        let exponent = -0.5 * (dx * dx / (sx * sx) + dy * dy / (sy * sy));
-        let envelope = exponent.exp();
-        let amplitude = p[4] * envelope;
+        let envelope = (-0.5 * (dx * dx / (sx * sx) + dy * dy / (sy * sy))).exp();
+        let a = p[4] * envelope;
         (
-            amplitude + p[5],
+            a + p[5],
             [
-                amplitude * dx / (sx * sx),
-                amplitude * dy / (sy * sy),
-                amplitude * dx * dx / (sx * sx * sx),
-                amplitude * dy * dy / (sy * sy * sy),
+                a * dx / (sx * sx),
+                a * dy / (sy * sy),
+                a * dx * dx / (sx * sx * sx),
+                a * dy * dy / (sy * sy * sy),
                 envelope,
                 1.0,
             ],
         )
     };
-    let (parameters, _) = optimize(samples, start, low, high, model)?;
-    let [dx, dy, sx, sy, amplitude, background] = parameters;
+    let (parameters, rss, normal) = optimize(samples, start, low, high, model)?;
+    let [dx, dy, sx, sy, amplitude, _] = parameters;
     if amplitude <= 0.0
-        || !(MINIMUM_SIGMA..=sx_max).contains(&sx)
-        || !(MINIMUM_SIGMA..=sy_max).contains(&sy)
+        || !(sigma_min..=sx_max).contains(&sx)
+        || !(sigma_min..=sy_max).contains(&sy)
     {
         return None;
     }
@@ -485,13 +579,10 @@ fn fit_plane(
     if !(photons.is_finite() && photons > 0.0) {
         return None;
     }
-    let pixel = [f64::from(spacing[0]), f64::from(spacing[1])];
-    let variance = precision_variance(sx, sy, photons, background.max(0.0), pixel);
-    if !(variance.is_finite() && variance > 0.0) {
-        return None;
-    }
-    let precision = variance.sqrt() as f32;
-    if !(precision.is_finite() && precision > 0.0) {
+    let errors = position_error::<6>(normal, rss, samples.len());
+    let ex_um = (errors[0] * f64::from(spacing[0])) as f32;
+    let ey_um = (errors[1] * f64::from(spacing[1])) as f32;
+    if !(ex_um.is_finite() && ex_um > 0.0 && ey_um.is_finite() && ey_um > 0.0) {
         return None;
     }
     let center = level.voxel_center([
@@ -499,11 +590,15 @@ fn fit_plane(
         candidate.at[1] as f32 + dy as f32,
         candidate.at[2] as f32,
     ]);
-    Some(Spot::gaussian(
-        center,
-        [precision, precision, precision],
-        photons as f32,
-    ))
+    Some(Fit {
+        spot: Spot::gaussian(center, [ex_um, ey_um, ex_um], photons as f32),
+        cx: candidate.at[0] as f64 + dx,
+        cy: candidate.at[1] as f64 + dy,
+        sx,
+        sy,
+        cz: candidate.at[2] as f64,
+        amplitude,
+    })
 }
 
 fn fit_volume(
@@ -512,12 +607,13 @@ fn fit_volume(
     candidate: Candidate,
     seeds: [f64; 3],
     spacing: [f32; 3],
-) -> Option<Spot> {
+) -> Option<Fit> {
     let background = sample_median(samples);
     let amplitude = (sample_maximum(samples) - background).max(1.0e-6);
-    let sx_max = (seeds[0] * SIGMA_FACTOR).max(MINIMUM_SIGMA_LIMIT);
-    let sy_max = (seeds[1] * SIGMA_FACTOR).max(MINIMUM_SIGMA_LIMIT);
-    let sz_max = (seeds[2] * SIGMA_FACTOR).max(MINIMUM_SIGMA_LIMIT);
+    let sigma_min = (seeds[0].min(seeds[1]).min(seeds[2]) * 0.5).max(MINIMUM_SIGMA);
+    let sx_max = (seeds[0] * 2.5).max(4.0);
+    let sy_max = (seeds[1] * 2.5).max(4.0);
+    let sz_max = (seeds[2] * 2.5).max(4.0);
     let start = [
         0.0, 0.0, 0.0, seeds[0], seeds[1], seeds[2], amplitude, background,
     ];
@@ -525,9 +621,9 @@ fn fit_volume(
         -CENTER_MOVE,
         -CENTER_MOVE,
         -CENTER_MOVE,
-        MINIMUM_SIGMA,
-        MINIMUM_SIGMA,
-        MINIMUM_SIGMA,
+        sigma_min,
+        sigma_min,
+        sigma_min,
         0.0,
         -PARAMETER_LIMIT,
     ];
@@ -548,29 +644,29 @@ fn fit_volume(
         let sx = p[3];
         let sy = p[4];
         let sz = p[5];
-        let exponent = -0.5 * (dx * dx / (sx * sx) + dy * dy / (sy * sy) + dz * dz / (sz * sz));
-        let envelope = exponent.exp();
-        let amplitude = p[6] * envelope;
+        let envelope =
+            (-0.5 * (dx * dx / (sx * sx) + dy * dy / (sy * sy) + dz * dz / (sz * sz))).exp();
+        let a = p[6] * envelope;
         (
-            amplitude + p[7],
+            a + p[7],
             [
-                amplitude * dx / (sx * sx),
-                amplitude * dy / (sy * sy),
-                amplitude * dz / (sz * sz),
-                amplitude * dx * dx / (sx * sx * sx),
-                amplitude * dy * dy / (sy * sy * sy),
-                amplitude * dz * dz / (sz * sz * sz),
+                a * dx / (sx * sx),
+                a * dy / (sy * sy),
+                a * dz / (sz * sz),
+                a * dx * dx / (sx * sx * sx),
+                a * dy * dy / (sy * sy * sy),
+                a * dz * dz / (sz * sz * sz),
                 envelope,
                 1.0,
             ],
         )
     };
-    let (parameters, _) = optimize(samples, start, low, high, model)?;
-    let [dx, dy, dz, sx, sy, sz, amplitude, background] = parameters;
+    let (parameters, rss, normal) = optimize(samples, start, low, high, model)?;
+    let [dx, dy, dz, sx, sy, sz, amplitude, _] = parameters;
     if amplitude <= 0.0
-        || !(MINIMUM_SIGMA..=sx_max).contains(&sx)
-        || !(MINIMUM_SIGMA..=sy_max).contains(&sy)
-        || !(MINIMUM_SIGMA..=sz_max).contains(&sz)
+        || !(sigma_min..=sx_max).contains(&sx)
+        || !(sigma_min..=sy_max).contains(&sy)
+        || !(sigma_min..=sz_max).contains(&sz)
     {
         return None;
     }
@@ -578,17 +674,17 @@ fn fit_volume(
     if !(photons.is_finite() && photons > 0.0) {
         return None;
     }
-    let pixel = [f64::from(spacing[0]), f64::from(spacing[1])];
-    let variance = precision_variance(sx, sy, photons, background.max(0.0), pixel);
-    let axis = f64::from(spacing[2]);
-    let axial = (sz * axis) * (sz * axis) + axis * axis / 12.0;
-    let variance_z = axial / photons * 16.0 / 9.0;
-    if !(variance.is_finite() && variance > 0.0 && variance_z.is_finite() && variance_z > 0.0) {
-        return None;
-    }
-    let precision = variance.sqrt() as f32;
-    let precision_z = variance_z.sqrt() as f32;
-    if !(precision.is_finite() && precision > 0.0 && precision_z.is_finite() && precision_z > 0.0) {
+    let errors = position_error::<8>(normal, rss, samples.len());
+    let ex_um = (errors[0] * f64::from(spacing[0])) as f32;
+    let ey_um = (errors[1] * f64::from(spacing[1])) as f32;
+    let ez_um = (errors[2] * f64::from(spacing[2])) as f32;
+    if !(ex_um.is_finite()
+        && ex_um > 0.0
+        && ey_um.is_finite()
+        && ey_um > 0.0
+        && ez_um.is_finite()
+        && ez_um > 0.0)
+    {
         return None;
     }
     let center = level.voxel_center([
@@ -596,11 +692,15 @@ fn fit_volume(
         candidate.at[1] as f32 + dy as f32,
         candidate.at[2] as f32 + dz as f32,
     ]);
-    Some(Spot::gaussian(
-        center,
-        [precision, precision, precision_z],
-        photons as f32,
-    ))
+    Some(Fit {
+        spot: Spot::gaussian(center, [ex_um, ey_um, ez_um], photons as f32),
+        cx: candidate.at[0] as f64 + dx,
+        cy: candidate.at[1] as f64 + dy,
+        sx,
+        sy,
+        cz: candidate.at[2] as f64 + dz,
+        amplitude,
+    })
 }
 
 fn optimize<const P: usize>(
@@ -609,7 +709,7 @@ fn optimize<const P: usize>(
     low: [f64; P],
     high: [f64; P],
     model: impl Fn(&Sample, &[f64; P]) -> (f64, [f64; P]),
-) -> Option<([f64; P], f64)> {
+) -> Option<([f64; P], f64, [[f64; P]; P])> {
     let mut parameters = [0.0f64; P];
     for index in 0..P {
         parameters[index] = start[index].clamp(low[index], high[index]);
@@ -676,7 +776,16 @@ fn optimize<const P: usize>(
             break;
         }
     }
-    Some((parameters, current))
+    let mut normal = [[0.0f64; P]; P];
+    for sample in samples {
+        let (_, jacobian) = model(sample, &parameters);
+        for row in 0..P {
+            for column in 0..P {
+                normal[row][column] += jacobian[row] * jacobian[column];
+            }
+        }
+    }
+    Some((parameters, current, normal))
 }
 
 fn solve<const P: usize>(mut matrix: [[f64; P]; P], mut right: [f64; P]) -> Option<[f64; P]> {

@@ -537,15 +537,7 @@ impl Protocol {
                         "a colocalization pair names two channels".to_string(),
                     ));
                 }
-                if pair
-                    .thresholds
-                    .iter()
-                    .any(|value| !(0.0..=1.0).contains(value))
-                {
-                    return Err(ProtocolError::Invalid(
-                        "a colocalization threshold is a unit fraction".to_string(),
-                    ));
-                }
+                pair.thresholds.checked()?;
                 let key = (&pair.a, &pair.b);
                 if pairs.contains(&key) {
                     return Err(ProtocolError::Invalid(format!(

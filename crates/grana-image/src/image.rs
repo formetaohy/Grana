@@ -52,8 +52,9 @@ impl Image {
                 series,
                 group,
                 selection,
+                time_pages,
                 ..
-            } => Reader::open_file(path, *series, group.as_deref(), selection)?,
+            } => Reader::open_file(path, *series, group.as_deref(), selection, *time_pages)?,
             Source::Remote {
                 url,
                 series,

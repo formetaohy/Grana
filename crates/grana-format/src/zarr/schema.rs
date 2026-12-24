@@ -235,7 +235,7 @@ pub(crate) fn multiscales(
             "input": { "name": INTRINSIC },
             "output": { "name": DISPLAY },
             "transformations": [
-                { "type": "projectAxis", "droppedInputs": dropped, "createdOutputs": [] },
+                { "type": "projectAxis", "droppedInputs": dropped },
                 spatial_transform(matrix, spatial),
             ],
         }],

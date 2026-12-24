@@ -326,6 +326,75 @@ impl Directory {
         Ok(values)
     }
 
+    pub(crate) fn byte_prefix(
+        &self,
+        store: &Store,
+        tag: u16,
+        max_bytes: usize,
+        path: &Path,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let Some(entry) = self.entry(tag) else {
+            return Ok(None);
+        };
+        let size = width(entry.kind)
+            .and_then(|width| width.checked_mul(entry.count as usize))
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
+                    path,
+                    format!("the TIFF tag {} has an unknown width", tag),
+                )
+            })?;
+        let inline = if self.big { 8 } else { 4 };
+        if size <= inline {
+            return Ok(Some(entry.field[..size].to_vec()));
+        }
+        let offset = if self.big {
+            u64_at(&entry.field, self.big_endian)
+        } else {
+            u64::from(u32_at(&entry.field, self.big_endian))
+        };
+        let want = size.min(max_bytes);
+        store.read(offset, want).map(Some)
+    }
+
+    pub(crate) fn byte_range(
+        &self,
+        store: &Store,
+        tag: u16,
+        skip: u64,
+        want: usize,
+        path: &Path,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let Some(entry) = self.entry(tag) else {
+            return Ok(None);
+        };
+        let size = width(entry.kind)
+            .and_then(|width| width.checked_mul(entry.count as usize))
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
+                    path,
+                    format!("the TIFF tag {} has an unknown width", tag),
+                )
+            })?;
+        let start = usize::try_from(skip).unwrap_or(usize::MAX);
+        if start >= size {
+            return Ok(None);
+        }
+        let len = (size - start).min(want);
+        let inline = if self.big { 8 } else { 4 };
+        if size <= inline {
+            return Ok(Some(entry.field[start..start + len].to_vec()));
+        }
+        let offset = if self.big {
+            u64_at(&entry.field, self.big_endian)
+        } else {
+            u64::from(u32_at(&entry.field, self.big_endian))
+        };
+        store.read(offset + start as u64, len).map(Some)
+    }
+
     pub(crate) fn bytes(
         &self,
         store: &Store,

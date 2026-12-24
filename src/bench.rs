@@ -329,6 +329,7 @@ fn render_report(
                 filter: filter.clone(),
                 group: None,
                 selection: grana_image::Selection::new(),
+                time_pages: false,
                 spacing: None,
                 width: Some(arguments.width),
                 height: Some(arguments.height),
@@ -529,6 +530,7 @@ fn analyze_report(
         };
         let started = Instant::now();
         let running = Batch::start(Plan {
+            time_pages: arguments.selection.time_pages || protocol.time_pages(),
             protocol: protocol.clone(),
             datasets: datasets.clone(),
             output: scratch.path().to_path_buf(),
@@ -827,6 +829,7 @@ fn stitch_report(
                 filter: crate::plate::PlateFilter::default(),
                 group: None,
                 selection: grana_image::Selection::new(),
+                time_pages: false,
                 spacing: None,
                 width: Some(128),
                 height: Some(128),
@@ -1002,6 +1005,7 @@ fn analyze_scenario(
         repeats: scenario.repeats,
         output: None,
         selection: crate::command::SelectionArgs {
+            time_pages: false,
             group: scenario.group.clone(),
             select: scenario.select.clone(),
         },
@@ -1737,7 +1741,13 @@ fn deconvolve_scenario(scenario: &DeconvolveScenario, base: &Path) -> Result<Ben
         command.arg("--channel").arg(value);
     }
     for value in &scenario.psf {
-        command.arg("--psf").arg(value);
+        let resolved = match value.split_once('=') {
+            Some((key, file)) => {
+                format!("{key}={}", resolve_local(base, Path::new(file)).display())
+            }
+            None => resolve_local(base, Path::new(value)).display().to_string(),
+        };
+        command.arg("--psf").arg(resolved);
     }
     for value in &scenario.na {
         command.arg("--na").arg(value);

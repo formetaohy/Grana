@@ -6,7 +6,7 @@ use crate::core::region::{self, ResolutionLevel};
 use crate::core::{ImageInfo, PixelType, Plane, PlaneIndex};
 use grana_core::{
     Calibration, ChannelInfo, Extent, Illumination, Level, Measured, NoData, Pyramid, Spacing,
-    VoxelData, VoxelFormat, name_of, tint_of,
+    VoxelData, VoxelFormat, name_of, tint_for_name, tint_of,
 };
 
 use crate::readout::error::Error;
@@ -39,7 +39,11 @@ pub struct Image {
 
 impl Image {
     pub fn open(path: &Path, series: usize) -> Result<Self, Error> {
-        let document = open::open(path)?;
+        Self::open_with(path, series, false)
+    }
+
+    pub fn open_with(path: &Path, series: usize, time_pages: bool) -> Result<Self, Error> {
+        let document = open::open_with(path, time_pages)?;
         let scenes = scene::describe(path, &document.info)?;
         let image = document.info.images.get(series).ok_or_else(|| {
             crate::error::Error::unsupported(
@@ -447,6 +451,7 @@ fn channel(image: &ImageInfo, view: View, index: usize, probe: Measured) -> Chan
         let tint = source
             .and_then(|channel| channel.color.as_deref())
             .and_then(color)
+            .or_else(|| tint_for_name(&base))
             .unwrap_or_else(|| tint_of(index as u32));
         (base, tint)
     } else {

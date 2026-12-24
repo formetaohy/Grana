@@ -965,7 +965,6 @@ fn multiscale_named(name: &str, transform: RasterTransform) -> Value {
         transformations.push(json!({
             "type": "projectAxis",
             "droppedInputs": [0],
-            "createdOutputs": [],
         }));
     }
     transformations.push(json!({ "type": "affine", "affine": rows }));

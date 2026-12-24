@@ -14,7 +14,7 @@ static ALLOCATOR: grana_base::log::memory::Track = grana_base::log::memory::Trac
 pub use bdv::{load, load_bdv};
 pub use compute::{saved_iterations, saved_registration};
 pub use manifest::{current, fingerprint};
-pub use mosaic::{Edge, Offset, Plane, Side, estimate, solve};
+pub use mosaic::{Offset, Overlap, Plane, Side, solve};
 pub use multiview::{
     Channel, Dataset, DeconvolveRequest, DeconvolveUpdate, Reconstruction, Settings, View,
     deconvolve, deconvolve_to,

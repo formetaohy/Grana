@@ -40,7 +40,7 @@ pub use coloc::{
     COLOC_BINS_MAX, COLOC_BINS_MIN, COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX, ColocCell, ColocCost,
     ColocFrame, ColocJoint, ColocMetric, ColocMoments, ColocPair, ColocPrecision, ColocRanks,
     ColocSample, ColocSeries, ColocSeriesInfo, ColocSeriesParts, ColocSettings, ColocSignificance,
-    ColocStatistics, ColocThresholdRange, ColocThresholds, ObjectColoc, ObjectColocValue,
+    ColocStatistics, ColocThresholds, ObjectColoc, ObjectColocValue,
 };
 pub use column::{
     Column, Dimension, OBJECT_KEY, Unit, acceleration_key, area_key, diffusion_key, dimension_of,

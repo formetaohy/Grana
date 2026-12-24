@@ -19,7 +19,7 @@ use crate::error::Error;
 use crate::project::LocalizationRecord;
 
 const MAGIC: &[u8; 9] = b"granastep";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
 const HEADER: usize = MAGIC.len() + VERSION_BYTES + LENGTH;

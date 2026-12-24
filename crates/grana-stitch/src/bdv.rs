@@ -54,12 +54,26 @@ pub fn load(
             )));
         }
     }
+    let timepoint_id = data.timepoints.get(timepoint).copied().ok_or_else(|| {
+        Error::new(format!(
+            "the dataset holds {} timepoints and timepoint {} was requested",
+            data.timepoints.len(),
+            timepoint + 1
+        ))
+    })?;
     let selected = data
         .setups
         .iter()
         .enumerate()
-        .filter(|(_, setup)| channels.contains(&setup.channel_id()))
+        .filter(|(_, setup)| {
+            channels.contains(&setup.channel_id()) && !data.is_missing(timepoint_id, setup.id)
+        })
         .collect::<Vec<_>>();
+    if selected.is_empty() {
+        return Err(Error::new(format!(
+            "none of the requested channels has a present view at timepoint {timepoint_id}"
+        )));
+    }
     let mut units: Vec<&str> = Vec::new();
     for (_, setup) in &selected {
         if let Some(unit) = setup.unit.as_deref()
@@ -74,30 +88,10 @@ pub fn load(
             units.join(", ")
         )));
     }
-    let timepoint_id = data.timepoints.get(timepoint).copied().ok_or_else(|| {
-        Error::new(format!(
-            "the dataset holds {} timepoints and timepoint {} was requested",
-            data.timepoints.len(),
-            timepoint + 1
-        ))
-    })?;
-    let reference = selected[0].1.voxel.unwrap_or([1.0, 1.0, 1.0]);
-    if reference.iter().any(|value| {
-        !(value.is_finite() && *value > 0.0)
-            || (*value as f32) == 0.0
-            || !(*value as f32).is_finite()
-    }) {
-        return Err(Error::new(
-            "the reference voxel size lies outside the representable range",
-        ));
-    }
-    let mut views = Vec::with_capacity(selected.len());
-    let mut grouped: Vec<(u32, Vec<usize>)> = channels
-        .iter()
-        .map(|&channel| (channel, Vec::new()))
-        .collect();
-    let mut low = [f64::INFINITY; 3];
-    let mut high = [f64::NEG_INFINITY; 3];
+    let mut prepared_views = Vec::with_capacity(selected.len());
+    let mut low_w = [f64::INFINITY; 3];
+    let mut high_w = [f64::NEG_INFINITY; 3];
+    let mut log_scales = Vec::with_capacity(selected.len() * 3);
     for &(ordinal, setup) in &selected {
         let registration = data
             .registrations
@@ -115,40 +109,119 @@ pub fn load(
         )
         .map_err(|error| Error::new(error.to_string()))?;
         let extent = image.pyramid().level(0).extent();
-        let voxel = setup.voxel.unwrap_or([1.0, 1.0, 1.0]);
-        let physical = registration.physical(voxel, reference);
-        let warp = registration.warp(voxel, reference).ok_or_else(|| {
+        let voxel_um = setup.voxel_um();
+        let model = registration.composed();
+        let mut view_min = [f64::INFINITY; 3];
+        let mut view_max = [f64::NEG_INFINITY; 3];
+        for column in 0..3 {
+            let norm = (0..3)
+                .map(|row| model.matrix[row][column] * model.matrix[row][column])
+                .sum::<f64>()
+                .sqrt();
+            if norm <= 0.0 || !norm.is_finite() {
+                return Err(Error::new(format!(
+                    "the registration of setup {} has a singular axis",
+                    setup.id
+                )));
+            }
+            log_scales.push((voxel_um[column] / norm).ln());
+        }
+        for corner in 0..8usize {
+            let index = [0, 1, 2].map(|axis| {
+                let size = [extent.x(), extent.y(), extent.z()][axis] as f64;
+                if (corner >> axis) & 1 == 1 {
+                    size - 0.5
+                } else {
+                    -0.5
+                }
+            });
+            let placed = model.apply(index);
+            for axis in 0..3 {
+                view_min[axis] = view_min[axis].min(placed[axis]);
+                view_max[axis] = view_max[axis].max(placed[axis]);
+            }
+        }
+        for axis in 0..3 {
+            low_w[axis] = low_w[axis].min(view_min[axis]);
+            high_w[axis] = high_w[axis].max(view_max[axis]);
+        }
+        prepared_views.push((
+            ordinal,
+            setup,
+            registration,
+            voxel_um,
+            image.pyramid().level(0).spacing(),
+            extent.z(),
+        ));
+    }
+
+    let scale = (log_scales.iter().sum::<f64>() / log_scales.len() as f64).exp();
+    if !scale.is_finite() || scale <= 0.0 || (scale as f32) <= 0.0 {
+        return Err(Error::new(
+            "the registered views imply a world unit scale outside the physical range",
+        ));
+    }
+    let mut log_steps = [0.0f64; 3];
+    for (_, _, registration, _, _, _) in &prepared_views {
+        let model = registration.composed();
+        for (column, log_step) in log_steps.iter_mut().enumerate() {
+            let norm = (0..3)
+                .map(|row| model.matrix[row][column] * model.matrix[row][column])
+                .sum::<f64>()
+                .sqrt();
+            *log_step += (norm * scale).ln();
+        }
+    }
+    let mut step_um = [0.0f64; 3];
+    for (step, log_step) in step_um.iter_mut().zip(log_steps) {
+        *step = (log_step / prepared_views.len() as f64).exp();
+    }
+    let mut origin_um = [0.0f32; 3];
+    let mut extent = [0u32; 3];
+    for axis in 0..3 {
+        let span_um = (high_w[axis] - low_w[axis]) * scale;
+        let o = low_w[axis] * scale;
+        if !span_um.is_finite()
+            || span_um <= 0.0
+            || !step_um[axis].is_finite()
+            || step_um[axis] <= 0.0
+            || span_um / step_um[axis] > f64::from(u32::MAX)
+            || !o.is_finite()
+            || !(o as f32).is_finite()
+        {
+            return Err(Error::new(
+                "the registered views span an extent grana cannot hold",
+            ));
+        }
+        origin_um[axis] = o as f32;
+        extent[axis] = ((span_um / step_um[axis]) * (1.0 - 1.0e-12)).ceil() as u32;
+    }
+
+    let mut views = Vec::with_capacity(prepared_views.len());
+    let mut grouped: Vec<(u32, Vec<usize>)> = channels
+        .iter()
+        .map(|&channel| (channel, Vec::new()))
+        .collect();
+    for (ordinal, setup, registration, voxel_um, source_spacing, source_planes) in prepared_views {
+        let warp = registration.gather_um(scale, voxel_um).ok_or_else(|| {
             Error::new(format!(
-                "the registration of the view at timepoint {timepoint_id} setup {} is not invertible",
+                "the registration of setup {} is not invertible",
                 setup.id
             ))
         })?;
-        let far = [0, 1, 2]
-            .map(|axis| f64::from([extent.x(), extent.y(), extent.z()][axis]) * voxel[axis]);
-        for corner in 0..8usize {
-            let point = [0, 1, 2].map(|axis| {
-                if (corner >> axis) & 1 == 1 {
-                    far[axis]
-                } else {
-                    0.0
-                }
-            });
-            let placed = physical.apply(point);
-            for axis in 0..3 {
-                low[axis] = low[axis].min(placed[axis]);
-                high[axis] = high[axis].max(placed[axis]);
-            }
-        }
         let group = setup.channel_id();
         let index = views.len();
-        views.push(View::new(
-            Source::file_series(path.to_path_buf(), ordinal),
-            ordinal,
-            0,
-            group,
-            warp,
-            psf(group),
-        ));
+        views.push(
+            View::new(
+                Source::file_series(path.to_path_buf(), ordinal),
+                ordinal,
+                0,
+                group,
+                warp,
+                psf(group),
+            )
+            .with_kernel_grid(source_spacing, source_planes),
+        );
         grouped
             .iter_mut()
             .find(|(channel, _)| *channel == group)
@@ -156,16 +229,10 @@ pub fn load(
             .1
             .push(index);
     }
-    let origin = low.map(|value| value.floor());
-    let mut extent = [0u32; 3];
-    for axis in 0..3 {
-        let span = (high[axis] - origin[axis]) / reference[axis];
-        if !span.is_finite() || span <= 0.0 || span > f64::from(u32::MAX) {
-            return Err(Error::new(
-                "the registered views span an extent grana cannot hold",
-            ));
-        }
-        extent[axis] = span.ceil() as u32;
+    if grouped.iter().any(|(_, indices)| indices.is_empty()) {
+        return Err(Error::new(format!(
+            "a requested channel has no present view at timepoint {timepoint_id}"
+        )));
     }
     let channels = grouped
         .into_iter()
@@ -181,11 +248,7 @@ pub fn load(
         views,
         channels,
         Extent::new(extent[0], extent[1], extent[2]),
-        Spacing::new(
-            reference[0] as f32,
-            reference[1] as f32,
-            reference[2] as f32,
-        ),
-        origin.map(|value| value as f32),
+        Spacing::new(step_um[0] as f32, step_um[1] as f32, step_um[2] as f32),
+        origin_um,
     ))
 }

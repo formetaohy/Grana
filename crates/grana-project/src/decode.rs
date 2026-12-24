@@ -3445,7 +3445,12 @@ impl Decode for ColocPair {
 
 impl Decode for ColocThresholds {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        Ok(Self::new(unit(reader.f32()?)?, unit(reader.f32()?)?))
+        let a = reader.f64()?;
+        let b = reader.f64()?;
+        if !a.is_finite() || !b.is_finite() {
+            return Err(FAULT_VALUE);
+        }
+        Ok(Self::new(a, b))
     }
 }
 
@@ -3505,12 +3510,43 @@ impl Decode for ColocSeries {
             return Err(FAULT_SHAPE);
         }
         let ranks = decode_ranks(reader)?;
+        let mut ranges = [[0.0f32; 2]; 2];
+        for range in &mut ranges {
+            range[0] = reader.f32()?;
+            range[1] = reader.f32()?;
+        }
+        if ranges.iter().flatten().any(|v| !v.is_finite()) || ranges.iter().any(|r| r[1] < 0.0) {
+            return Err(FAULT_VALUE);
+        }
+        let pair_count = reader.count(1)?;
+        if pair_count != frames.len() {
+            return Err(FAULT_SHAPE);
+        }
+        let mut frame_pairs = Vec::with_capacity(frames.len());
+        for frame in &frames {
+            let count = reader.count(1)?;
+            if count as u64 != frame.raw().voxels() {
+                return Err(FAULT_SHAPE);
+            }
+            let mut pairs = Vec::with_capacity(count);
+            for _ in 0..count {
+                let a = reader.f32()?;
+                let b = reader.f32()?;
+                if !a.is_finite() || !b.is_finite() {
+                    return Err(FAULT_VALUE);
+                }
+                pairs.push((a, b));
+            }
+            frame_pairs.push(pairs);
+        }
         Ok(Self::from_parts(ColocSeriesParts {
             pair,
             info,
             bins,
             frames,
             joint,
+            frame_pairs,
+            ranges,
             significance,
             cost,
             ranks,

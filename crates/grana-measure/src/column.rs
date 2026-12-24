@@ -217,19 +217,19 @@ pub fn diffusion_key(name: &str) -> String {
 }
 
 pub fn dimension_of(key: &str) -> Dimension {
-    if key.ends_with("_um3") {
+    if key.ends_with("_um3") || key.ends_with("_vx3") {
         Dimension::Volume
-    } else if key.ends_with("_um2") {
-        Dimension::Area
-    } else if key.ends_with("_um2_s") {
+    } else if key.ends_with("_um2_s") || key.ends_with("_vx2_s") {
         Dimension::Diffusion
-    } else if key.ends_with("_um_s2") {
+    } else if key.ends_with("_um_s2") || key.ends_with("_vx_s2") {
         Dimension::Acceleration
-    } else if key.ends_with("_um_s") {
+    } else if key.ends_with("_um_s") || key.ends_with("_vx_s") {
         Dimension::Speed
     } else if key.ends_with("_um_inv") || key.ends_with("_vx_inv") {
         Dimension::Density
-    } else if key.ends_with("_um") {
+    } else if key.ends_with("_um2") || key.ends_with("_vx2") {
+        Dimension::Area
+    } else if key.ends_with("_um") || key.ends_with("_vx") {
         Dimension::Length
     } else {
         Dimension::Count

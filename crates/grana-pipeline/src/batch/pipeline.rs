@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use grana_analysis::localization::LocalizationSource;
 use grana_base::exec::Cancel;
 use grana_core::Pyramid;
 use grana_display::Camera;
@@ -188,6 +189,7 @@ fn read_measure(stages: &stage::Stages) -> Result<MeasureSummary, Fault> {
 fn open_reader(
     dataset: &DatasetEntry,
     spacing: Option<grana_core::Spacing>,
+    time_pages: bool,
 ) -> Result<(Arc<Image>, Source), Fault> {
     let path = dataset.image_path();
     let scene = dataset.image_scene();
@@ -226,6 +228,7 @@ fn open_reader(
             .with_spacing(spacing)
         }
     };
+    let source = source.with_time_pages(time_pages);
     let reader = Arc::new(Image::open(&source).map_err(|error| Fault::Read {
         path: path.display().to_string(),
         detail: error.to_string(),
@@ -300,7 +303,7 @@ fn restore_segment(
     dataset: &DatasetEntry,
     stages: &stage::Stages,
 ) -> Result<Segment, Fault> {
-    let (reader, _source) = open_reader(dataset, task.spacing)?;
+    let (reader, _source) = open_reader(dataset, task.spacing, task.time_pages)?;
     let scene_name = reader.resolved_name().to_string();
     let mut scene = Scene::new(dataset_of(reader.format(), &scene_name, reader.pyramid()));
     let store =
@@ -347,7 +350,7 @@ fn run_segment(
     stages: &mut stage::Stages,
 ) -> Result<Segment, Fault> {
     task.protocol.check_plugins()?;
-    let (reader, source) = open_reader(dataset, task.spacing)?;
+    let (reader, source) = open_reader(dataset, task.spacing, task.time_pages)?;
     let decode_before = reader.decode();
     let store =
         SpillStore::temporary(SPILL_BUDGET).map_err(|error| Fault::external(error.to_string()))?;
@@ -1487,6 +1490,39 @@ fn superres_artifact(
         index: task.index,
         label: Stage::SuperResolutionRender(name),
     });
+    let mut report_progress = |_: usize, _: usize| true;
+    let exported = run::localization_table(
+        scene,
+        set,
+        &plan,
+        &folder.join(format!("{key}-localizations.hdf5")),
+    )?;
+    let quality = grana_analysis::localization::localization_report(
+        &plan.window,
+        plan.spec,
+        plan.pixel,
+        plan.grouped,
+        None,
+        &mut report_progress,
+    )
+    .map_err(Fault::external)?;
+    if let Some(report) = quality {
+        let first = plan.window.time(0) + 1;
+        let last = plan.window.time(plan.window.len() - 1) + 1;
+        let mut csv = String::from("metric,value\n");
+        csv.push_str(&format!("localizations,{exported}\n"));
+        csv.push_str(&format!("frame_start,{first}\nframe_end,{last}\n"));
+        if let Some(nena) = report.nena() {
+            csv.push_str(&format!("nena_precision_nm,{}\n", nena.precision()));
+        }
+        if let Some(frc) = report.frc().resolution() {
+            csv.push_str(&format!("frc_resolution_nm,{frc}\n"));
+        }
+        write(
+            &folder.join(format!("{key}-localization-quality.csv")),
+            &csv,
+        )?;
+    }
     let request = run::LocalizationImageRequest::new(
         plan.window,
         plan.spec,
@@ -1615,7 +1651,7 @@ fn colocalization(
         heading,
         series,
         tints,
-        [thresholds.a(), thresholds.b()],
+        series.unit_thresholds(thresholds),
     )))
 }
 

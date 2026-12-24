@@ -27,19 +27,20 @@ pub use template::ProtocolPreset;
 pub use spec::{
     AnchorSpec, AnimationSpec, AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator,
     BooleanSpec, CameraSpec, ChannelSpec, ClassifierCorrectionSpec, ClassifierSpec, ColocPairSpec,
-    ColocSettingsSpec, ColocSpec, ColorSpec, CompositionSpec, CurationSpec, DerivedSpec,
-    DistanceBinSpec, DistanceProfileSpec, DistanceSpec, DistanceStatSpec, DriftSpec, EditSpec,
-    EnhanceKind, EnhanceSpec, ExportSpec, ExternalColumnSpec, FilamentEditSpec, FilterSpec,
-    FormulaSpec, GroupSpec, HiddenSpec, KeySpec, KymographFrameSpec, KymographSpec, LassoSpec,
-    LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec,
-    MeasuredSpec, MedianSpec, MoleculesSpec, MorphAxisSpec, MorphProfileSpec, MorphSampleSpec,
-    MorphologyKind, MorphologySpec, NamedViewSpec, NodeSpec, OverrideParts, OverrideSpec, PairSpec,
-    PartSpec, PixelClassifierSpec, PixelModelSpec, PixelOutputSpec, PixelStrokeSpec, PluginSpec,
-    PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec, RatioSpec, RegionSpec,
-    RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec,
-    SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
-    SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, ThresholdSpec,
-    TimelineSpec, TrackExportSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    ColocSettingsSpec, ColocSpec, ColocThresholdSpec, ColorSpec, CompositionSpec, CurationSpec,
+    DerivedSpec, DistanceBinSpec, DistanceProfileSpec, DistanceSpec, DistanceStatSpec, DriftSpec,
+    EditSpec, EnhanceKind, EnhanceSpec, ExportSpec, ExternalColumnSpec, FilamentEditSpec,
+    FilterSpec, FormulaSpec, GroupSpec, HiddenSpec, KeySpec, KymographFrameSpec, KymographSpec,
+    LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec,
+    MeasureSpec, MeasuredSpec, MedianSpec, MoleculesSpec, MorphAxisSpec, MorphProfileSpec,
+    MorphSampleSpec, MorphologyKind, MorphologySpec, NamedViewSpec, NodeSpec, OverrideParts,
+    OverrideSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec, PixelOutputSpec,
+    PixelStrokeSpec, PluginSpec, PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec,
+    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
+    ResolvedMeasure, RestoreSpec, SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec,
+    SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec,
+    SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec, TrackExportSpec, TrackSpec,
+    TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -56,6 +57,8 @@ pub struct Protocol {
     region: Option<RegionSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     render: Option<RenderSpec>,
+    #[serde(default, skip_serializing_if = "spec::is_false")]
+    time_pages: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     channels: Vec<ChannelSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -188,6 +191,15 @@ impl Protocol {
 
     pub fn render(&self) -> Option<RenderSpec> {
         self.render
+    }
+
+    pub fn time_pages(&self) -> bool {
+        self.time_pages
+    }
+
+    pub fn with_time_pages(mut self, time_pages: bool) -> Self {
+        self.time_pages = time_pages;
+        self
     }
 
     pub fn channels(&self) -> &[ChannelSpec] {

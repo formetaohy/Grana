@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use grana_core::Level;
-use hdf5_pure::{Dataset, Datatype, File};
+use hdf5_pure::{AttrValue, Dataset, Datatype, File};
 
 use super::{BLOCK, Header, Row, frame, group, narrow, normalize};
 use crate::readout::error::Error;
@@ -86,12 +86,21 @@ pub(super) fn open(path: &Path, level: Level, frames: u32) -> Result<(Blocks, He
         photons: columns.photons.is_some(),
         shift: Some(0),
     };
+    let nanometers = picasso_nm_format(&file, path)?;
+    let unit = if nanometers { NANOMETER } else { pixel };
     let voxel = level.voxel();
+    let origin = level.origin();
+    let center = level.center();
     let blocks = Blocks {
         dataset,
         decoder,
         columns,
-        pixel,
+        unit,
+        offset: [
+            f64::from(origin[0]),
+            f64::from(origin[1]),
+            f64::from(center[2]),
+        ],
         fallback: [0, 1, 2].map(|axis| 0.5 * voxel[axis].max(f32::MIN_POSITIVE)),
         next: 0,
         total: rows,
@@ -104,7 +113,8 @@ pub(super) struct Blocks {
     dataset: Dataset,
     decoder: Decoder,
     columns: Columns,
-    pixel: f64,
+    unit: f64,
+    offset: [f64; 3],
     fallback: [f32; 3],
     next: u64,
     total: u64,
@@ -149,23 +159,31 @@ impl Blocks {
                 })
             };
             let center = [
-                narrow(&self.path, value(self.columns.x)? * self.pixel, at)?,
-                narrow(&self.path, value(self.columns.y)? * self.pixel, at)?,
+                narrow(
+                    &self.path,
+                    value(self.columns.x)? * self.unit + self.offset[0],
+                    at,
+                )?,
+                narrow(
+                    &self.path,
+                    value(self.columns.y)? * self.unit + self.offset[1],
+                    at,
+                )?,
                 match self.columns.z {
-                    Some(column) => narrow(&self.path, value(column)? * NANOMETER, at)?,
-                    None => 0.0,
+                    Some(column) => {
+                        narrow(&self.path, value(column)? * NANOMETER + self.offset[2], at)?
+                    }
+                    None => narrow(&self.path, self.offset[2], at)?,
                 },
             ];
             let mut sigma = [0.0f32; 3];
             for (axis, value) in sigma.iter_mut().take(2).enumerate() {
-                let columns = [self.columns.lateral[axis], self.columns.psf[axis]];
-                *value = match positive(&self.decoder, columns, &raw, index) {
-                    Some(found) => narrow(&self.path, found * self.pixel, at)?,
+                *value = match positive(&self.decoder, self.columns.lateral[axis], &raw, index) {
+                    Some(found) => narrow(&self.path, found * self.unit, at)?,
                     None => self.fallback[axis],
                 };
             }
-            let columns = [self.columns.axial_precision, self.columns.axial_psf];
-            sigma[2] = match positive(&self.decoder, columns, &raw, index) {
+            sigma[2] = match positive(&self.decoder, self.columns.axial_precision, &raw, index) {
                 Some(value) => narrow(&self.path, value * NANOMETER, at)?,
                 None if self.columns.z.is_some() => self.fallback[2],
                 None => 0.5 * (sigma[0] + sigma[1]),
@@ -195,12 +213,10 @@ impl Blocks {
     }
 }
 
-fn positive(decoder: &Decoder, columns: [Option<usize>; 2], raw: &[u8], row: usize) -> Option<f64> {
-    columns
-        .into_iter()
-        .flatten()
-        .filter_map(|column| decoder.value(raw, row, column))
-        .find(|value| *value > 0.0)
+fn positive(decoder: &Decoder, column: Option<usize>, raw: &[u8], row: usize) -> Option<f64> {
+    column
+        .and_then(|column| decoder.value(raw, row, column))
+        .filter(|value| *value > 0.0)
 }
 
 struct Columns {
@@ -209,9 +225,7 @@ struct Columns {
     frame: Option<usize>,
     z: Option<usize>,
     lateral: [Option<usize>; 2],
-    psf: [Option<usize>; 2],
     axial_precision: Option<usize>,
-    axial_psf: Option<usize>,
     photons: Option<usize>,
     group: Option<usize>,
 }
@@ -246,12 +260,55 @@ impl Columns {
             frame,
             z: decoder.find(&["z"]),
             lateral: [decoder.find(&["lpx"]), decoder.find(&["lpy"])],
-            psf: [decoder.find(&["sx"]), decoder.find(&["sy"])],
             axial_precision: decoder.find(&["lpz"]),
-            axial_psf: decoder.find(&["sz"]),
             photons: decoder.find(&["photons", "photon"]),
             group: decoder.find(&["group"]),
         })
+    }
+}
+
+fn picasso_nm_format(file: &File, path: &Path) -> Result<bool, Error> {
+    let text = file
+        .root()
+        .attrs()
+        .ok()
+        .and_then(|attrs| attrs.get("picasso_format").cloned())
+        .and_then(|value| attr_string(&value));
+    let Some(text) = text else {
+        return Ok(false);
+    };
+    let major: u64 = text
+        .split('.')
+        .next()
+        .and_then(|part| part.trim().parse::<u64>().ok())
+        .ok_or_else(|| {
+            crate::error::Error::table(
+                crate::error::Format::Readout,
+                path,
+                format!("the picasso_format attribute '{text}' is not a version number"),
+            )
+        })?;
+    match major {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(crate::error::Error::table(
+            crate::error::Format::Readout,
+            path,
+            format!("picasso_format {text} is newer than the supported 1.x format"),
+        )),
+    }
+}
+
+fn attr_string(value: &AttrValue) -> Option<String> {
+    match value {
+        AttrValue::String(s)
+        | AttrValue::AsciiString(s)
+        | AttrValue::VarLenString(s)
+        | AttrValue::VarLenAsciiString(s) => Some(s.trim().trim_end_matches('\0').to_string()),
+        AttrValue::StringSized { value, .. } | AttrValue::AsciiStringSized { value, .. } => {
+            Some(value.trim().trim_end_matches('\0').to_string())
+        }
+        _ => None,
     }
 }
 

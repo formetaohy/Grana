@@ -231,20 +231,30 @@ fn execute(
         .join(",");
     let extent = dataset.extent();
     let spacing = dataset.spacing();
+    let kernel_grid = |channel: u32| {
+        dataset
+            .views()
+            .iter()
+            .find(|view| view.group() == channel)
+            .and_then(|view| view.kernel_spacing().zip(view.kernel_planes()))
+            .unwrap_or((spacing, extent.z()))
+    };
     let optics_summaries = selected
         .iter()
         .map(|channel| {
+            let (ks, kp) = kernel_grid(*channel);
             psfs.get(channel)
                 .expect("every selected channel has a point spread function")
-                .fields(*channel, spacing, extent.z())
+                .fields(*channel, ks, kp)
         })
         .collect::<Vec<_>>();
     let optics_steps = selected
         .iter()
         .map(|channel| {
+            let (ks, kp) = kernel_grid(*channel);
             psfs.get(channel)
                 .expect("every selected channel has a point spread function")
-                .describe(*channel, spacing, extent.z())
+                .describe(*channel, ks, kp)
         })
         .collect::<Vec<_>>();
     let fingerprint = grana_artifact::plan::Fingerprint::new("deconvolve")

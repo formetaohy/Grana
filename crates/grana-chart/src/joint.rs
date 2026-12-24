@@ -242,9 +242,8 @@ impl Joint {
 }
 
 fn costes(series: &ColocSeries) -> Option<[[f32; 2]; 2]> {
-    series.costes().map(|range| {
-        let low = range.low();
-        let high = range.high();
-        [[low.a(), low.b()], [high.a(), high.b()]]
+    series.costes().map(|threshold| {
+        let [a, b] = series.unit_thresholds(threshold);
+        [[a, b], [a, b]]
     })
 }

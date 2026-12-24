@@ -130,7 +130,7 @@ pub const MAX_JOBS: usize = 16;
 
 const MIN_TASK_BYTES: u64 = 64 << 20;
 
-const ANALYSIS_REVISION: u32 = 1;
+const ANALYSIS_REVISION: u32 = 3;
 
 pub struct Plan {
     pub protocol: Protocol,
@@ -141,6 +141,7 @@ pub struct Plan {
     pub project: bool,
     pub channels: bool,
     pub spacing: Option<grana_core::Spacing>,
+    pub time_pages: bool,
     pub resume: bool,
     pub plate_report: PlateReportOptions,
     pub capture: Option<Arc<dyn Capture>>,
@@ -153,6 +154,7 @@ impl Plan {
             .field("protocol", self.protocol.digest().to_string())
             .field("project", self.project.to_string())
             .field("channels", self.channels.to_string())
+            .field("time_pages", self.time_pages.to_string())
             .field(
                 "spacing",
                 self.spacing
@@ -172,7 +174,14 @@ impl Plan {
             let excluded =
                 written_labels(&self.output.join(dataset.folder()), dataset.image_path());
             let Some(evidence) = digested(dataset.image_path(), &excluded, cancel)? else {
-                return Err(Fault::Cancelled);
+                return Err(if cancel.cancelled() {
+                    Fault::Cancelled
+                } else {
+                    Fault::external(format!(
+                        "{} changed while hashing its input",
+                        dataset.label()
+                    ))
+                });
             };
             fingerprint = fingerprint
                 .field("dataset", dataset.label())
@@ -383,6 +392,7 @@ struct Task<'a> {
     project: bool,
     channels: bool,
     spacing: Option<grana_core::Spacing>,
+    time_pages: bool,
     capture: Option<&'a dyn Capture>,
     events: &'a Sender<Event>,
     cancel: &'a Cancel,
@@ -570,6 +580,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel) {
                         project: plan.project,
                         channels: plan.channels,
                         spacing: plan.spacing,
+                        time_pages: plan.time_pages,
                         capture: plan.capture.as_deref(),
                         events: &events,
                         cancel: &cancel,

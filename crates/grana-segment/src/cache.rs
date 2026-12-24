@@ -9,6 +9,7 @@ use crate::model::Model;
 
 pub(crate) struct Resident {
     pub(crate) model: Arc<Model>,
+    pub(crate) execution: Mutex<()>,
     path: PathBuf,
     stamp: Option<grana_file::Stamp>,
 }
@@ -32,6 +33,7 @@ pub(crate) fn acquire(path: &Path) -> Result<Arc<Resident>> {
         path: path.to_path_buf(),
         stamp,
         model,
+        execution: Mutex::new(()),
     });
     *guard = Some(Arc::clone(&held));
     Ok(held)

@@ -35,6 +35,22 @@ pub(crate) fn registry() -> Registry {
         .with(Box::new(crate::bmp::BmpReader))
 }
 
+pub(crate) fn open_with(path: &Path, time_pages: bool) -> Result<Document, Error> {
+    if time_pages
+        && let Some((info, dataset)) =
+            crate::sequence::open_time_sequence(path).map_err(|error| {
+                crate::error::Error::open(crate::error::Format::Readout, path, error.to_string())
+            })?
+    {
+        return Ok(Document {
+            family: Family::Sequence,
+            info,
+            dataset,
+        });
+    }
+    open(path)
+}
+
 pub(crate) fn open(path: &Path) -> Result<Document, Error> {
     let (detection, dataset) = registry().open(path).map_err(|error| {
         crate::error::Error::open(crate::error::Format::Readout, path, error.to_string())

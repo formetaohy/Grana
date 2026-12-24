@@ -49,6 +49,7 @@ pub struct Image {
     format: VoxelFormat,
     pyramid: Pyramid,
     warps: Vec<Warp>,
+    present: Vec<Vec<bool>>,
     scenes: Vec<Scene>,
     name: String,
     stamp: u64,
@@ -72,15 +73,16 @@ impl Image {
             crate::error::Error::open(crate::error::Format::Bdv, &hdf5_path, error.to_string())
         })?;
         let mut levels: Vec<Vec<[u32; 3]>> = Vec::with_capacity(data.setups.len());
+        let mut present: Vec<Vec<bool>> = Vec::with_capacity(data.setups.len());
         let mut format: Option<VoxelFormat> = None;
         for setup in &data.setups {
-            let mut held = Vec::new();
-            for (index, time) in data.timepoints.iter().enumerate() {
-                let mut level = 0usize;
-                loop {
+            let mut reference_levels: Option<Vec<[u32; 3]>> = None;
+            let mut setup_present = Vec::with_capacity(data.timepoints.len());
+            for time in &data.timepoints {
+                let mut held = Vec::new();
+                for level in 0usize..64 {
                     let name = dataset_name(*time, setup.id, level);
-                    let probed = probe(&file, &hdf5_path, &name)?;
-                    match probed {
+                    match probe(&file, &hdf5_path, &name)? {
                         Some((dims, datatype)) => {
                             let found = voxel_format(&datatype).ok_or_else(|| {
                                 crate::error::Error::metadata(
@@ -104,49 +106,55 @@ impl Image {
                                 }
                                 _ => {}
                             }
-                            if index == 0 {
-                                held.push(dims);
-                            } else if held.get(level) != Some(&dims) {
-                                return Err(crate::error::Error::metadata(
-                                    crate::error::Format::Bdv,
-                                    &hdf5_path,
-                                    format!(
-                                        "the dataset `{name}` disagrees with the other timepoints on its size"
-                                    ),
-                                ));
-                            }
+                            held.push(dims);
                         }
-                        None if level == 0 => {
-                            return Err(crate::error::Error::metadata(
-                                crate::error::Format::Bdv,
-                                &hdf5_path,
-                                format!(
-                                    "the view at timepoint {time} setup {} names no image data",
-                                    setup.id
-                                ),
-                            ));
-                        }
-                        None if index == 0 => break,
-                        None => {
-                            return Err(crate::error::Error::metadata(
-                                crate::error::Format::Bdv,
-                                &hdf5_path,
-                                format!(
-                                    "the view at timepoint {time} setup {} stops at level {} where the other timepoints continue",
-                                    setup.id,
-                                    level - 1
-                                ),
-                            ));
-                        }
+                        None => break,
                     }
-                    level += 1;
+                }
+                setup_present.push(!held.is_empty());
+                if held.is_empty() {
+                    if !data.is_missing(*time, setup.id) {
+                        return Err(crate::error::Error::metadata(
+                            crate::error::Format::Bdv,
+                            &hdf5_path,
+                            format!(
+                                "the view at timepoint {time} setup {} names no image data",
+                                setup.id
+                            ),
+                        ));
+                    }
+                    continue;
+                }
+                match &reference_levels {
+                    None => reference_levels = Some(held),
+                    Some(expected) if expected == &held => {}
+                    Some(_) => {
+                        return Err(crate::error::Error::metadata(
+                            crate::error::Format::Bdv,
+                            &hdf5_path,
+                            format!(
+                                "the view at timepoint {time} setup {} disagrees with the other timepoints on its levels or size",
+                                setup.id
+                            ),
+                        ));
+                    }
                 }
             }
-            levels.push(held);
+            present.push(setup_present);
+            levels.push(reference_levels.ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Bdv,
+                    &hdf5_path,
+                    format!(
+                        "the view setup {} holds no image data at any timepoint",
+                        setup.id
+                    ),
+                )
+            })?);
         }
         let format = format.expect("a BDV dataset holds at least one view");
         let setup = &data.setups[series];
-        let voxel = setup.voxel.unwrap_or([1.0, 1.0, 1.0]);
+        let voxel = setup.voxel_um();
         let calibration = if setup.voxel.is_some() {
             Calibration::Recorded
         } else {
@@ -159,11 +167,13 @@ impl Image {
         let held_file = &file;
         let setup_id = setup.id;
         let timepoints = &data.timepoints;
-        let reference = data.setups[0].voxel.unwrap_or([1.0, 1.0, 1.0]);
+        let reference_voxel = data.setups[0].voxel_um();
+        let reference_setup_id = data.setups[0].id;
+        let level0 = level_list[0];
         let warps = timepoints
             .iter()
             .map(|timepoint| {
-                if data.registrations.is_empty() {
+                if data.registrations.is_empty() || data.is_missing(*timepoint, setup_id) {
                     return Ok(Warp::IDENTITY);
                 }
                 let registration = data
@@ -179,18 +189,46 @@ impl Image {
                             ),
                         )
                     })?;
-                registration.warp(voxel, reference).ok_or_else(|| {
-                    crate::error::Error::metadata(
-                        crate::error::Format::Bdv,
-                        path,
-                        format!(
-                            "the registration of the view at timepoint {timepoint} setup {setup_id} is not invertible"
-                        ),
+                let reference_model = data
+                    .registrations
+                    .iter()
+                    .find(|held| held.timepoint == *timepoint && held.setup == reference_setup_id)
+                    .map(crate::bdv::xml::Registration::composed)
+                    .ok_or_else(|| {
+                        crate::error::Error::metadata(
+                            crate::error::Format::Bdv,
+                            path,
+                            format!(
+                                "the reference view at timepoint {timepoint} setup {reference_setup_id} carries no registration"
+                            ),
+                        )
+                    })?;
+                registration
+                    .local_warp(
+                        &reference_model,
+                        reference_voxel,
+                        level0.origin(),
+                        level0.spacing().axes(),
                     )
-                })
+                    .ok_or_else(|| {
+                        crate::error::Error::metadata(
+                            crate::error::Format::Bdv,
+                            path,
+                            format!(
+                                "the registration of the view at timepoint {timepoint} setup {setup_id} is not invertible"
+                            ),
+                        )
+                    })
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, crate::error::Error>>()?;
+        let setup_present = &present[series];
         let measured = census.measure(None, |time, ranges| {
+            if !setup_present[time as usize] {
+                return Ok(zeros(
+                    format,
+                    [ranges[0].len(), ranges[1].len(), ranges[2].len()],
+                ));
+            }
             let name = dataset_name(timepoints[time as usize], setup_id, 0);
             let rows = rows(
                 held_file,
@@ -245,6 +283,7 @@ impl Image {
             format,
             pyramid,
             warps,
+            present,
             scenes,
             name: dataset_name_of(path),
             stamp,
@@ -311,6 +350,9 @@ impl Image {
                 ));
             }
         }
+        if !self.present[self.selected][time as usize] {
+            return Ok(zeros(self.format, [x.len(), y.len(), z.len()]));
+        }
         let name = dataset_name(
             self.timepoints[time as usize],
             self.setups[self.selected].id,
@@ -334,11 +376,39 @@ fn dataset_name(timepoint: u32, setup: u32, level: usize) -> String {
 
 pub(crate) fn resolve(xml_path: &Path, data: &SpimData) -> PathBuf {
     let target = PathBuf::from(&data.hdf5);
-    if target.is_absolute() {
-        return target;
+    let joined = if target.is_absolute() {
+        target
+    } else {
+        let directory = xml_path.parent().unwrap_or(Path::new("."));
+        directory.join(&data.base).join(target)
+    };
+    let mut clean = PathBuf::new();
+    for component in joined.components() {
+        if !matches!(component, std::path::Component::CurDir) {
+            clean.push(component.as_os_str());
+        }
     }
-    let directory = xml_path.parent().unwrap_or(Path::new("."));
-    directory.join(&data.base).join(target)
+    if clean.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        clean
+    }
+}
+
+fn zeros(format: VoxelFormat, lens: [usize; 3]) -> VoxelData {
+    let count = lens.iter().product::<usize>();
+    match format {
+        VoxelFormat::U8 => VoxelData::U8(vec![0; count]),
+        VoxelFormat::I8 => VoxelData::I8(vec![0; count]),
+        VoxelFormat::U16 => VoxelData::U16(vec![0; count]),
+        VoxelFormat::I16 => VoxelData::I16(vec![0; count]),
+        VoxelFormat::U32 => VoxelData::U32(vec![0; count]),
+        VoxelFormat::I32 => VoxelData::I32(vec![0; count]),
+        VoxelFormat::U64 => VoxelData::U64(vec![0; count]),
+        VoxelFormat::I64 => VoxelData::I64(vec![0; count]),
+        VoxelFormat::F32 => VoxelData::F32(vec![0.0; count]),
+        VoxelFormat::F64 => VoxelData::F64(vec![0.0; count]),
+    }
 }
 
 pub(crate) fn probe(

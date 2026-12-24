@@ -1,5 +1,6 @@
 mod joint;
 mod pipeline;
+pub(crate) mod schedule;
 mod workspace;
 
 use std::collections::HashMap;
@@ -9,7 +10,7 @@ use grana_optics::KernelBank;
 use self::pipeline::Pipelines;
 use self::workspace::Workspace;
 
-use crate::{BLOCK, Job, JointGrid, JointOutcome, JointSink, JointView, Spill};
+use crate::{Job, JointGrid, JointOutcome, JointSink, JointView, Spill};
 
 const WORKGROUP: [u32; 3] = [8, 8, 4];
 const BATCH_VOXELS: u64 = 16 << 20;
@@ -17,15 +18,16 @@ const BATCH_BYTES: u64 = 512 << 20;
 const POOL_LIMIT: u64 = 64 << 20;
 const JOINT_ATTEMPTS: u32 = 3;
 const JOINT_FLOOR: u64 = 16 << 20;
-const ITERATION_CHUNK: u32 = 8;
 const CANCELLED: &str = "the deconvolution was cancelled";
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct Dims {
+pub(crate) struct Params {
     volume: [u32; 4],
     kernel: [u32; 4],
-    padded: [u32; 4],
+    bank: [u32; 4],
+    dispatch_origin: [u32; 4],
+    dispatch_dims: [u32; 4],
 }
 
 struct Pooled {
@@ -35,9 +37,9 @@ struct Pooled {
 
 struct Active {
     workspace: Workspace,
-    remaining: u32,
+    first_plane: u32,
+    iterations: u32,
     current: usize,
-    bytes: u64,
 }
 
 fn check_device() -> Result<(), String> {
@@ -64,6 +66,7 @@ pub(crate) struct Gpu {
     workspaces: HashMap<[u32; 3], Vec<Pooled>>,
     pooled: u64,
     init_bytes: u64,
+    pub(crate) limits: schedule::Limits,
 }
 
 impl Gpu {
@@ -93,6 +96,7 @@ impl Gpu {
             workspaces: HashMap::new(),
             pooled: 0,
             init_bytes,
+            limits: schedule::Limits::DEFAULT,
         })
     }
 
@@ -110,7 +114,6 @@ impl Gpu {
         jobs: &[Job<'_>],
         cancel: &grana_base::exec::Cancel,
     ) -> Result<Vec<Vec<f32>>, String> {
-        let kernel = bank.dims();
         let mut results = Vec::with_capacity(jobs.len());
         let mut start = 0;
         while start < jobs.len() {
@@ -123,7 +126,7 @@ impl Gpu {
             let mut memory = 0;
             while end < jobs.len() {
                 let job_voxels = voxels_of(jobs[end].dims);
-                let job_memory = workspace_memory(jobs[end].dims, kernel, bank);
+                let job_memory = workspace_memory(jobs[end].dims, bank);
                 if end > start
                     && (voxels + job_voxels > BATCH_VOXELS || memory + job_memory > BATCH_BYTES)
                 {
@@ -153,132 +156,172 @@ impl Gpu {
         cancel: &grana_base::exec::Cancel,
     ) -> Result<Vec<Vec<f32>>, String> {
         let kernel = bank.dims();
+        let layers = bank.layers();
+        let bank_voxels = bank.voxels() as u64;
+        let flat_count = if layers == 1 {
+            bank.values()
+                .iter()
+                .filter(|&&weight| weight != 0.0)
+                .count() as u32
+        } else {
+            0
+        };
         let mut active = Vec::with_capacity(jobs.len());
         for job in jobs {
             if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
             }
-            let bases = bases(job, bank);
-            let (workspace, bytes) = self.take(job.dims, kernel, bank, &bases)?;
-            let uniform = Dims {
-                volume: [job.dims[0], job.dims[1], job.dims[2], 0],
-                kernel: [kernel[0], kernel[1], kernel[2], 0],
-                padded: [
-                    workspace.padded[0],
-                    workspace.padded[1],
-                    workspace.padded[2],
-                    workspace.stride,
-                ],
-            };
-            workspace.write_uniforms(&self.queue, &uniform);
+            let (workspace, _) = self.take(job.dims, kernel, bank)?;
             workspace.write_source(&self.queue, job.source);
             active.push(Active {
                 workspace,
-                remaining: job.iterations,
+                first_plane: job.first_plane,
+                iterations: job.iterations,
                 current: 0,
-                bytes,
             });
         }
-        let mut first = true;
-        loop {
+        let mut pacer = schedule::Pacer::new();
+        let limits = self.limits;
+        for item in &mut active {
             if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
+            }
+            let dims = item.workspace.dims;
+            let voxels = voxels_of(dims);
+            let radius = [kernel[0] / 2, kernel[1] / 2, kernel[2] / 2];
+            let mut uniform = Params {
+                volume: [dims[0], dims[1], dims[2], item.first_plane],
+                kernel: [kernel[0], kernel[1], kernel[2], bank.band()],
+                bank: [layers, bank_voxels as u32, flat_count, 0],
+                dispatch_origin: [0; 4],
+                dispatch_dims: [0; 4],
+            };
+            item.workspace.write_params(&self.queue, &uniform);
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("grana.restore.init"),
+                });
+            encoder.copy_buffer_to_buffer(
+                &item.workspace.measured,
+                0,
+                &item.workspace.estimate[0],
+                0,
+                item.workspace.bytes(),
+            );
+            let init_sub = self.queue.submit([encoder.finish()]);
+            pacer.track(
+                &self.device,
+                init_sub,
+                voxels * 4,
+                limits.in_flight_work,
+                cancel,
+            )?;
+
+            for _ in 0..item.iterations {
+                for pipeline in [&self.pipelines.ratio, &self.pipelines.update] {
+                    let sub_boxes = schedule::sub_boxes(dims, limits, |origin, sub_dims| {
+                        if layers == 1 && schedule::interior_box(origin, sub_dims, radius, dims) {
+                            u64::from(flat_count.max(1))
+                        } else {
+                            bank_voxels * 8
+                        }
+                    });
+                    for sub in sub_boxes {
+                        if cancel.cancelled() {
+                            return Err(CANCELLED.to_string());
+                        }
+                        uniform.dispatch_origin = [sub.origin[0], sub.origin[1], sub.origin[2], 0];
+                        uniform.dispatch_dims = [sub.dims[0], sub.dims[1], sub.dims[2], 0];
+                        item.workspace.write_params(&self.queue, &uniform);
+                        let groups = dispatch_groups(sub.dims);
+                        let mut encoder =
+                            self.device
+                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("grana.restore.pass"),
+                                });
+                        {
+                            let mut pass =
+                                encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                                    label: Some("grana.restore.pass"),
+                                    timestamp_writes: None,
+                                });
+                            pass.set_pipeline(pipeline);
+                            pass.set_bind_group(0, item.workspace.group(item.current), &[]);
+                            pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
+                        }
+                        let submitted = self.queue.submit([encoder.finish()]);
+                        pacer.track(
+                            &self.device,
+                            submitted,
+                            sub.work,
+                            limits.in_flight_work,
+                            cancel,
+                        )?;
+                    }
+                }
+                item.current = 1 - item.current;
             }
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("grana.restore"),
+                    label: Some("grana.restore.readback"),
                 });
-            if first {
-                for active in &active {
-                    encoder.copy_buffer_to_buffer(
-                        &active.workspace.measured,
-                        0,
-                        &active.workspace.estimate[0],
-                        0,
-                        active.workspace.bytes(),
-                    );
-                }
-                first = false;
-            }
-            for active in &mut active {
-                let steps = active.remaining.min(ITERATION_CHUNK);
-                let pad = pad_dispatch(active.workspace.padded);
-                let convolution = convolution_dispatch(active.workspace.dims);
-                for _ in 0..steps {
-                    for (pipeline, groups) in [
-                        (&self.pipelines.pad_estimate, pad),
-                        (&self.pipelines.blur, convolution),
-                        (&self.pipelines.pad_ratio, pad),
-                        (&self.pipelines.correct, convolution),
-                    ] {
-                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: Some("grana.restore.pass"),
-                            timestamp_writes: None,
-                        });
-                        pass.set_pipeline(pipeline);
-                        pass.set_bind_group(0, active.workspace.group(active.current), &[]);
-                        pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
-                    }
-                    active.current = 1 - active.current;
-                }
-                active.remaining -= steps;
-            }
-            let finished = active.iter().all(|active| active.remaining == 0);
-            if finished {
-                for active in &active {
-                    encoder.copy_buffer_to_buffer(
-                        &active.workspace.estimate[active.current],
-                        0,
-                        &active.workspace.staging,
-                        0,
-                        active.workspace.bytes(),
-                    );
-                }
-            }
-            let submitted = self.queue.submit([encoder.finish()]);
-            if !finished {
-                grana_gpu::drain(&self.device, Some(submitted))?;
-                check_device()?;
-                continue;
-            }
-            let mut mapped = Vec::with_capacity(active.len());
-            for active in &active {
-                let slice = active.workspace.staging.slice(..active.workspace.bytes());
-                let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-                slice.map_async(wgpu::MapMode::Read, move |result| {
-                    let _ = sender.send(result);
-                });
-                mapped.push((slice, receiver));
-            }
-            grana_gpu::drain(&self.device, Some(submitted))?;
-            check_device()?;
-            if cancel.cancelled() {
-                return Err(CANCELLED.to_string());
-            }
-            let mut results = Vec::with_capacity(active.len());
-            for (index, (slice, receiver)) in mapped.into_iter().enumerate() {
-                match receiver.recv() {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => {
-                        return Err(format!(
-                            "the graphics device dropped the restore staging buffer: {error}"
-                        ));
-                    }
-                    Err(_) => return Err("the restore mapping reported no result".to_string()),
-                }
-                let Ok(range) = slice.get_mapped_range() else {
-                    return Err("the graphics device dropped the mapped restore buffer".to_string());
-                };
-                results.push(bytemuck::cast_slice::<u8, f32>(&range).to_vec());
-                drop(range);
-                active[index].workspace.staging.unmap();
-            }
-            for active in active {
-                self.store(active.workspace, active.bytes);
-            }
-            return Ok(results);
+            encoder.copy_buffer_to_buffer(
+                &item.workspace.estimate[item.current],
+                0,
+                &item.workspace.staging,
+                0,
+                item.workspace.bytes(),
+            );
+            let copy_sub = self.queue.submit([encoder.finish()]);
+            pacer.track(
+                &self.device,
+                copy_sub,
+                item.workspace.bytes(),
+                limits.in_flight_work,
+                cancel,
+            )?;
         }
+        pacer.finish(&self.device)?;
+        check_device()?;
+        if cancel.cancelled() {
+            return Err(CANCELLED.to_string());
+        }
+        let mut mapped = Vec::with_capacity(active.len());
+        for active in &active {
+            let slice = active.workspace.staging.slice(..active.workspace.bytes());
+            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+            slice.map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+            mapped.push((slice, receiver));
+        }
+        grana_gpu::drain(&self.device, None)?;
+        check_device()?;
+        let mut results = Vec::with_capacity(active.len());
+        for (index, (slice, receiver)) in mapped.into_iter().enumerate() {
+            match receiver.recv() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    return Err(format!(
+                        "the graphics device dropped the restore staging buffer: {error}"
+                    ));
+                }
+                Err(_) => return Err("the restore mapping reported no result".to_string()),
+            }
+            let Ok(range) = slice.get_mapped_range() else {
+                return Err("the graphics device dropped the mapped restore buffer".to_string());
+            };
+            results.push(bytemuck::cast_slice::<u8, f32>(&range).to_vec());
+            drop(range);
+            active[index].workspace.staging.unmap();
+        }
+        for active in active {
+            let bytes = active.workspace.bytes();
+            self.store(active.workspace, bytes);
+        }
+        Ok(results)
     }
 
     pub(crate) fn joint_restore(
@@ -347,6 +390,7 @@ impl Gpu {
                 let workspace = joint::JointWorkspace::new(
                     &self.device,
                     &self.queue,
+                    cancel,
                     &self.joint,
                     shared,
                     views,
@@ -375,6 +419,7 @@ impl Gpu {
                                 start: run.start,
                                 iterations: run.iterations,
                                 tikhonov: run.tikhonov,
+                                limits: self.limits,
                             },
                             cancel,
                             sink,
@@ -425,9 +470,13 @@ impl Gpu {
         dims: [u32; 3],
         kernel: [u32; 3],
         bank: &KernelBank,
-        bases: &[u32],
     ) -> Result<(Workspace, u64), String> {
         let taps_bytes = bank.values().len() as u64 * 4;
+        let flat = if bank.layers() == 1 {
+            schedule::flat_taps(bank.values(), kernel, dims[0], dims[1])
+        } else {
+            Vec::new()
+        };
         if let Some(pool) = self.workspaces.get_mut(&dims) {
             while let Some(pooled) = pool.pop() {
                 if pooled.workspace.kernel == kernel && pooled.workspace.fits_taps(taps_bytes) {
@@ -436,26 +485,28 @@ impl Gpu {
                         0,
                         bytemuck::cast_slice(bank.values()),
                     );
-                    self.queue.write_buffer(
-                        &pooled.workspace.bases,
-                        0,
-                        bytemuck::cast_slice(bases),
-                    );
+                    if !flat.is_empty() {
+                        self.queue.write_buffer(
+                            &pooled.workspace.flat_taps,
+                            0,
+                            bytemuck::cast_slice(&flat),
+                        );
+                    }
                     self.pooled = self.pooled.saturating_sub(pooled.bytes);
                     return Ok((pooled.workspace, pooled.bytes));
                 }
                 self.pooled = self.pooled.saturating_sub(pooled.bytes);
             }
         }
-        let memory = workspace_memory(dims, kernel, bank);
+        let memory = workspace_memory(dims, bank);
         let workspace = Workspace::new(
             &self.device,
             &self.queue,
             &self.pipelines,
             dims,
             kernel,
-            bases,
             bank.values(),
+            &flat,
         )?;
         Ok((workspace, memory))
     }
@@ -472,43 +523,15 @@ impl Gpu {
     }
 }
 
-fn bases(job: &Job<'_>, bank: &KernelBank) -> Vec<u32> {
-    let kernel = bank.dims();
-    let voxels = kernel[0] * kernel[1] * kernel[2];
-    let depth = job.dims[2] + kernel[2] - 1;
-    (0..depth)
-        .map(|padded| {
-            let source = mirror(padded as i32 - (kernel[2] / 2) as i32, job.dims[2]);
-            bank.layer(job.first_plane, source) * voxels
-        })
-        .collect()
-}
-
-fn workspace_memory(dims: [u32; 3], kernel: [u32; 3], bank: &KernelBank) -> u64 {
+fn workspace_memory(dims: [u32; 3], bank: &KernelBank) -> u64 {
     let voxels = voxels_of(dims);
-    let padded = [
-        dims[0] + kernel[0] - 1,
-        dims[1] + kernel[1] - 1,
-        dims[2] + kernel[2] - 1,
-    ];
-    let stride = padded[0] + BLOCK;
-    let padded_voxels = u64::from(stride) * u64::from(padded[1]) * u64::from(padded[2]);
     let taps = (bank.values().len() as u64 * 4).max(16);
-    let bases = (u64::from(padded[2]) * 4).max(4);
-    voxels * 4 * 5 + padded_voxels * 4 + taps + bases + size_of::<Dims>() as u64
+    voxels * 4 * 4 + taps + size_of::<Params>() as u64
 }
 
-fn pad_dispatch(padded: [u32; 3]) -> [u32; 3] {
+fn dispatch_groups(dims: [u32; 3]) -> [u32; 3] {
     [
-        padded[0].div_ceil(WORKGROUP[0]),
-        padded[1].div_ceil(WORKGROUP[1]),
-        padded[2].div_ceil(WORKGROUP[2]),
-    ]
-}
-
-fn convolution_dispatch(dims: [u32; 3]) -> [u32; 3] {
-    [
-        dims[0].div_ceil(BLOCK).div_ceil(WORKGROUP[0]),
+        dims[0].div_ceil(WORKGROUP[0]),
         dims[1].div_ceil(WORKGROUP[1]),
         dims[2].div_ceil(WORKGROUP[2]),
     ]
@@ -525,18 +548,4 @@ fn retryable(detail: &str) -> bool {
         || detail.contains("allocation")
         || detail.contains("device limit")
         || detail.contains("buffer")
-}
-
-fn mirror(value: i32, limit: u32) -> u32 {
-    if limit <= 1 {
-        return 0;
-    }
-    let span = limit as i32;
-    let mut mirrored = value;
-    if mirrored < 0 {
-        mirrored = -mirrored;
-    } else if mirrored >= span {
-        mirrored = 2 * (span - 1) - mirrored;
-    }
-    mirrored.clamp(0, span - 1) as u32
 }

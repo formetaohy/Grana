@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use grana_core::{
     Calibration, Census, ChannelInfo, Extent, Illumination, Level, Measured, Pyramid, Spacing,
-    VoxelData, VoxelFormat, name_of, tint_of,
+    VoxelData, VoxelFormat, name_of, tint_for_name, tint_of,
 };
 
 use crate::nd2::Error;
@@ -277,7 +277,7 @@ impl Document {
                 Some((frame, entry.chunk_offset))
             })
             .collect();
-        Ok(Self {
+        let mut document = Self {
             store,
             format,
             compression: attrs.compression,
@@ -293,7 +293,18 @@ impl Document {
             calibration,
             interval,
             legacy: None,
-        })
+        };
+        if planes.len() > 1
+            && planes.iter().any(|plane| plane.component_count > 1)
+            && planes
+                .iter()
+                .map(|plane| u64::from(plane.component_count))
+                .sum::<u64>()
+                == u64::from(document.components)
+        {
+            document.resolve_color_planes(&planes)?;
+        }
+        Ok(document)
     }
 
     fn open_legacy(store: Store, path: &Path) -> Result<Self, Error> {
@@ -550,6 +561,133 @@ impl Document {
                 cache: std::sync::Mutex::new(None),
             }),
         })
+    }
+
+    fn resolve_color_planes(&mut self, planes: &[PlaneDesc]) -> Result<(), Error> {
+        let width = self.extent.x();
+        let height = self.extent.y();
+        let side_x = width.min(256);
+        let side_y = height.min(256);
+        let x0 = (width - side_x) / 2;
+        let y0 = (height - side_y) / 2;
+        let ranges = [x0..x0 + side_x, y0..y0 + side_y, 0..1];
+        let mean_of = |component: u32| -> Result<f64, Error> {
+            let bytes = self.region_bytes(0, 0, component, &ranges)?;
+            let data = VoxelData::reinterpret(self.format, &bytes);
+            let mut sum = 0.0f64;
+            let mut count = 0u64;
+            data.for_each_present_wide(None, |value| {
+                if value.is_finite() {
+                    sum += value;
+                    count += 1;
+                }
+            });
+            Ok(if count > 0 { sum / count as f64 } else { 0.0 })
+        };
+        let mut views = Vec::with_capacity(planes.len());
+        let mut first = 0u32;
+        for (index, plane) in planes.iter().enumerate() {
+            let count = plane.component_count;
+            let end = first.saturating_add(count);
+            let filter = plane
+                .filter
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty());
+            let lower_filter = filter.unwrap_or("").to_ascii_lowercase();
+            let opt_text = plane
+                .optical_config
+                .as_deref()
+                .map(|text| {
+                    let tail = text.rsplit(':').next().unwrap_or(text).trim();
+                    tail.to_string()
+                })
+                .unwrap_or_default();
+            let lower_opt = opt_text.to_ascii_lowercase();
+            let name = if lower_opt.contains("dic") || lower_filter.contains("dic") {
+                "DIC".to_string()
+            } else if lower_filter.contains("dapi") || lower_filter.contains("uv-") {
+                "DAPI".to_string()
+            } else if lower_filter.contains("fitc")
+                || lower_filter.contains("gfp")
+                || lower_filter.contains("fgp")
+            {
+                "GFP".to_string()
+            } else if lower_filter.contains("texas") {
+                "Texas Red".to_string()
+            } else if lower_filter.contains("tritc") {
+                "TRITC".to_string()
+            } else if let Some(filter) = filter {
+                filter.to_string()
+            } else if !opt_text.is_empty() {
+                opt_text.clone()
+            } else if let Some(description) =
+                plane.description.as_deref().map(str::trim).filter(|text| {
+                    !text.is_empty()
+                        && planes
+                            .iter()
+                            .filter(|other| other.description.as_deref() == Some(*text))
+                            .count()
+                            == 1
+                })
+            {
+                description.to_string()
+            } else {
+                name_of(index as u32)
+            };
+            let fluorescence_keyword = [
+                "dapi", "fitc", "gfp", "fgp", "texas", "tritc", "cy3", "cy5", "uv-", "alexa", "af5",
+            ]
+            .iter()
+            .any(|word| lower_filter.contains(word) || name.to_ascii_lowercase().contains(word));
+            let illumination = if name == "DIC"
+                || Illumination::of(&opt_text) == Some(Illumination::Transmitted)
+            {
+                Some(Illumination::Transmitted)
+            } else if fluorescence_keyword {
+                Some(Illumination::Fluorescence)
+            } else {
+                Illumination::of(&name)
+            };
+            let mut component = first;
+            if illumination == Some(Illumination::Transmitted) && count == 3 {
+                component = first + 1;
+            } else {
+                let mut best_mean = f64::NEG_INFINITY;
+                for candidate in first..end {
+                    let mean = mean_of(candidate)?;
+                    if mean > best_mean {
+                        best_mean = mean;
+                        component = candidate;
+                    }
+                }
+            }
+            let tint = tint_for_name(&name).unwrap_or_else(|| {
+                plane
+                    .color_abgr
+                    .filter(|color| color & 0x00ff_ffff != 0x00ff_ffff)
+                    .map(|color| {
+                        [
+                            (color & 0xFF) as f32 / 255.0,
+                            ((color >> 8) & 0xFF) as f32 / 255.0,
+                            ((color >> 16) & 0xFF) as f32 / 255.0,
+                        ]
+                    })
+                    .unwrap_or_else(|| tint_of(views.len() as u32))
+            });
+            views.push(ViewSpec {
+                name,
+                tint,
+                illumination,
+                component,
+            });
+            first = end;
+        }
+        self.views = views;
+        for scene in &mut self.scenes {
+            scene.channels = self.views.len();
+        }
+        Ok(())
     }
 
     fn probe(&self, series: usize, view: &ViewSpec) -> Result<Measured, Error> {

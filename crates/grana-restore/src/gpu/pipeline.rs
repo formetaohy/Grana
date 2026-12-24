@@ -6,10 +6,8 @@ use wgpu::{
 
 pub(crate) struct Pipelines {
     pub layout: BindGroupLayout,
-    pub pad_estimate: ComputePipeline,
-    pub pad_ratio: ComputePipeline,
-    pub blur: ComputePipeline,
-    pub correct: ComputePipeline,
+    pub ratio: ComputePipeline,
+    pub update: ComputePipeline,
 }
 
 impl Pipelines {
@@ -25,10 +23,9 @@ impl Pipelines {
                 storage(1, ShaderStages::COMPUTE, true),
                 storage(2, ShaderStages::COMPUTE, true),
                 storage(3, ShaderStages::COMPUTE, true),
-                storage(4, ShaderStages::COMPUTE, true),
+                storage(4, ShaderStages::COMPUTE, false),
                 storage(5, ShaderStages::COMPUTE, false),
-                storage(6, ShaderStages::COMPUTE, false),
-                storage(7, ShaderStages::COMPUTE, false),
+                storage(6, ShaderStages::COMPUTE, true),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -48,10 +45,8 @@ impl Pipelines {
         };
         Self {
             layout,
-            pad_estimate: pipeline("grana.restore.pad.estimate", "pad_estimate"),
-            pad_ratio: pipeline("grana.restore.pad.ratio", "pad_ratio"),
-            blur: pipeline("grana.restore.blur", "blur"),
-            correct: pipeline("grana.restore.correct", "correct"),
+            ratio: pipeline("grana.restore.ratio", "ratio_pass"),
+            update: pipeline("grana.restore.update", "update_pass"),
         }
     }
 }

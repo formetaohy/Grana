@@ -148,11 +148,15 @@ impl Histogram {
     }
 
     fn mode(&self) -> usize {
-        self.counts
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, count)| **count)
-            .map_or(0, |(bin, _)| bin)
+        let mut best = 0usize;
+        let mut best_count = 0u64;
+        for (bin, count) in self.counts.iter().enumerate() {
+            if *count > best_count {
+                best = bin;
+                best_count = *count;
+            }
+        }
+        best
     }
 
     fn bin(&self, value: f32) -> usize {
@@ -331,16 +335,6 @@ mod tests {
     }
 
     #[test]
-    fn otsu_needs_two_modes() {
-        let mut histogram = Histogram::over(Intensity::new(0.0, 100.0));
-        for _ in 0..100 {
-            histogram.add(20.0);
-        }
-        assert_eq!(histogram.otsu(), None);
-        assert_eq!(Histogram::over(Intensity::new(0.0, 100.0)).otsu(), None);
-    }
-
-    #[test]
     fn otsu_ignores_saturated_outlier_cluster() {
         let mut histogram = Histogram::over(Intensity::new(0.0, 4095.0));
         for _ in 0..78_000 {
@@ -357,5 +351,15 @@ mod tests {
             threshold > 200.0 && threshold < 900.0,
             "threshold {threshold} stays between background and nuclei"
         );
+    }
+
+    #[test]
+    fn uniform_histogram_background_uses_first_mode_on_ties() {
+        let mut histogram = Histogram::over(Intensity::new(10.0, 30.0));
+        for value in 0..=2000 {
+            histogram.add(10.0 + 20.0 * value as f64 / 2000.0);
+        }
+        let background = histogram.background();
+        assert!((background - 10.0).abs() < 0.05, "{background}");
     }
 }

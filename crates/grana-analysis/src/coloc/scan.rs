@@ -63,6 +63,7 @@ pub struct ColocScan {
     no_data: [Option<NoData>; 2],
     region_voxels: u64,
     scales: [[f32; 2]; 2],
+    ranges: [[f32; 2]; 2],
     frames: Vec<ColocFrame>,
     joints: Vec<BTreeMap<u32, u64>>,
     sample: Vec<FrameSample>,
@@ -97,6 +98,7 @@ impl ColocScan {
             no_data,
             region_voxels,
             scales: intensities.map(scale),
+            ranges: intensities.map(|intensity| [intensity.min(), intensity.span()]),
             frames: (0..frames).map(|_| ColocFrame::new(WORKING_BINS)).collect(),
             joints: (0..frames).map(|_| BTreeMap::new()).collect(),
             sample: (0..frames)
@@ -267,6 +269,7 @@ impl ColocScan {
             .map(|frame| aggregate(frame, bins))
             .collect::<Vec<_>>();
         let mut pooled: Vec<(f64, f64)> = Vec::new();
+        let mut frame_pairs: Vec<Vec<(f32, f32)>> = Vec::with_capacity(frames.len());
         for (frame, sample) in frames.iter_mut().zip(&self.sample) {
             let pairs: Vec<(f64, f64)> = sample
                 .included
@@ -283,6 +286,7 @@ impl ColocScan {
             );
             pooled.extend_from_slice(&pairs);
             frame.finish_ranks(&pairs);
+            frame_pairs.push(pairs.iter().map(|&(a, b)| (a as f32, b as f32)).collect());
         }
         let mut pooled_frame = ColocFrame::new(bins);
         for frame in &frames {
@@ -310,6 +314,8 @@ impl ColocScan {
             bins,
             frames,
             joint,
+            frame_pairs,
+            ranges: self.ranges,
             significance,
             cost,
             ranks: total_ranks,

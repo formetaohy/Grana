@@ -9,6 +9,7 @@ use wgpu::{
     Queue, ShaderStages,
 };
 
+use super::schedule::{self, SubBox, Tap};
 use crate::tile::{Box3, PARAMS_BYTES, Plan, TilePlan};
 use crate::{JointGrid, JointSink, JointView, Spill};
 
@@ -96,6 +97,7 @@ pub(crate) struct WorkspaceRun {
     pub(crate) start: u32,
     pub(crate) iterations: u32,
     pub(crate) tikhonov: f32,
+    pub(crate) limits: schedule::Limits,
 }
 
 const CANCELLED: &str = "the multi-view deconvolution was cancelled";
@@ -124,16 +126,18 @@ struct Params {
     p_dims: [u32; 4],
     p_origin: [u32; 4],
     kernel_bank: [u32; 4],
+    dispatch_origin: [u32; 4],
+    dispatch_dims: [u32; 4],
+    pad_dims: [u32; 4],
 }
 
 pub(crate) struct Pipelines {
     layout: BindGroupLayout,
     project: ComputePipeline,
-    blur: ComputePipeline,
-    ratio: ComputePipeline,
+    pad_project: ComputePipeline,
+    blur_ratio: ComputePipeline,
     correct: ComputePipeline,
     accumulate: ComputePipeline,
-    cover: ComputePipeline,
     update: ComputePipeline,
 }
 
@@ -153,13 +157,17 @@ impl Pipelines {
             entries: &[
                 uniform(0, ShaderStages::COMPUTE),
                 storage(1, ShaderStages::COMPUTE, true),
-                storage(2, ShaderStages::COMPUTE, false),
+                storage(2, ShaderStages::COMPUTE, true),
                 storage(3, ShaderStages::COMPUTE, false),
                 storage(4, ShaderStages::COMPUTE, false),
                 storage(5, ShaderStages::COMPUTE, false),
                 storage(6, ShaderStages::COMPUTE, false),
                 storage(7, ShaderStages::COMPUTE, false),
-                storage(8, ShaderStages::COMPUTE, true),
+                storage(8, ShaderStages::COMPUTE, false),
+                storage(9, ShaderStages::COMPUTE, true),
+                storage(10, ShaderStages::COMPUTE, true),
+                storage(11, ShaderStages::COMPUTE, true),
+                storage(12, ShaderStages::COMPUTE, false),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -180,11 +188,10 @@ impl Pipelines {
         Self {
             layout,
             project: pipeline("grana.restore.joint.project", "project"),
-            blur: pipeline("grana.restore.joint.blur", "blur"),
-            ratio: pipeline("grana.restore.joint.ratio", "ratio"),
+            pad_project: pipeline("grana.restore.joint.pad_project", "pad_project"),
+            blur_ratio: pipeline("grana.restore.joint.blur_ratio", "blur_ratio"),
             correct: pipeline("grana.restore.joint.correct", "correct"),
             accumulate: pipeline("grana.restore.joint.accumulate", "accumulate"),
-            cover: pipeline("grana.restore.joint.cover", "cover"),
             update: pipeline("grana.restore.joint.update", "update"),
         }
     }
@@ -194,6 +201,10 @@ struct ViewWorkspace {
     group: BindGroup,
     params: Buffer,
     measured: Buffer,
+    blur_taps: Buffer,
+    corr_taps: Buffer,
+    blur_strides: Option<[u32; 2]>,
+    corr_strides: Option<[u32; 2]>,
 }
 
 struct Geometry {
@@ -203,6 +214,7 @@ struct Geometry {
     kernel_layers: u32,
     kernel_band: u32,
     kernel_voxels: u32,
+    flat_count: u32,
     forward: [[f32; 3]; 3],
     forward_offset: [f32; 3],
     inverse: [[f32; 3]; 3],
@@ -212,6 +224,7 @@ struct Geometry {
 pub(crate) struct JointWorkspace<'a> {
     device: &'a Device,
     queue: &'a Queue,
+    cancel: &'a Cancel,
     pipelines: &'a Pipelines,
     views: Vec<ViewWorkspace>,
     geometry: Vec<Geometry>,
@@ -224,6 +237,8 @@ pub(crate) struct JointWorkspace<'a> {
     shared_spacing: [f32; 3],
     origin: [f32; 3],
     tikhonov: f32,
+    limits: schedule::Limits,
+    pacer: schedule::Pacer,
 }
 
 fn storage_limits(device: &Device) -> u64 {
@@ -251,13 +266,14 @@ impl<'a> JointWorkspace<'a> {
     pub(crate) fn new(
         device: &'a Device,
         queue: &'a Queue,
+        cancel: &'a Cancel,
         pipelines: &'a Pipelines,
         shared: &JointGrid,
         views: &[JointView<'_>],
         plan: &Plan,
     ) -> Result<Self, String> {
         match grana_gpu::scoped(device, || {
-            Self::allocate(device, queue, pipelines, shared, views, plan)
+            Self::allocate(device, queue, cancel, pipelines, shared, views, plan)
         }) {
             Ok(outcome) => outcome,
             Err(wgpu::Error::OutOfMemory { .. }) => Err(
@@ -273,6 +289,7 @@ impl<'a> JointWorkspace<'a> {
     fn allocate(
         device: &'a Device,
         queue: &'a Queue,
+        cancel: &'a Cancel,
         pipelines: &'a Pipelines,
         shared: &JointGrid,
         views: &[JointView<'_>],
@@ -297,6 +314,12 @@ impl<'a> JointWorkspace<'a> {
             cap,
             "grana.restore.joint.denominator",
             bytes(plan.core_dims),
+        )?;
+        let proj_pad = create_storage(
+            device,
+            cap,
+            "grana.restore.joint.proj_pad",
+            bytes(plan.pad_dims),
         )?;
         let core_bytes = bytes(plan.core_dims);
         if core_bytes > device.limits().max_buffer_size {
@@ -337,20 +360,35 @@ impl<'a> JointWorkspace<'a> {
                 create_storage(device, cap, "grana.restore.joint.measured", bytes(q_dims))?;
             let projected =
                 create_storage(device, cap, "grana.restore.joint.projected", bytes(r_dims))?;
-            let blurred =
-                create_storage(device, cap, "grana.restore.joint.blurred", bytes(q_dims))?;
+            let ratio_values =
+                create_storage(device, cap, "grana.restore.joint.ratio", bytes(q_dims))?;
             let corrected =
                 create_storage(device, cap, "grana.restore.joint.corrected", bytes(p_dims))?;
+            let normalization = create_storage(
+                device,
+                cap,
+                "grana.restore.joint.normalization",
+                bytes(p_dims),
+            )?;
+            let tap_bytes = (u64::from(view.kernel_voxels) * size_of::<Tap>() as u64).max(16);
+            let blur_taps =
+                create_storage(device, cap, "grana.restore.joint.blur_taps", tap_bytes)?;
+            let corr_taps =
+                create_storage(device, cap, "grana.restore.joint.corr_taps", tap_bytes)?;
             let bindings = [
                 params.as_entire_binding(),
                 estimate.as_entire_binding(),
                 measured.as_entire_binding(),
                 projected.as_entire_binding(),
-                blurred.as_entire_binding(),
+                ratio_values.as_entire_binding(),
                 corrected.as_entire_binding(),
+                normalization.as_entire_binding(),
                 numerator.as_entire_binding(),
                 denominator.as_entire_binding(),
                 taps.as_entire_binding(),
+                blur_taps.as_entire_binding(),
+                corr_taps.as_entire_binding(),
+                proj_pad.as_entire_binding(),
             ];
             let entries = bindings
                 .into_iter()
@@ -365,10 +403,23 @@ impl<'a> JointWorkspace<'a> {
                 layout: &pipelines.layout,
                 entries: &entries,
             });
+            let flat_count = if view.kernel_layers <= 1 {
+                let kv = view.kernel_voxels as usize;
+                view.kernel[..kv]
+                    .iter()
+                    .filter(|&&weight| weight != 0.0)
+                    .count() as u32
+            } else {
+                0
+            };
             workspaces.push(ViewWorkspace {
                 group,
                 params,
                 measured,
+                blur_taps,
+                corr_taps,
+                blur_strides: None,
+                corr_strides: None,
             });
             geometry.push(Geometry {
                 dims: view.dims,
@@ -377,6 +428,7 @@ impl<'a> JointWorkspace<'a> {
                 kernel_layers: view.kernel_layers,
                 kernel_band: view.kernel_band,
                 kernel_voxels: view.kernel_voxels,
+                flat_count,
                 forward: view.forward,
                 forward_offset: view.forward_offset,
                 inverse: view.inverse,
@@ -386,6 +438,7 @@ impl<'a> JointWorkspace<'a> {
         Ok(Self {
             device,
             queue,
+            cancel,
             pipelines,
             views: workspaces,
             geometry,
@@ -398,6 +451,8 @@ impl<'a> JointWorkspace<'a> {
             shared_spacing: shared.spacing,
             origin: shared.origin,
             tikhonov: 0.0,
+            limits: schedule::Limits::DEFAULT,
+            pacer: schedule::Pacer::new(),
         })
     }
 
@@ -410,6 +465,7 @@ impl<'a> JointWorkspace<'a> {
         sink: &mut JointSink<'_>,
     ) -> Result<Spill, String> {
         self.tikhonov = run.tikhonov;
+        self.limits = run.limits;
         let mut front = initial;
         let mut back = Spill::create(self.shared_dims)?;
         let tiles = self.plan.tiles.clone();
@@ -442,6 +498,7 @@ impl<'a> JointWorkspace<'a> {
             while let Some(finished) = pending.pop_front() {
                 self.collect(finished, &mut back)?;
             }
+            self.pacer.finish(self.device)?;
             std::mem::swap(&mut front, &mut back);
             (sink.progress)(iteration + 1, run.iterations);
             (sink.state)(iteration + 1, &front)?;
@@ -537,9 +594,40 @@ impl<'a> JointWorkspace<'a> {
                 geometry.kernel_layers,
                 geometry.kernel_band,
                 geometry.kernel_voxels,
-                0,
+                geometry.flat_count,
             ],
+            dispatch_origin: [0; 4],
+            dispatch_dims: [0; 4],
+            pad_dims: [0; 4],
         }
+    }
+
+    fn submit_box(
+        &mut self,
+        pipeline: &ComputePipeline,
+        params_buf: &Buffer,
+        group: &BindGroup,
+        base: &Params,
+        sub: SubBox,
+    ) -> Result<(), String> {
+        if self.cancel.cancelled() {
+            return Err(CANCELLED.to_string());
+        }
+        let mut params = *base;
+        params.dispatch_origin = [sub.origin[0], sub.origin[1], sub.origin[2], 0];
+        params.dispatch_dims = [sub.dims[0], sub.dims[1], sub.dims[2], 0];
+        self.queue
+            .write_buffer(params_buf, 0, bytemuck::bytes_of(&params));
+        let mut encoder = new_encoder(self.device);
+        dispatch(&mut encoder, pipeline, group, sub.dims);
+        let submitted = self.queue.submit([encoder.finish()]);
+        self.pacer.track(
+            self.device,
+            submitted,
+            sub.work,
+            self.limits.in_flight_work,
+            self.cancel,
+        )
     }
 
     fn submit_tile(
@@ -556,13 +644,22 @@ impl<'a> JointWorkspace<'a> {
         let pipelines = self.pipelines;
         let packed = front.read_region(tile.estimate.origin, tile.estimate.dims)?;
         queue.write_buffer(&self.estimate, 0, bytemuck::cast_slice(&packed));
-        let mut encoder = new_encoder(device);
-        encoder.clear_buffer(&self.numerator, 0, None);
-        encoder.clear_buffer(&self.denominator, 0, None);
+        let mut setup = new_encoder(device);
+        setup.clear_buffer(&self.numerator, 0, None);
+        setup.clear_buffer(&self.denominator, 0, None);
+        let setup_sub = queue.submit([setup.finish()]);
+        self.pacer.track(
+            device,
+            setup_sub,
+            tile.core.voxels() * 4,
+            self.limits.in_flight_work,
+            self.cancel,
+        )?;
+
         for index in 0..self.views.len() {
-            let workspace = &self.views[index];
-            let params = self.params_for(index, tile);
-            queue.write_buffer(&workspace.params, 0, bytemuck::bytes_of(&params));
+            if self.cancel.cancelled() {
+                return Err(CANCELLED.to_string());
+            }
             let Some(planned) = tile.views[index].p else {
                 continue;
             };
@@ -573,39 +670,108 @@ impl<'a> JointWorkspace<'a> {
                 .q
                 .expect("an active view plans its ratio box");
             let pixels = cache.load(tile_index, index, q, views)?;
-            queue.write_buffer(&workspace.measured, 0, bytemuck::cast_slice(&pixels));
-            dispatch(&mut encoder, &pipelines.project, &workspace.group, r.dims);
-            dispatch(&mut encoder, &pipelines.blur, &workspace.group, q.dims);
-            dispatch(&mut encoder, &pipelines.ratio, &workspace.group, q.dims);
-            dispatch(
-                &mut encoder,
-                &pipelines.correct,
-                &workspace.group,
-                planned.dims,
-            );
-            dispatch(
-                &mut encoder,
-                &pipelines.accumulate,
-                &workspace.group,
-                tile.core.dims,
-            );
-            dispatch(
-                &mut encoder,
-                &pipelines.cover,
-                &workspace.group,
-                tile.core.dims,
-            );
+            let params = self.params_for(index, tile);
+            let geometry = &self.geometry[index];
+            let kv = geometry.kernel_voxels;
+            let layers = geometry.kernel_layers;
+            let flat_count = geometry.flat_count;
+            let lim = geometry.dims;
+            let c = [
+                geometry.kernel_dims[0] / 2,
+                geometry.kernel_dims[1] / 2,
+                geometry.kernel_dims[2] / 2,
+            ];
+            let s_dims = [
+                q.dims[0] + c[0] * 2,
+                q.dims[1] + c[1] * 2,
+                q.dims[2] + c[2] * 2,
+            ];
+            let mut params = params;
+            params.pad_dims = [s_dims[0], s_dims[1], s_dims[2], 0];
+            let (group, params_buf) = {
+                let workspace = &mut self.views[index];
+                queue.write_buffer(&workspace.params, 0, bytemuck::bytes_of(&params));
+                queue.write_buffer(&workspace.measured, 0, bytemuck::cast_slice(&pixels));
+                if layers <= 1 {
+                    if workspace.blur_strides != Some([s_dims[0], s_dims[1]]) {
+                        let flat = schedule::flat_taps(
+                            views[index].kernel,
+                            views[index].kernel_dims,
+                            s_dims[0],
+                            s_dims[1],
+                        );
+                        queue.write_buffer(&workspace.blur_taps, 0, bytemuck::cast_slice(&flat));
+                        workspace.blur_strides = Some([s_dims[0], s_dims[1]]);
+                    }
+                    if workspace.corr_strides != Some([q.dims[0], q.dims[1]]) {
+                        let flat = schedule::flat_taps(
+                            views[index].kernel,
+                            views[index].kernel_dims,
+                            q.dims[0],
+                            q.dims[1],
+                        );
+                        queue.write_buffer(&workspace.corr_taps, 0, bytemuck::cast_slice(&flat));
+                        workspace.corr_strides = Some([q.dims[0], q.dims[1]]);
+                    }
+                }
+                (workspace.group.clone(), workspace.params.clone())
+            };
+
+            for sub in schedule::sub_boxes(r.dims, self.limits, |_, _| 16) {
+                self.submit_box(&pipelines.project, &params_buf, &group, &params, sub)?;
+            }
+            if layers <= 1 {
+                for sub in schedule::sub_boxes(s_dims, self.limits, |_, _| 24) {
+                    self.submit_box(&pipelines.pad_project, &params_buf, &group, &params, sub)?;
+                }
+            }
+            let blur_boxes = if layers <= 1 {
+                schedule::sub_boxes(q.dims, self.limits, |_, _| u64::from(flat_count.max(1)))
+            } else {
+                schedule::sub_boxes(q.dims, self.limits, |_, _| u64::from(kv) * 4)
+            };
+            for sub in blur_boxes {
+                self.submit_box(&pipelines.blur_ratio, &params_buf, &group, &params, sub)?;
+            }
+            for sub in schedule::sub_boxes(planned.dims, self.limits, |origin, sub_dims| {
+                let inside = (0..3).all(|axis| {
+                    let lo = planned.origin[axis] + origin[axis];
+                    let hi = lo + sub_dims[axis] - 1;
+                    lo >= c[axis]
+                        && lo.saturating_sub(c[axis]) >= q.origin[axis]
+                        && hi + c[axis] < q.origin[axis] + q.dims[axis]
+                        && hi + c[axis] < lim[axis]
+                });
+                if layers <= 1 && inside {
+                    u64::from(flat_count.max(1))
+                } else {
+                    u64::from(kv) * 8
+                }
+            }) {
+                self.submit_box(&pipelines.correct, &params_buf, &group, &params, sub)?;
+            }
+            for sub in schedule::sub_boxes(tile.core.dims, self.limits, |_, _| 64) {
+                self.submit_box(&pipelines.accumulate, &params_buf, &group, &params, sub)?;
+            }
         }
-        dispatch(
-            &mut encoder,
-            &pipelines.update,
-            &self.views[0].group,
-            tile.core.dims,
-        );
+        let update_params = self.params_for(0, tile);
+        let (group, params_buf) = (self.views[0].group.clone(), self.views[0].params.clone());
+        for sub in schedule::sub_boxes(tile.core.dims, self.limits, |_, _| 16) {
+            self.submit_box(&pipelines.update, &params_buf, &group, &update_params, sub)?;
+        }
         let bytes = tile.core.voxels() * 4;
+        let mut encoder = new_encoder(device);
         self.readback
             .stage(&mut encoder, slot, 0, &self.numerator, bytes);
-        Ok(queue.submit([encoder.finish()]))
+        let submitted = queue.submit([encoder.finish()]);
+        self.pacer.track(
+            device,
+            submitted.clone(),
+            tile.core.voxels() * 4,
+            self.limits.in_flight_work,
+            self.cancel,
+        )?;
+        Ok(submitted)
     }
 }
 

@@ -1,15 +1,14 @@
-pub(super) const PARAMETERS: usize = 5;
+pub(super) const PARAMETERS: usize = 4;
 
 const ITERATIONS: usize = 200;
 
 const ATTEMPTS: usize = 8;
 
-const FLOOR: f64 = 1.0e-9;
-
 pub(super) fn fit(
     x: &[f32],
     y: &[f64],
     starts: &[[f64; PARAMETERS]],
+    bounds: &[(f64, f64); PARAMETERS],
     model: impl Fn(f64, &[f64; PARAMETERS]) -> f64,
 ) -> Option<([f64; PARAMETERS], f64)> {
     assert_eq!(x.len(), y.len(), "a fit pairs every sample with a value");
@@ -18,7 +17,7 @@ pub(super) fn fit(
     }
     let mut best: Option<([f64; PARAMETERS], f64)> = None;
     for start in starts {
-        let Some(found) = descend(x, y, start, &model) else {
+        let Some(found) = descend(x, y, start, bounds, &model) else {
             continue;
         };
         if best.is_none_or(|(_, cost)| found.1 < cost) {
@@ -32,9 +31,10 @@ fn descend(
     x: &[f32],
     y: &[f64],
     start: &[f64; PARAMETERS],
+    bounds: &[(f64, f64); PARAMETERS],
     model: &impl Fn(f64, &[f64; PARAMETERS]) -> f64,
 ) -> Option<([f64; PARAMETERS], f64)> {
-    let mut parameters = clamp(*start);
+    let mut parameters = clamp(*start, bounds);
     let mut cost = residual(x, y, &parameters, model);
     if !cost.is_finite() {
         return None;
@@ -44,12 +44,21 @@ fn descend(
         let mut jacobian = vec![[0.0f64; PARAMETERS]; x.len()];
         for sample in 0..x.len() {
             for parameter in 0..PARAMETERS {
-                let step = (parameters[parameter].abs() * 1.0e-4).max(1.0e-7);
+                let span = bounds[parameter].1 - bounds[parameter].0;
+                let step = (span * 1.0e-5).max(1.0e-7);
                 let mut shifted = parameters;
-                shifted[parameter] += step;
-                let moved = model(f64::from(x[sample]), &shifted);
-                let held = model(f64::from(x[sample]), &parameters);
-                jacobian[sample][parameter] = (moved - held) / step;
+                shifted[parameter] = (parameters[parameter] + step).min(bounds[parameter].1);
+                if shifted[parameter] <= parameters[parameter] {
+                    shifted[parameter] = (parameters[parameter] - step).max(bounds[parameter].0);
+                }
+                let delta = shifted[parameter] - parameters[parameter];
+                if delta.abs() <= f64::EPSILON {
+                    jacobian[sample][parameter] = 0.0;
+                } else {
+                    let moved = model(f64::from(x[sample]), &shifted);
+                    let held = model(f64::from(x[sample]), &parameters);
+                    jacobian[sample][parameter] = (moved - held) / delta;
+                }
             }
         }
         let mut normal = [[0.0f64; PARAMETERS]; PARAMETERS];
@@ -67,7 +76,7 @@ fn descend(
         for _ in 0..ATTEMPTS {
             let mut system = normal;
             for parameter in 0..PARAMETERS {
-                system[parameter][parameter] += damping * normal[parameter][parameter].max(FLOOR);
+                system[parameter][parameter] += damping * normal[parameter][parameter].max(1.0e-12);
             }
             let right = gradient.map(|value| -value);
             let Some(delta) = solve(system, right) else {
@@ -76,7 +85,8 @@ fn descend(
             };
             let mut candidate = parameters;
             for parameter in 0..PARAMETERS {
-                candidate[parameter] = (parameters[parameter] + delta[parameter]).max(FLOOR);
+                candidate[parameter] = (parameters[parameter] + delta[parameter])
+                    .clamp(bounds[parameter].0, bounds[parameter].1);
             }
             let next = residual(x, y, &candidate, model);
             if next.is_finite() && next < cost {
@@ -116,14 +126,13 @@ fn residual(
         .sum()
 }
 
-fn clamp(parameters: [f64; PARAMETERS]) -> [f64; PARAMETERS] {
-    parameters.map(|value| {
-        if value.is_finite() {
-            value.max(FLOOR)
-        } else {
-            FLOOR
-        }
-    })
+fn clamp(parameters: [f64; PARAMETERS], bounds: &[(f64, f64); PARAMETERS]) -> [f64; PARAMETERS] {
+    let mut out = parameters;
+    for (slot, (lo, hi)) in out.iter_mut().zip(bounds) {
+        let value = if slot.is_finite() { *slot } else { *lo };
+        *slot = value.clamp(*lo, *hi);
+    }
+    out
 }
 
 fn solve(

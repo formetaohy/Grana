@@ -207,6 +207,11 @@ pub(crate) struct SelectionArgs {
         help = "Explicit element, table key or column path for an unlistable store; repeatable"
     )]
     pub select: Vec<String>,
+    #[arg(
+        long = "time-pages",
+        help = "Read TIFF pages or sequences as time frames"
+    )]
+    pub time_pages: bool,
 }
 
 #[derive(Args)]
@@ -620,7 +625,7 @@ pub(crate) struct DeconvolveArgs {
     #[arg(
         long,
         value_name = "FILE|CHANNEL=FILE",
-        help = "Point spread function toml; repeat as CHANNEL=FILE to map channels"
+        help = "PSF .toml or image; repeat as CHANNEL=FILE for channels"
     )]
     pub psf: Vec<String>,
     #[arg(

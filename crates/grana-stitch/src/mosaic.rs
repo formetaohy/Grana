@@ -1,10 +1,19 @@
-use std::collections::VecDeque;
+use std::ops::RangeInclusive;
 
 use crate::Error;
 
 const MIN_OVERLAP: i64 = 16;
-const MIN_AGREEMENT: f32 = 0.4;
-const RELAXATIONS: usize = 64;
+const MIN_OVERLAP_FRACTION: f64 = 0.03;
+const MAX_PERPENDICULAR_SHIFT: f64 = 0.2;
+const MAX_OVERLAP_FRACTION: f64 = 1.0;
+const COARSE_STEP: i64 = 3;
+const FINE_RADIUS: i64 = 4;
+const CONFIDENT_SCORE: f64 = 0.5;
+const REGULARIZATION: f64 = 0.01;
+const ROUNDS: usize = 15;
+const EARLY_HALF: i64 = 4;
+const LATE_HALF: i64 = 2;
+const PCG_ITERATIONS: usize = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -12,33 +21,22 @@ pub enum Side {
     Below,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Offset {
-    pub x: i64,
-    pub y: i64,
+    pub x: f64,
+    pub y: f64,
 }
 
 impl Offset {
-    pub fn new(x: i64, y: i64) -> Self {
+    pub fn new(x: f64, y: f64) -> Self {
         Self { x, y }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Edge {
-    pub first: usize,
-    pub second: usize,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pair {
     pub offset: Offset,
-}
-
-impl Edge {
-    pub fn new(first: usize, second: usize, offset: Offset) -> Self {
-        Self {
-            first,
-            second,
-            offset,
-        }
-    }
+    pub score: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -116,6 +114,182 @@ impl Integral {
     }
 }
 
+struct Bounds {
+    x: RangeInclusive<i64>,
+    y: RangeInclusive<i64>,
+}
+
+pub struct Overlap {
+    first: usize,
+    second: usize,
+    side: Side,
+    width: i64,
+    height: i64,
+    bounds: Bounds,
+    first_integral: Integral,
+    second_integral: Integral,
+    cross: Vec<f64>,
+    across: usize,
+    down: usize,
+}
+
+impl Overlap {
+    pub fn new(
+        first: usize,
+        second: usize,
+        side: Side,
+        first_plane: &Plane,
+        second_plane: &Plane,
+    ) -> Result<Self, Error> {
+        if (first_plane.width, first_plane.height) != (second_plane.width, second_plane.height) {
+            return Err(Error::new(
+                "the tiles of a mosaic share the extent of their registration plane",
+            ));
+        }
+        let width = first_plane.width as i64;
+        let height = first_plane.height as i64;
+        let bounds = search_bounds(width, height, side);
+        if bounds.x.is_empty() || bounds.y.is_empty() {
+            return Err(Error::new("the tiles share no overlapping region"));
+        }
+        Ok(Self {
+            first,
+            second,
+            side,
+            width,
+            height,
+            bounds,
+            first_integral: Integral::new(first_plane),
+            second_integral: Integral::new(second_plane),
+            cross: correlate(first_plane, second_plane),
+            across: (2 * first_plane.width - 1).next_power_of_two(),
+            down: (2 * first_plane.height - 1).next_power_of_two(),
+        })
+    }
+
+    fn score(&self, x: i64, y: i64) -> Option<f64> {
+        normalized(
+            self.width,
+            self.height,
+            &self.first_integral,
+            &self.second_integral,
+            &self.cross,
+            self.across,
+            self.down,
+            x,
+            y,
+        )
+    }
+
+    fn subpixel(&self, x: i64, y: i64) -> Pair {
+        let center = self.score(x, y).unwrap_or(0.0);
+        let shift = |low: Option<f64>, high: Option<f64>| {
+            let (Some(low), Some(high)) = (low, high) else {
+                return 0.0;
+            };
+            let denominator = low - 2.0 * center + high;
+            if denominator >= 0.0 || denominator.abs() < 1.0e-12 {
+                return 0.0;
+            }
+            (0.5 * (low - high) / denominator).clamp(-0.5, 0.5)
+        };
+        let dx = shift(self.score(x - 1, y), self.score(x + 1, y));
+        let dy = shift(self.score(x, y - 1), self.score(x, y + 1));
+        Pair {
+            offset: Offset::new(x as f64 + dx, y as f64 + dy),
+            score: center,
+        }
+    }
+
+    fn local_window(&self, cx: i64, cy: i64, half: i64, penalty: f64) -> Pair {
+        let mut best: Option<(i64, i64, f64)> = None;
+        let mut best_objective = f64::NEG_INFINITY;
+        for y in (cy - half)..=(cy + half) {
+            for x in (cx - half)..=(cx + half) {
+                let Some(score) = self.score(x, y) else {
+                    continue;
+                };
+                let dx = x as f64 - cx as f64;
+                let dy = y as f64 - cy as f64;
+                let objective = score - penalty * (dx * dx + dy * dy);
+                if objective > best_objective {
+                    best_objective = objective;
+                    best = Some((x, y, score));
+                }
+            }
+        }
+        match best {
+            Some((x, y, _)) => self.subpixel(x, y),
+            None => Pair {
+                offset: Offset::new(cx as f64, cy as f64),
+                score: 0.0,
+            },
+        }
+    }
+
+    pub(crate) fn broad(&self) -> Pair {
+        let mut best: Option<(i64, i64, f64)> = None;
+        for y in (*self.bounds.y.start()..=*self.bounds.y.end()).step_by(COARSE_STEP as usize) {
+            for x in (*self.bounds.x.start()..=*self.bounds.x.end()).step_by(COARSE_STEP as usize) {
+                let Some(score) = self.score(x, y) else {
+                    continue;
+                };
+                if best.is_none_or(|(_, _, current)| score > current) {
+                    best = Some((x, y, score));
+                }
+            }
+        }
+        match best {
+            Some((x, y, _)) => self.local_window(x, y, FINE_RADIUS + COARSE_STEP, 0.0),
+            None => Pair {
+                offset: Offset::new(
+                    (*self.bounds.x.start() + *self.bounds.x.end()) as f64 * 0.5,
+                    (*self.bounds.y.start() + *self.bounds.y.end()) as f64 * 0.5,
+                ),
+                score: 0.0,
+            },
+        }
+    }
+
+    pub(crate) fn refine(&self, offset: Offset, half: i64, penalty: f64) -> Pair {
+        self.local_window(
+            offset.x.round() as i64,
+            offset.y.round() as i64,
+            half,
+            penalty,
+        )
+    }
+}
+
+pub(crate) fn parallel_map<T, R, F>(items: &[T], work: F) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync,
+{
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |count| count.get())
+        .clamp(1, 16)
+        .min(items.len().max(1));
+    let chunk = items.len().div_ceil(workers).max(1);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for slice in items.chunks(chunk) {
+            let work = &work;
+            handles.push(scope.spawn(move || slice.iter().map(work).collect::<Vec<R>>()));
+        }
+        let mut out = Vec::with_capacity(items.len());
+        for handle in handles {
+            out.extend(
+                handle
+                    .join()
+                    .expect("a registration worker finishes without panicking"),
+            );
+        }
+        out
+    })
+}
+
 fn transform(
     values: &mut [rustfft::num_complex::Complex<f64>],
     across: usize,
@@ -170,97 +344,66 @@ fn correlate(first: &Plane, second: &Plane) -> Vec<f64> {
         }
         spectrum
     };
-    let mut planner = rustfft::FftPlanner::new();
+    thread_local! {
+        static PLANNER: std::cell::RefCell<rustfft::FftPlanner<f64>> =
+            std::cell::RefCell::new(rustfft::FftPlanner::new());
+    }
     let mut left = fill(first);
     let mut right = fill(second);
-    transform(&mut left, across, down, false, &mut planner);
-    transform(&mut right, across, down, false, &mut planner);
+    PLANNER.with(|planner| {
+        let mut planner = planner.borrow_mut();
+        transform(&mut left, across, down, false, &mut planner);
+        transform(&mut right, across, down, false, &mut planner);
+    });
     for (held, other) in left.iter_mut().zip(&right) {
         *held *= other.conj();
     }
-    transform(&mut left, across, down, true, &mut planner);
+    PLANNER.with(|planner| {
+        let mut planner = planner.borrow_mut();
+        transform(&mut left, across, down, true, &mut planner);
+    });
     left.into_iter().map(|value| value.re).collect()
 }
 
-pub fn estimate(first: &Plane, second: &Plane, side: Side) -> Result<Offset, Error> {
-    if (first.width, first.height) != (second.width, second.height) {
-        return Err(Error::new(
-            "the tiles of a mosaic share the extent of their registration plane",
-        ));
-    }
-    let bounds = search_bounds(first.width, first.height, side, MIN_OVERLAP);
-    if bounds.x.is_empty() || bounds.y.is_empty() {
-        return Err(Error::new("the tiles share no overlapping region"));
-    }
-    let first_integral = Integral::new(first);
-    let second_integral = Integral::new(second);
-    let cross = correlate(first, second);
-    let across = (2 * first.width - 1).next_power_of_two();
-    let down = (2 * first.height - 1).next_power_of_two();
-    let mut best: Option<(Offset, f32)> = None;
-    for y in bounds.y {
-        for x in bounds.x.clone() {
-            let offset = Offset::new(x, y);
-            let Some(score) = normalized(
-                first,
-                &first_integral,
-                &second_integral,
-                &cross,
-                across,
-                down,
-                offset,
-            ) else {
-                continue;
-            };
-            if best.is_none_or(|(_, current)| score > current) {
-                best = Some((offset, score));
-            }
-        }
-    }
-    match best {
-        Some((offset, score)) if score >= MIN_AGREEMENT => Ok(offset),
-        Some((_, score)) => Err(Error::new(format!(
-            "the tiles overlap by too little structure to register (correlation {score:.2})"
-        ))),
-        None => Err(Error::new("the tiles share no overlapping region")),
-    }
-}
-
-#[derive(Clone, Debug)]
-struct Bounds {
-    x: std::ops::RangeInclusive<i64>,
-    y: std::ops::RangeInclusive<i64>,
-}
-
-fn search_bounds(width: usize, height: usize, side: Side, overlap: i64) -> Bounds {
-    let (width, height) = (width as i64, height as i64);
+fn search_bounds(width: i64, height: i64, side: Side) -> Bounds {
+    let (overlap_x, overlap_y) = (
+        (width as f64 * MIN_OVERLAP_FRACTION) as i64,
+        (height as f64 * MIN_OVERLAP_FRACTION) as i64,
+    );
+    let overlap_x = overlap_x.max(MIN_OVERLAP).min(width / 2);
+    let overlap_y = overlap_y.max(MIN_OVERLAP).min(height / 2);
+    let max_overlap_x = ((1.0 - MAX_OVERLAP_FRACTION) * width as f64) as i64;
+    let max_overlap_y = ((1.0 - MAX_OVERLAP_FRACTION) * height as f64) as i64;
+    let margin_y = (MAX_PERPENDICULAR_SHIFT * height as f64) as i64;
+    let margin_x = (MAX_PERPENDICULAR_SHIFT * width as f64) as i64;
     match side {
         Side::Right => Bounds {
-            x: 1..=width - overlap,
-            y: -(height - overlap)..=height - overlap,
+            x: max_overlap_x..=width - overlap_x,
+            y: -margin_y..=margin_y,
         },
         Side::Below => Bounds {
-            x: -(width - overlap)..=width - overlap,
-            y: 1..=height - overlap,
+            x: -margin_x..=margin_x,
+            y: max_overlap_y..=height - overlap_y,
         },
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn normalized(
-    first: &Plane,
+    width: i64,
+    height: i64,
     first_integral: &Integral,
     second_integral: &Integral,
     cross: &[f64],
     across: usize,
     down: usize,
-    offset: Offset,
-) -> Option<f32> {
-    let width = first.width as i64;
-    let height = first.height as i64;
-    let x_start = offset.x.max(0);
-    let x_end = (width + offset.x).min(width);
-    let y_start = offset.y.max(0);
-    let y_end = (height + offset.y).min(height);
+    offset_x: i64,
+    offset_y: i64,
+) -> Option<f64> {
+    let x_start = offset_x.max(0);
+    let x_end = (width + offset_x).min(width);
+    let y_start = offset_y.max(0);
+    let y_end = (height + offset_y).min(height);
     if x_end - x_start < MIN_OVERLAP || y_end - y_start < MIN_OVERLAP {
         return None;
     }
@@ -272,85 +415,266 @@ fn normalized(
         y_end as usize,
     );
     let (right, right_square) = second_integral.rect(
-        (x_start - offset.x) as usize,
-        (x_end - offset.x) as usize,
-        (y_start - offset.y) as usize,
-        (y_end - offset.y) as usize,
+        (x_start - offset_x) as usize,
+        (x_end - offset_x) as usize,
+        (y_start - offset_y) as usize,
+        (y_end - offset_y) as usize,
     );
-    let lag_x = offset.x.rem_euclid(across as i64) as usize;
-    let lag_y = offset.y.rem_euclid(down as i64) as usize;
+    let lag_x = offset_x.rem_euclid(across as i64) as usize;
+    let lag_y = offset_y.rem_euclid(down as i64) as usize;
     let product = cross[lag_x + across * lag_y];
     let covariance = product - left * right / count;
     let variance = (left_square - left * left / count).max(0.0)
         * (right_square - right * right / count).max(0.0);
     let scale = variance.sqrt();
-    (scale > 0.0 && scale.is_finite() && covariance.is_finite())
-        .then(|| (covariance / scale) as f32)
+    (scale > 0.0 && scale.is_finite() && covariance.is_finite()).then(|| covariance / scale)
 }
 
-pub fn solve(count: usize, edges: &[Edge]) -> Result<Vec<Offset>, Error> {
-    assert!(count > 0, "a mosaic holds at least one tile");
-    let mut adjacency = vec![Vec::new(); count];
-    for (index, edge) in edges.iter().enumerate() {
-        assert!(
-            edge.first < count && edge.second < count && edge.first != edge.second,
-            "a mosaic edge joins two distinct tiles"
-        );
-        adjacency[edge.first].push((edge.second, index, true));
-        adjacency[edge.second].push((edge.first, index, false));
+fn median(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let middle = values.len() / 2;
+    if values.len().is_multiple_of(2) {
+        0.5 * (values[middle - 1] + values[middle])
+    } else {
+        values[middle]
     }
-    let mut positions = vec![Offset::default(); count];
+}
+
+fn consensus(overlaps: &[Overlap], pairs: &[Pair], side: Side) -> Offset {
+    let all = overlaps
+        .iter()
+        .zip(pairs)
+        .filter(|(overlap, _)| overlap.side == side)
+        .map(|(_, pair)| pair.offset)
+        .collect::<Vec<_>>();
+    if all.is_empty() {
+        return Offset::default();
+    }
+    let strong = overlaps
+        .iter()
+        .zip(pairs)
+        .filter(|(overlap, pair)| overlap.side == side && pair.score >= CONFIDENT_SCORE)
+        .map(|(_, pair)| pair.offset)
+        .collect::<Vec<_>>();
+    let chosen = if strong.is_empty() { &all } else { &strong };
+    let mut xs = chosen.iter().map(|offset| offset.x).collect::<Vec<_>>();
+    let mut ys = chosen.iter().map(|offset| offset.y).collect::<Vec<_>>();
+    Offset::new(median(&mut xs), median(&mut ys))
+}
+
+struct Constraint {
+    first: usize,
+    second: usize,
+    target: Offset,
+    weight: f64,
+}
+
+fn solve_positions(count: usize, constraints: &[Constraint], initial: &[Offset]) -> Vec<Offset> {
+    let size = count * 2;
+    let mut diagonal = vec![0.0f64; size];
+    let mut rhs = vec![0.0f64; size];
+    for constraint in constraints {
+        let f = 2 * constraint.first;
+        let s = 2 * constraint.second;
+        diagonal[f] += constraint.weight;
+        diagonal[f + 1] += constraint.weight;
+        diagonal[s] += constraint.weight;
+        diagonal[s + 1] += constraint.weight;
+        rhs[s] += constraint.weight * constraint.target.x;
+        rhs[s + 1] += constraint.weight * constraint.target.y;
+        rhs[f] -= constraint.weight * constraint.target.x;
+        rhs[f + 1] -= constraint.weight * constraint.target.y;
+    }
+    for value in &mut diagonal[..2] {
+        *value = 1.0;
+    }
+    for value in &mut rhs[..2] {
+        *value = 0.0;
+    }
+    for value in diagonal.iter_mut().skip(2) {
+        *value = value.max(1.0e-12);
+    }
+    let apply = |input: &[f64], output: &mut [f64]| {
+        output.fill(0.0);
+        for constraint in constraints {
+            let f = 2 * constraint.first;
+            let s = 2 * constraint.second;
+            let dx = input[s] - input[f];
+            let dy = input[s + 1] - input[f + 1];
+            output[s] += constraint.weight * dx;
+            output[s + 1] += constraint.weight * dy;
+            output[f] -= constraint.weight * dx;
+            output[f + 1] -= constraint.weight * dy;
+        }
+        output[0] = 0.0;
+        output[1] = 0.0;
+    };
+    let mut x = Vec::with_capacity(size);
+    for offset in initial {
+        x.push(offset.x);
+        x.push(offset.y);
+    }
+    x[0] = 0.0;
+    x[1] = 0.0;
+    let mut ax = vec![0.0f64; size];
+    apply(&x, &mut ax);
+    let mut r = rhs
+        .iter()
+        .zip(&ax)
+        .map(|(b, ax)| b - ax)
+        .collect::<Vec<_>>();
+    r[0] = 0.0;
+    r[1] = 0.0;
+    let norm_rhs = rhs
+        .iter()
+        .map(|value| value * value)
+        .sum::<f64>()
+        .sqrt()
+        .max(1.0);
+    let mut z = r
+        .iter()
+        .zip(&diagonal)
+        .map(|(r, d)| r / d)
+        .collect::<Vec<_>>();
+    let mut p = z.clone();
+    let mut rz = r.iter().zip(&z).map(|(r, z)| r * z).sum::<f64>();
+    for _ in 0..PCG_ITERATIONS {
+        apply(&p, &mut ax);
+        let denominator = p.iter().zip(&ax).map(|(p, a)| p * a).sum::<f64>();
+        if denominator <= 0.0 || !denominator.is_finite() {
+            break;
+        }
+        let alpha = rz / denominator;
+        for (x_value, step_value) in x.iter_mut().zip(&p) {
+            *x_value += alpha * step_value;
+        }
+        for (r_value, ax_value) in r.iter_mut().zip(&ax) {
+            *r_value -= alpha * ax_value;
+        }
+        let residual = r.iter().map(|value| value * value).sum::<f64>().sqrt();
+        if residual <= 1.0e-10 * norm_rhs {
+            break;
+        }
+        for (z_value, (r_value, d_value)) in z.iter_mut().zip(r.iter().zip(&diagonal)) {
+            *z_value = r_value / d_value;
+        }
+        let next = r.iter().zip(&z).map(|(r, z)| r * z).sum::<f64>();
+        let beta = next / rz;
+        for (p_value, z_value) in p.iter_mut().zip(&z) {
+            *p_value = z_value + beta * *p_value;
+        }
+        rz = next;
+    }
+    (0..count)
+        .map(|index| Offset::new(x[2 * index], x[2 * index + 1]))
+        .collect()
+}
+
+const PRIOR_PENALTY: f64 = 0.0005;
+
+pub fn solve(rows: usize, columns: usize, overlaps: &[Overlap]) -> Result<Vec<Offset>, Error> {
+    let count = rows
+        .checked_mul(columns)
+        .filter(|count| *count > 0)
+        .ok_or_else(|| Error::new("a tile grid holds at least one tile"))?;
+    if overlaps.is_empty() {
+        return Err(Error::new("the tile grid holds no neighbor overlaps"));
+    }
+    for overlap in overlaps {
+        if overlap.first >= count || overlap.second >= count || overlap.first == overlap.second {
+            return Err(Error::new("a tile overlap joins two distinct grid tiles"));
+        }
+    }
+    let mut adjacency = vec![Vec::new(); count];
+    for overlap in overlaps {
+        adjacency[overlap.first].push(overlap.second);
+        adjacency[overlap.second].push(overlap.first);
+    }
     let mut seen = vec![false; count];
     seen[0] = true;
-    let mut queue = VecDeque::from([0usize]);
-    while let Some(tile) = queue.pop_front() {
-        for (neighbour, index, forward) in &adjacency[tile] {
-            if seen[*neighbour] {
-                continue;
+    let mut queue = vec![0usize];
+    while let Some(tile) = queue.pop() {
+        for &next in &adjacency[tile] {
+            if !seen[next] {
+                seen[next] = true;
+                queue.push(next);
             }
-            let offset = edges[*index].offset;
-            let shift = if *forward {
-                offset
-            } else {
-                Offset::new(-offset.x, -offset.y)
-            };
-            positions[*neighbour] =
-                Offset::new(positions[tile].x + shift.x, positions[tile].y + shift.y);
-            seen[*neighbour] = true;
-            queue.push_back(*neighbour);
         }
     }
     if seen.iter().any(|seen| !seen) {
         return Err(Error::new("the tile grid is not connected"));
     }
-    let mut x = positions
-        .iter()
-        .map(|offset| offset.x as f64)
-        .collect::<Vec<_>>();
-    let mut y = positions
-        .iter()
-        .map(|offset| offset.y as f64)
-        .collect::<Vec<_>>();
-    for _ in 0..RELAXATIONS {
-        for edge in edges {
-            relax(&mut x, edge.first, edge.second, edge.offset.x as f64);
-            relax(&mut y, edge.first, edge.second, edge.offset.y as f64);
+
+    let broad = parallel_map(overlaps, Overlap::broad);
+    let step_x = consensus(overlaps, &broad, Side::Right).x;
+    let step_y = consensus(overlaps, &broad, Side::Below).y;
+    let mut nominal = vec![Offset::default(); count];
+    for row in 0..rows {
+        for column in 0..columns {
+            nominal[row * columns + column] =
+                Offset::new(column as f64 * step_x, row as f64 * step_y);
         }
     }
-    Ok(x.iter()
-        .zip(&y)
-        .map(|(x, y)| Offset::new(x.round() as i64, y.round() as i64))
-        .collect())
+    let mut positions = nominal.clone();
+
+    for round in 0..ROUNDS {
+        let half = if round < ROUNDS / 3 {
+            EARLY_HALF
+        } else {
+            LATE_HALF
+        };
+        let centers = overlaps
+            .iter()
+            .map(|overlap| {
+                Offset::new(
+                    positions[overlap.second].x - positions[overlap.first].x,
+                    positions[overlap.second].y - positions[overlap.first].y,
+                )
+            })
+            .collect::<Vec<_>>();
+        let jobs = overlaps
+            .iter()
+            .zip(&centers)
+            .map(|(overlap, center)| (overlap, *center))
+            .collect::<Vec<_>>();
+        let refined = parallel_map(&jobs, |job: &(&Overlap, Offset)| {
+            job.0.refine(job.1, half, PRIOR_PENALTY)
+        });
+        let mut constraints = Vec::with_capacity(overlaps.len() + 2 * count);
+        for (overlap, pair) in overlaps.iter().zip(&refined) {
+            if pair.score >= CONFIDENT_SCORE {
+                constraints.push(Constraint {
+                    first: overlap.first,
+                    second: overlap.second,
+                    target: pair.offset,
+                    weight: 1.0,
+                });
+            }
+        }
+        for row in 0..rows {
+            for column in 0..columns {
+                let tile = row * columns + column;
+                if column + 1 < columns {
+                    constraints.push(spring(tile, tile + 1, &nominal));
+                }
+                if row + 1 < rows {
+                    constraints.push(spring(tile, tile + columns, &nominal));
+                }
+            }
+        }
+        positions = solve_positions(count, &constraints, &positions);
+    }
+    Ok(positions)
 }
 
-fn relax(values: &mut [f64], first: usize, second: usize, offset: f64) {
-    let error = values[second] - values[first] - offset;
-    if first == 0 {
-        values[second] -= error;
-    } else if second == 0 {
-        values[first] += error;
-    } else {
-        values[first] += 0.5 * error;
-        values[second] -= 0.5 * error;
+fn spring(first: usize, second: usize, nominal: &[Offset]) -> Constraint {
+    Constraint {
+        first,
+        second,
+        target: Offset::new(
+            nominal[second].x - nominal[first].x,
+            nominal[second].y - nominal[first].y,
+        ),
+        weight: REGULARIZATION,
     }
 }

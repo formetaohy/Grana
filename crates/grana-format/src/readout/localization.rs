@@ -96,8 +96,8 @@ pub(super) struct Header {
 
 #[derive(Clone, Copy)]
 pub(super) struct Place {
-    level: Level,
     shift: u32,
+    frames: u32,
 }
 
 pub(super) struct Row {
@@ -135,18 +135,20 @@ impl Place {
                 format!("the row {at} carries a localization without a finite sigma"),
             ));
         }
-        let Some(time) = row.time.checked_sub(self.shift) else {
+        let Some(time) = row
+            .time
+            .checked_sub(self.shift)
+            .filter(|time| *time < self.frames)
+        else {
             return Err(crate::error::Error::table(
                 crate::error::Format::Readout,
                 path,
                 format!("the row {at} carries the frame {}", row.time),
             ));
         };
-        let voxel = self.level.voxel();
-        let index = [0, 1, 2].map(|axis| row.center[axis] / voxel[axis]);
         Ok(Localization {
             time,
-            center: self.level.corner(index),
+            center: row.center,
             sigma: row.sigma,
             quality: row.quality,
             group: row.group,
@@ -217,7 +219,7 @@ pub fn open(
         .max()
         .expect("a nonempty table");
     let shift = shift_of(path, first, last, frames, header.shift)?;
-    let place = Place { level, shift };
+    let place = Place { shift, frames };
     let mut rows: Vec<Localization> = raw
         .into_iter()
         .enumerate()
@@ -301,13 +303,7 @@ fn shift_of(
         Some(_) => Err(range()),
         None if first == 0 && last < frames => Ok(0),
         None if first >= 1 && last == frames => Ok(1),
-        None if first >= 1 && last < frames => Err(crate::error::Error::table(
-            crate::error::Format::Readout,
-            path,
-            format!(
-                "the table carries the frames {first} to {last} and the dataset holds {frames}, which fits a frame numbering that starts at either zero or one"
-            ),
-        )),
+        None if first >= 1 && last < frames => Ok(0),
         None => Err(range()),
     }
 }

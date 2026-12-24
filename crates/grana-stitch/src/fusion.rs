@@ -67,7 +67,7 @@ pub(crate) struct View<'a> {
     sampler: &'a dyn Sampler,
     origin: [f32; 3],
     warp: Warp,
-    feather: f32,
+    feather: bool,
 }
 
 impl<'a> View<'a> {
@@ -75,15 +75,11 @@ impl<'a> View<'a> {
         sampler: &'a dyn Sampler,
         origin: [f32; 3],
         warp: Warp,
-        feather: f32,
+        feather: bool,
     ) -> Self {
         assert!(
             origin.iter().all(|value| value.is_finite()),
             "a fused view holds a finite origin"
-        );
-        assert!(
-            feather.is_finite() && feather >= 0.0,
-            "a fused view feathers over a finite non-negative margin"
         );
         Self {
             sampler,
@@ -255,15 +251,18 @@ fn gather(grid: &Grid, region: Region, view: &View<'_>, dims: [u32; 3]) -> Optio
     Some(ranges)
 }
 
-fn feather(voxel: [f64; 3], dims: [u32; 3], margin: f32) -> f32 {
-    if margin <= 0.0 {
+fn feather(voxel: [f64; 3], dims: [u32; 3], enabled: bool) -> f32 {
+    if !enabled {
         return 1.0;
     }
     let mut weight = 1.0f32;
-    for axis in 0..3 {
-        let room = f64::from(dims[axis]).max(1.0);
+    for axis in 0..2 {
+        if dims[axis] <= 1 {
+            continue;
+        }
+        let room = f64::from(dims[axis]);
         let distance = voxel[axis].min(room - voxel[axis]).max(0.0);
-        let ramp = (distance / f64::from(margin)).clamp(0.0, 1.0) as f32;
+        let ramp = (distance / (0.5 * room)).clamp(0.0, 1.0) as f32;
         weight *= ramp * ramp * (3.0 - 2.0 * ramp);
     }
     weight

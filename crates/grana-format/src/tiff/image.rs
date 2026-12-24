@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use grana_core::{
     Calibration, Census, ChannelInfo, Extent, Illumination, Intensity, Level, Measured, NoData,
-    Pyramid, Spacing, Statistics, VoxelData, VoxelFormat, VoxelSemantics, name_of, tint_of,
+    Pyramid, Spacing, Statistics, VoxelData, VoxelFormat, VoxelSemantics, name_of, tint_for_name,
+    tint_of,
 };
 
 use crate::ome::{Image as OmeImage, StagePosition, TiffData};
@@ -103,9 +104,23 @@ struct Request {
 
 impl Image {
     pub fn open(path: &Path, series: usize) -> Result<Self, Error> {
+        Self::open_with_pages(path, series, false)
+    }
+
+    pub fn open_time_pages(path: &Path, series: usize) -> Result<Self, Error> {
+        Self::open_with_pages(path, series, true)
+    }
+
+    fn open_with_pages(path: &Path, series: usize, time_pages: bool) -> Result<Self, Error> {
         let first = File::open(path)?;
         let described = describe(&first, path)?;
-        let imagej = described.imagej;
+        let mut imagej = described.imagej;
+        if let Some(mm) = read_mm_summary(&first, path)? {
+            match &mut imagej {
+                Some(ij) => ij.set_mm(mm),
+                None => imagej = Some(ImageJ::with_mm(mm)),
+            }
+        }
         if described.ome.binary_only {
             return Err(crate::error::Error::unsupported(
                 crate::error::Format::Tiff,
@@ -147,7 +162,14 @@ impl Image {
         } else {
             0
         };
-        let sizes = counts(ome, imagej.as_ref(), stacked, samples, chunky, path)?;
+        let mut sizes = counts(ome, imagej.as_ref(), stacked, samples, chunky, path)?;
+        if time_pages && ome.is_none() {
+            sizes = [
+                u32::try_from(stacked).unwrap_or(1).max(1),
+                if chunky { samples } else { 1 },
+                1,
+            ];
+        }
         let declared = declared(&images, &page, sizes, path)?;
         let dialect = match (ome, imagej) {
             (Some(ome), _) => Dialect::Ome(ome.dimension_order.as_deref().unwrap_or(DEFAULT_ORDER)),
@@ -362,6 +384,7 @@ impl Image {
                 .unwrap_or_else(|| sample_name(samples, index));
             let tint = info
                 .and_then(|channel| channel.tint)
+                .or_else(|| tint_for_name(&name))
                 .unwrap_or_else(|| sample_tint(samples, index));
             let illumination = info.and_then(|channel| {
                 Illumination::of_fields([
@@ -905,6 +928,19 @@ fn counts(
     path: &Path,
 ) -> Result<[u32; 3], Error> {
     let Some(ome) = ome else {
+        if let Some(mm) = imagej.and_then(ImageJ::mm)
+            && let Some(z) = mm.slices
+        {
+            let ch = if chunky {
+                samples
+            } else {
+                mm.channels.unwrap_or(1).max(1)
+            };
+            let per_t = u64::from(z) * u64::from(if chunky { 1 } else { ch });
+            if per_t > 0 && (pages as u64).is_multiple_of(per_t) && pages as u64 >= per_t {
+                return Ok([(pages as u64 / per_t) as u32, ch, z]);
+            }
+        }
         return match imagej.and_then(ImageJ::sizes) {
             Some(sizes) => {
                 let channels = if chunky { samples } else { sizes[1] };
@@ -1196,6 +1232,50 @@ struct Description {
     imagej: Option<ImageJ>,
 }
 
+fn read_mm_summary(
+    volume: &File,
+    path: &Path,
+) -> Result<Option<crate::tiff::imagej::MicroManager>, Error> {
+    let directory = volume.directory();
+    let Some(raw_counts) = directory.byte_prefix(&volume.store, 50838, 1 << 20, path)? else {
+        return Ok(None);
+    };
+    if raw_counts.len() < 8 {
+        return Ok(None);
+    }
+    let be = directory.big_endian();
+    let counts: Vec<u64> = raw_counts
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| u64::from(directory::u32_at(chunk, be)))
+        .collect();
+    let Some(&header_len) = counts.first() else {
+        return Ok(None);
+    };
+    if !(12..=(16 << 20)).contains(&header_len) {
+        return Ok(None);
+    }
+    let header_len_usize = header_len as usize;
+    let Some(header) = directory.byte_prefix(&volume.store, 50839, header_len_usize, path)? else {
+        return Ok(None);
+    };
+    if header.len() < header_len_usize {
+        return Ok(None);
+    }
+    Ok(crate::tiff::imagej::mm_from_binary(
+        &counts,
+        &header[..header_len_usize],
+        be,
+        |pos, len| {
+            directory
+                .byte_range(&volume.store, 50839, pos, len, path)
+                .ok()
+                .flatten()
+        },
+    ))
+}
+
 fn describe(volume: &File, path: &Path) -> Result<Description, Error> {
     let text = volume
         .directory()
@@ -1479,9 +1559,10 @@ pub fn dataset_name(path: &Path) -> String {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return "OME-TIFF".to_string();
     };
+    let lower = name.to_ascii_lowercase();
     for suffix in [".ome.tiff", ".ome.tif", ".tiff", ".tif"] {
-        if let Some(stem) = name.strip_suffix(suffix) {
-            return stem.to_string();
+        if lower.ends_with(suffix) {
+            return name[..name.len() - suffix.len()].to_string();
         }
     }
     name.to_string()

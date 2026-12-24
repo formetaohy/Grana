@@ -4100,7 +4100,7 @@ fn default_coloc_precision() -> String {
 pub struct ColocPairSpec {
     pub(crate) a: String,
     pub(crate) b: String,
-    pub(crate) thresholds: [f32; 2],
+    pub(crate) thresholds: ColocThresholdSpec,
 }
 
 impl ColocPairSpec {
@@ -4112,8 +4112,47 @@ impl ColocPairSpec {
         &self.b
     }
 
-    pub fn thresholds(&self) -> [f32; 2] {
-        self.thresholds
+    pub fn thresholds(&self) -> &ColocThresholdSpec {
+        &self.thresholds
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum ColocThresholdSpec {
+    Preset(String),
+    Raw([f64; 2]),
+}
+
+impl ColocThresholdSpec {
+    pub fn costes() -> Self {
+        Self::Preset("costes".to_string())
+    }
+
+    pub fn checked(&self) -> Result<(), ProtocolError> {
+        match self {
+            Self::Preset(name) if name == "costes" || name == "otsu" => Ok(()),
+            Self::Preset(other) => Err(ProtocolError::Invalid(format!(
+                "a colocalization threshold preset is 'costes' or 'otsu', not '{other}'"
+            ))),
+            Self::Raw(values) if values.iter().all(|value| value.is_finite()) => Ok(()),
+            Self::Raw(_) => Err(ProtocolError::Invalid(
+                "raw colocalization thresholds must be finite intensities".to_string(),
+            )),
+        }
+    }
+
+    pub fn resolve(
+        &self,
+        series: &grana_measure::ColocSeries,
+    ) -> Result<grana_measure::ColocThresholds, String> {
+        match self {
+            Self::Preset(name) if name == "otsu" => Ok(series.otsu()),
+            Self::Preset(_) => series.costes().ok_or_else(|| {
+                "Costes automatic threshold could not be estimated for this channel pair; choose 'otsu' or explicit [a, b] thresholds".to_string()
+            }),
+            Self::Raw([a, b]) => Ok(grana_measure::ColocThresholds::new(*a, *b)),
+        }
     }
 }
 
@@ -6809,7 +6848,7 @@ pub(super) fn palette(name: &str) -> Option<Palette> {
         .find(|palette| palette.name().eq_ignore_ascii_case(name))
 }
 
-fn is_false(value: &bool) -> bool {
+pub(crate) fn is_false(value: &bool) -> bool {
     !*value
 }
 

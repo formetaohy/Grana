@@ -1,9 +1,9 @@
 use crate::{JointGrid, JointView};
 
-const MARGIN: f64 = 0.05;
+const MARGIN: f64 = 1.05;
 const CANDIDATES: [u32; 10] = [128, 96, 64, 48, 32, 24, 16, 12, 8, 4];
 const HOST_FIXED: u64 = 32 * 32 * 32 * 4;
-pub(crate) const PARAMS_BYTES: u64 = 368;
+pub(crate) const PARAMS_BYTES: u64 = 416;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Box3 {
@@ -32,6 +32,26 @@ impl Box3 {
             dims[axis] = high - low + 1;
         }
         Self { origin, dims }
+    }
+
+    fn expand_mirror(self, radius: [u32; 3], limit: [u32; 3]) -> Self {
+        let mut out = self.expand(radius, limit);
+        for axis in 0..3 {
+            let band = radius[axis].saturating_mul(2);
+            if self.origin[axis] <= band {
+                let low = out.origin[axis];
+                out.origin[axis] = 0;
+                out.dims[axis] += low;
+            }
+            if self.far()[axis].saturating_add(band) >= limit[axis] {
+                let high = limit[axis] - 1;
+                let current = out.far()[axis];
+                if high > current {
+                    out.dims[axis] += high - current;
+                }
+            }
+        }
+        out
     }
 
     fn union(self, other: Self) -> Self {
@@ -74,6 +94,7 @@ pub(crate) struct Plan {
     pub(crate) view_p: Vec<[u32; 3]>,
     pub(crate) view_q: Vec<[u32; 3]>,
     pub(crate) view_r: Vec<[u32; 3]>,
+    pub(crate) pad_dims: [u32; 3],
     pub(crate) bytes: u64,
     pub(crate) host_bytes: u64,
 }
@@ -213,6 +234,7 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
     let mut view_p = vec![[0u32; 3]; views.len()];
     let mut view_q = vec![[0u32; 3]; views.len()];
     let mut view_r = vec![[0u32; 3]; views.len()];
+    let mut pad_dims = [1u32; 3];
     let limits = shared.dims;
     for z in 0..count[2] {
         for y in 0..count[1] {
@@ -235,12 +257,14 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
                         continue;
                     };
                     let radius = [0, 1, 2].map(|axis| view.kernel_dims[axis] / 2);
-                    let q = p.expand(radius, view.dims);
-                    let r = q.expand(radius, view.dims);
+                    let q = p.expand_mirror(radius, view.dims);
+                    let r = q.expand_mirror(radius, view.dims);
                     let shared_range = inverse_range(view, shared, r);
                     if let Some(region) = gather_box(shared_range, shared.dims) {
                         estimate = estimate.cover(region);
                     }
+                    let s_dims = [0, 1, 2].map(|axis| q.dims[axis] + radius[axis] * 2);
+                    pad_dims = widen(pad_dims, s_dims);
                     view_p[index] = widen(view_p[index], p.dims);
                     view_q[index] = widen(view_q[index], q.dims);
                     view_r[index] = widen(view_r[index], r.dims);
@@ -261,14 +285,14 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
     }
     let core_voxels = voxels(core_dims);
     let estimate_voxels = voxels(estimate_dims);
-    let mut total = core_voxels * 4 * 4 + estimate_voxels * 4;
+    let mut total = core_voxels * 4 * 4 + estimate_voxels * 4 + voxels(pad_dims) * 4;
     let mut cache_total = 0u64;
     let buffer_dims = |dims: [u32; 3]| if dims == [0; 3] { [1, 1, 1] } else { dims };
     for (index, view) in views.iter().enumerate() {
         let p = voxels(buffer_dims(view_p[index]));
         let q = voxels(buffer_dims(view_q[index]));
         let r = voxels(buffer_dims(view_r[index]));
-        total += p * 4 + q * 4 * 2 + r * 4;
+        total += p * 4 * 2 + q * 4 * 2 + r * 4;
         total += PARAMS_BYTES;
         total += (view.kernel.len() as u64 * 4).max(16);
     }
@@ -303,6 +327,7 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
         view_p,
         view_q,
         view_r,
+        pad_dims,
         bytes: total,
         host_bytes: host_total,
     }

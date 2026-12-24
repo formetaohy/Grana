@@ -10,7 +10,7 @@ use crate::Error;
 
 pub(crate) const FILE: &str = "stitch.toml";
 
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,7 +99,7 @@ pub fn fingerprint(
     cancel: &Cancel,
 ) -> Result<String, Error> {
     let mut text = format!(
-        "grana-stitch-v1\n{}\n{}\n{}\n{}\n{}\n{}",
+        "grana-stitch-v3\n{}\n{}\n{}\n{}\n{}\n{}",
         options.rows,
         options.columns,
         options.channel,

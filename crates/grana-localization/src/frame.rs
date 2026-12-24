@@ -36,6 +36,14 @@ impl LocalizationFrame {
         &self.spots
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = Spot> + '_ {
+        self.spots
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| self.visible(*index))
+            .map(|(_, spot)| *spot)
+    }
+
     pub(super) fn visible(&self, index: usize) -> bool {
         let spot = &self.spots[index];
         (self

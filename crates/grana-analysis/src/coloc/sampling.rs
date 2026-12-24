@@ -79,10 +79,12 @@ pub fn coloc_sampling(
     let lengths = [0, 1, 2].map(|axis| ranges[axis].end - ranges[axis].start);
     let limit = lengths.iter().copied().max().unwrap_or(1).max(1);
     let mut stride = 1u32;
-    while stride < limit
-        && sampled(&lengths, stride).saturating_mul(u64::from(frames)) > SAMPLE_VOXELS
-    {
-        stride += 1;
+    if precision != ColocPrecision::Full {
+        while stride < limit
+            && sampled(&lengths, stride).saturating_mul(u64::from(frames)) > SAMPLE_VOXELS
+        {
+            stride += 1;
+        }
     }
     let dims = lengths.map(|length| length.div_ceil(stride));
     let block = block_size(block, info, pyramid.level(0), stride, dims);

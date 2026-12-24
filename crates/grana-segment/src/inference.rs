@@ -74,7 +74,9 @@ impl Segmenter {
             self.run(input, cancel, progress)
         }));
         let cleanup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.resident.model.device().memory_cleanup();
+            if let Ok(_execution) = self.resident.execution.lock() {
+                self.resident.model.device().memory_cleanup();
+            }
         }));
         let mut cleanup_lost: Option<String> = None;
         if let Err(payload) = cleanup {
@@ -262,12 +264,19 @@ impl Segmenter {
                         .copy_from_slice(&padded[source_row..source_row + SIDE]);
                 }
             }
-            let input = Tensor::<4>::from_data(
-                TensorData::new(values, vec![chunk.len(), 1, SIDE, SIDE]),
-                (&device, self.resident.model.dtype()),
-            );
-            let output = self.resident.model.forward(input)?;
-            let read = readback(output.try_into_vec_as::<f32>())?;
+            let read = {
+                let _execution = self
+                    .resident
+                    .execution
+                    .lock()
+                    .map_err(|_| Error::Poisoned)?;
+                let input = Tensor::<4>::from_data(
+                    TensorData::new(values, vec![chunk.len(), 1, SIDE, SIDE]),
+                    (&device, self.resident.model.dtype()),
+                );
+                let output = self.resident.model.forward(input)?;
+                readback(output.try_into_vec_as::<f32>())?
+            };
             let tile = CHANNELS * SIDE * SIDE;
             for (slot, &(origin_x, origin_y)) in chunk.iter().enumerate() {
                 let values = &read[slot * tile..(slot + 1) * tile];

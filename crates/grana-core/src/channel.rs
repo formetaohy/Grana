@@ -26,6 +26,40 @@ pub fn tint_of(channel: u32) -> [f32; 3] {
     TINTS[channel as usize % TINTS.len()]
 }
 
+pub fn tint_for_name(name: &str) -> Option<[f32; 3]> {
+    let text = name.trim().to_ascii_lowercase();
+    if text.is_empty() {
+        return None;
+    }
+    if text.contains("dapi") || text.contains("hoechst") {
+        Some([0.15, 0.35, 1.0])
+    } else if text.contains("texas red")
+        || text.contains("texasred")
+        || text.contains("tritc")
+        || text.contains("cy3")
+        || text.contains("af555")
+        || text.contains("af568")
+        || text.contains("mcherry")
+    {
+        Some([1.0, 0.2, 0.2])
+    } else if text.contains("cy5") || text.contains("af647") || text.contains("alexa 647") {
+        Some([0.9, 0.2, 1.0])
+    } else if text.contains("fitc")
+        || text.contains("gfp")
+        || text.contains("af488")
+        || text.contains("alexa 488")
+    {
+        Some([0.2, 0.95, 0.35])
+    } else if text.contains("dic")
+        || text.contains("brightfield")
+        || text.contains("phase contrast")
+    {
+        Some([0.85, 0.85, 0.85])
+    } else {
+        None
+    }
+}
+
 pub fn name_of(channel: u32) -> String {
     format!("Channel {}", channel + 1)
 }
@@ -491,5 +525,14 @@ mod tests {
         let window = info.display();
         assert!(window.max() > 50_000.0, "{window:?}");
         assert!(window.min() < 200.0, "{window:?}");
+    }
+
+    #[test]
+    fn known_dye_names_map_to_canonical_tints() {
+        assert_eq!(tint_for_name("DAPI"), tint_for_name("dapi_60x"));
+        assert_eq!(tint_for_name("Texas Red HYQ"), tint_for_name("tritc"));
+        assert_eq!(tint_for_name("FITC"), tint_for_name("EGFP"));
+        assert_ne!(tint_for_name("DAPI"), tint_for_name("FITC"));
+        assert_eq!(tint_for_name("Unnamed"), None);
     }
 }

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use grana_core::{
     Calibration, Census, ChannelInfo, Extent, Level, Pyramid, Spacing, VoxelData, VoxelFormat,
-    name_of, tint_of,
+    name_of, tint_for_name, tint_of,
 };
 use hdf5_pure::AttrValue;
 
@@ -717,7 +717,9 @@ impl Document {
                 .filter(|name| !name.trim().is_empty())
                 .cloned()
                 .unwrap_or_else(|| name_of(channel));
-            let tint = color_of(info.get("Color")).unwrap_or_else(|| tint_of(channel));
+            let tint = color_of(info.get("Color"))
+                .or_else(|| tint_for_name(&name))
+                .unwrap_or_else(|| tint_of(channel));
             let table = match info.get("ColorMode").map(String::as_str) {
                 Some("TableColor") => Some(color_table_of(
                     &store,

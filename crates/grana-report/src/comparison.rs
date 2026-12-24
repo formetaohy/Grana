@@ -397,38 +397,49 @@ pub fn comparison_frames(metrics: &[Metric], comparison: &[Comparison]) -> Strin
 }
 
 pub fn samples(metrics: &[Metric], comparison: &[Comparison]) -> String {
-    let mut fields = vec!["group", "set_key", "set", "kind", "dataset", "objects"];
-    let headers = metrics.iter().map(Metric::header).collect::<Vec<_>>();
-    fields.extend(headers.iter().map(String::as_str));
-    let mut lines = vec![grana_measure::csv::line(&fields)];
+    let mut fields = ["group", "set_key", "set", "kind", "dataset", "objects"]
+        .iter()
+        .map(|value| (*value).to_string())
+        .collect::<Vec<_>>();
+    let mut selected = Vec::new();
+    for (index, metric) in metrics.iter().enumerate() {
+        let header = metric.header();
+        if !fields.contains(&header) {
+            fields.push(header);
+            selected.push(index);
+        }
+    }
+    let mut lines = vec![grana_measure::csv::line(
+        &fields.iter().map(String::as_str).collect::<Vec<_>>(),
+    )];
     for row in comparison {
         for sample in &row.samples {
-            let objects = sample.objects.to_string();
-            let mut fields = vec![
+            let mut values = [
                 row.group.as_str(),
                 row.key.as_str(),
                 row.name.as_str(),
                 row.kind.as_str(),
                 sample.dataset.as_str(),
-                objects.as_str(),
-            ];
-            let values = metrics
-                .iter()
-                .enumerate()
-                .map(|(index, metric)| {
-                    grana_measure::optional(
-                        sample
-                            .values
-                            .get(index)
-                            .copied()
-                            .flatten()
-                            .map(Summary::mean),
-                        metric.decimals(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            fields.extend(values.iter().map(String::as_str));
-            lines.push(grana_measure::csv::line(&fields));
+            ]
+            .iter()
+            .map(|value| (*value).to_string())
+            .collect::<Vec<_>>();
+            values.push(sample.objects.to_string());
+            for &index in &selected {
+                let metric = &metrics[index];
+                values.push(grana_measure::optional(
+                    sample
+                        .values
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .map(Summary::mean),
+                    metric.decimals(),
+                ));
+            }
+            lines.push(grana_measure::csv::line(
+                &values.iter().map(String::as_str).collect::<Vec<_>>(),
+            ));
         }
     }
     lines.concat()

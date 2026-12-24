@@ -294,7 +294,7 @@ fn member_transform(group: &str, spec: &ImageSpec<'_>, placement: Option<ScenePl
         "input": { "path": group, "name": schema::INTRINSIC },
         "output": { "name": SCENE_SYSTEM },
         "transformations": [
-            { "type": "projectAxis", "droppedInputs": [0, 1], "createdOutputs": [] },
+            { "type": "projectAxis", "droppedInputs": [0, 1] },
             schema::placed_transform(matrix, offset),
         ],
     })

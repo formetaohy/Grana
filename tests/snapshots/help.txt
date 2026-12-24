@@ -63,6 +63,7 @@ Options:
       --group <GROUP>    Explicit zarr group path such as images/dapi
       --select <PATH>    Explicit element, table key or column path for an unlistable store;
                          repeatable
+      --time-pages       Read TIFF pages or sequences as time frames
   -h, --help             Print help
 
 Examples:
@@ -130,6 +131,7 @@ Options:
       --group <GROUP>                Explicit zarr group path such as images/dapi
       --select <PATH>                Explicit element, table key or column path for an unlistable
                                      store; repeatable
+      --time-pages                   Read TIFF pages or sequences as time frames
   -h, --help                         Print help
 
 Examples:
@@ -153,6 +155,7 @@ Options:
       --group <GROUP>    Explicit zarr group path such as images/dapi
       --select <PATH>    Explicit element, table key or column path for an unlistable store;
                          repeatable
+      --time-pages       Read TIFF pages or sequences as time frames
   -h, --help             Print help
 
 Example:
@@ -182,6 +185,7 @@ Options:
       --group <GROUP>        Explicit zarr group path such as images/dapi
       --select <PATH>        Explicit element, table key or column path for an unlistable store;
                              repeatable
+      --time-pages           Read TIFF pages or sequences as time frames
   -h, --help                 Print help
 
 Examples:
@@ -289,7 +293,7 @@ Arguments:
 
 Options:
       --psf <FILE|CHANNEL=FILE>
-          Point spread function toml; repeat as CHANNEL=FILE to map channels
+          PSF .toml or image; repeat as CHANNEL=FILE for channels
       --na <VALUE>
           Numerical aperture; repeat or CHANNEL=VALUE per channel
       --wavelength <VALUE>
@@ -485,6 +489,7 @@ Options:
       --group <GROUP>          Explicit zarr group path such as images/dapi
       --select <PATH>          Explicit element, table key or column path for an unlistable store;
                                repeatable
+      --time-pages             Read TIFF pages or sequences as time frames
   -h, --help                   Print help
 
 Examples:
@@ -503,6 +508,7 @@ Options:
       --group <GROUP>    Explicit zarr group path such as images/dapi
       --select <PATH>    Explicit element, table key or column path for an unlistable store;
                          repeatable
+      --time-pages       Read TIFF pages or sequences as time frames
   -h, --help             Print help
 
 Example:
@@ -895,6 +901,7 @@ Options:
       --group <GROUP>      Explicit zarr group path such as images/dapi
       --select <PATH>      Explicit element, table key or column path for an unlistable store;
                            repeatable
+      --time-pages         Read TIFF pages or sequences as time frames
   -h, --help               Print help
 
 Example:

@@ -41,6 +41,79 @@ impl Affine {
             offset: self.apply(inner.offset),
         }
     }
+
+    pub fn inverted(&self) -> Option<Affine> {
+        let m = &self.matrix;
+        let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        if !det.is_finite() || det == 0.0 {
+            return None;
+        }
+        let inv_det = 1.0 / det;
+        let matrix = [
+            [
+                (m[1][1] * m[2][2] - m[1][2] * m[2][1]) * inv_det,
+                (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * inv_det,
+                (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * inv_det,
+            ],
+            [
+                (m[1][2] * m[2][0] - m[1][0] * m[2][2]) * inv_det,
+                (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * inv_det,
+                (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * inv_det,
+            ],
+            [
+                (m[1][0] * m[2][1] - m[1][1] * m[2][0]) * inv_det,
+                (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * inv_det,
+                (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * inv_det,
+            ],
+        ];
+        let offset = [0, 1, 2].map(|row| {
+            -(matrix[row][0] * self.offset[0]
+                + matrix[row][1] * self.offset[1]
+                + matrix[row][2] * self.offset[2])
+        });
+        if matrix
+            .iter()
+            .flatten()
+            .chain(&offset)
+            .all(|v| v.is_finite())
+        {
+            Some(Affine { matrix, offset })
+        } else {
+            None
+        }
+    }
+
+    pub fn to_warp(&self) -> Option<Warp> {
+        let matrix = self.matrix.map(|row| row.map(|v| v as f32));
+        let offset = self.offset.map(|v| v as f32);
+        if matrix
+            .iter()
+            .flatten()
+            .chain(&offset)
+            .all(|v| v.is_finite())
+        {
+            Some(Warp::affine(matrix, offset))
+        } else {
+            None
+        }
+    }
+}
+
+pub fn unit_to_um(unit: Option<&str>) -> f64 {
+    match unit
+        .unwrap_or("micrometer")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "nm" | "nanometer" | "nanometers" | "nanometre" | "nanometres" => 1.0e-3,
+        "mm" | "millimeter" | "millimeters" => 1.0e3,
+        "m" | "meter" | "meters" => 1.0e6,
+        "cm" => 1.0e4,
+        _ => 1.0,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +128,13 @@ pub struct Setup {
 impl Setup {
     pub fn channel_id(&self) -> u32 {
         self.channel.unwrap_or(0)
+    }
+
+    pub fn voxel_um(&self) -> [f64; 3] {
+        let scale = unit_to_um(self.unit.as_deref());
+        self.voxel
+            .unwrap_or([1.0, 1.0, 1.0])
+            .map(|value| value * scale)
     }
 }
 
@@ -80,36 +160,58 @@ impl Registration {
         composed
     }
 
-    pub fn physical(&self, voxel: [f64; 3], reference: [f64; 3]) -> Affine {
-        let inward = Affine {
+    pub fn gather_um(&self, scale: f64, voxel_um: [f64; 3]) -> Option<Warp> {
+        let model_inverse = self.composed().inverted()?;
+        let to_world_index = Affine {
             matrix: [
-                [1.0 / voxel[0], 0.0, 0.0],
-                [0.0, 1.0 / voxel[1], 0.0],
-                [0.0, 0.0, 1.0 / voxel[2]],
+                [1.0 / scale, 0.0, 0.0],
+                [0.0, 1.0 / scale, 0.0],
+                [0.0, 0.0, 1.0 / scale],
             ],
-            offset: [-0.5, -0.5, -0.5],
+            offset: [0.0; 3],
         };
-        let outward = Affine {
+        let to_source_um = Affine {
             matrix: [
-                [reference[0], 0.0, 0.0],
-                [0.0, reference[1], 0.0],
-                [0.0, 0.0, reference[2]],
+                [voxel_um[0], 0.0, 0.0],
+                [0.0, voxel_um[1], 0.0],
+                [0.0, 0.0, voxel_um[2]],
             ],
-            offset: [0.5 * reference[0], 0.5 * reference[1], 0.5 * reference[2]],
+            offset: [0.5 * voxel_um[0], 0.5 * voxel_um[1], 0.5 * voxel_um[2]],
         };
-        outward.compose(&self.composed().compose(&inward))
+        to_source_um
+            .compose(&model_inverse)
+            .compose(&to_world_index)
+            .to_warp()
     }
 
-    pub fn warp(&self, voxel: [f64; 3], reference: [f64; 3]) -> Option<Warp> {
-        let physical = self.physical(voxel, reference);
-        let matrix = physical.matrix.map(|row| row.map(|value| value as f32));
-        let offset = physical.offset.map(|value| value as f32);
-        if matrix.iter().flatten().any(|value| !value.is_finite())
-            || offset.iter().any(|value| !value.is_finite())
-        {
-            return None;
+    pub fn local_warp(
+        &self,
+        reference: &Affine,
+        ref_voxel_um: [f64; 3],
+        level_origin: [f32; 3],
+        level_spacing: [f32; 3],
+    ) -> Option<Warp> {
+        let model_inverse = self.composed().inverted()?;
+        let to_ref_index = Affine {
+            matrix: [
+                [1.0 / ref_voxel_um[0], 0.0, 0.0],
+                [0.0, 1.0 / ref_voxel_um[1], 0.0],
+                [0.0, 0.0, 1.0 / ref_voxel_um[2]],
+            ],
+            offset: [0, 1, 2].map(|axis| -f64::from(level_origin[axis]) / ref_voxel_um[axis] - 0.5),
+        };
+        let index_map = model_inverse.compose(reference).compose(&to_ref_index);
+        let mut matrix = [[0.0f64; 3]; 3];
+        for row in 0..3 {
+            for column in 0..3 {
+                matrix[row][column] = f64::from(level_spacing[row]) * index_map.matrix[row][column];
+            }
         }
-        Warp::affine(matrix, offset).inverted()
+        let offset = [0, 1, 2].map(|row| {
+            f64::from(level_origin[row])
+                + f64::from(level_spacing[row]) * (index_map.offset[row] + 0.5)
+        });
+        Affine { matrix, offset }.to_warp()
     }
 }
 
@@ -121,6 +223,7 @@ pub struct SpimData {
     pub channels: Vec<Channel>,
     pub timepoints: Vec<u32>,
     pub registrations: Vec<Registration>,
+    pub missing: Vec<(u32, u32)>,
 }
 
 impl SpimData {
@@ -129,6 +232,10 @@ impl SpimData {
             .iter()
             .find(|channel| channel.id == id)
             .and_then(|channel| channel.name.as_deref())
+    }
+
+    pub fn is_missing(&self, timepoint: u32, setup: u32) -> bool {
+        self.missing.contains(&(timepoint, setup))
     }
 }
 
@@ -216,6 +323,7 @@ pub fn parse(path: &Path) -> Result<SpimData, Error> {
     let channels = channels(path, sequence)?;
     let timepoints = timepoints(path, sequence)?;
     let registrations = registrations(path, &root)?;
+    let missing = missing_views(path, sequence)?;
     Ok(SpimData {
         base,
         hdf5,
@@ -223,7 +331,26 @@ pub fn parse(path: &Path) -> Result<SpimData, Error> {
         channels,
         timepoints,
         registrations,
+        missing,
     })
+}
+
+fn missing_views(path: &Path, sequence: &Node) -> Result<Vec<(u32, u32)>, Error> {
+    let mut held = Vec::new();
+    if let Some(group) = sequence.child("MissingViews") {
+        for node in group
+            .children
+            .iter()
+            .filter(|child| child.name == "MissingView")
+        {
+            let timepoint = attribute::<u32>(path, node, "timepoint")?;
+            let setup = attribute::<u32>(path, node, "setup")?;
+            if !held.contains(&(timepoint, setup)) {
+                held.push((timepoint, setup));
+            }
+        }
+    }
+    Ok(held)
 }
 
 fn channels(path: &Path, sequence: &Node) -> Result<Vec<Channel>, Error> {

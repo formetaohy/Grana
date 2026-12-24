@@ -10,12 +10,11 @@ use grana_image::{Image, Source};
 use crate::Error;
 use crate::compute::RegistrationCheckpoint;
 use crate::fusion::{self, Sampler, View};
-use crate::mosaic::{self, Edge, Offset, Plane, Side};
+use crate::mosaic::{self, Offset, Overlap, Plane, Side};
 
 const CANCELLED: &str = "the stitch was cancelled";
 
 const REGISTRATION_SIDE: u32 = 1024;
-const FEATHER: f32 = 32.0;
 const LEVEL_LIMIT: usize = 6;
 const LEVEL_FLOOR: u32 = 32;
 
@@ -73,7 +72,10 @@ pub struct Summary {
     decode_requested_bytes: u64,
     plane_hits: u64,
     plane_built: u64,
-    offsets: Vec<[i64; 2]>,
+    offsets: Vec<[f64; 2]>,
+    centers_um: Vec<[f64; 2]>,
+    sample: VoxelFormat,
+    spacing: [f32; 3],
     resumed: u64,
     peak_gpu_bytes: u64,
     retries: u32,
@@ -128,8 +130,20 @@ impl Summary {
         self.plane_built
     }
 
-    pub fn offsets(&self) -> &[[i64; 2]] {
+    pub fn offsets(&self) -> &[[f64; 2]] {
         &self.offsets
+    }
+
+    pub fn spacing(&self) -> [f32; 3] {
+        self.spacing
+    }
+
+    pub fn centers_um(&self) -> &[[f64; 2]] {
+        &self.centers_um
+    }
+
+    pub fn sample(&self) -> VoxelFormat {
+        self.sample
     }
 
     pub fn resumed(&self) -> u64 {
@@ -159,6 +173,9 @@ impl Summary {
             plane_hits: parts.plane_hits,
             plane_built: parts.plane_built,
             offsets: parts.offsets,
+            centers_um: parts.centers_um,
+            sample: parts.sample,
+            spacing: parts.spacing,
             resumed: parts.resumed,
             peak_gpu_bytes: parts.peak_gpu_bytes,
             retries: parts.retries,
@@ -179,7 +196,10 @@ pub(crate) struct SummaryParts {
     pub(crate) decode_requested_bytes: u64,
     pub(crate) plane_hits: u64,
     pub(crate) plane_built: u64,
-    pub(crate) offsets: Vec<[i64; 2]>,
+    pub(crate) offsets: Vec<[f64; 2]>,
+    pub(crate) centers_um: Vec<[f64; 2]>,
+    pub(crate) sample: VoxelFormat,
+    pub(crate) spacing: [f32; 3],
     pub(crate) resumed: u64,
     pub(crate) peak_gpu_bytes: u64,
     pub(crate) retries: u32,
@@ -308,7 +328,7 @@ fn stitch_run(
                     block.extent,
                     &mut values,
                 )?;
-                Ok(VoxelData::F32(values))
+                Ok(to_sample(values, mosaic.sample))
             };
             let mut report = |done: usize, total: usize| progress(Stage::Write, done, total);
             let mut image = ImageSpec {
@@ -318,7 +338,7 @@ fn stitch_run(
                 placement: mosaic.placement,
                 frames: mosaic.frames,
                 interval: Some(mosaic.interval),
-                sample: grana_core::VoxelFormat::F32,
+                sample: mosaic.sample,
                 calibration: mosaic.calibration,
                 orientations: [None; 3],
                 fill: Fill::FinestLevel(&fill),
@@ -370,6 +390,9 @@ fn stitch_run(
         plane_hits,
         plane_built,
         offsets: mosaic.offsets(),
+        centers_um: mosaic.centers_um.clone(),
+        sample: mosaic.sample,
+        spacing: mosaic.spacing.axes(),
         resumed: resumed + mosaic.registration_resumed as u64,
     })
 }
@@ -446,7 +469,7 @@ fn write_scene(
                     color_table: info.color_table(),
                     illumination: info.illumination(),
                     appearance: info.appearance(),
-                    no_data: NoData::zero(VoxelFormat::F32),
+                    no_data: NoData::zero(mosaic.sample),
                     semantics: VoxelSemantics::Scalar,
                 }
             })
@@ -479,7 +502,7 @@ fn write_scene(
             let values = (0..block.voxels())
                 .map(|voxel| data.value(voxel))
                 .collect::<Vec<f32>>();
-            Ok(VoxelData::F32(values))
+            Ok(to_sample(values, mosaic.sample))
         };
         let mut report = |_: usize, _: usize| {};
         let group = format!("tile-{index}");
@@ -490,7 +513,7 @@ fn write_scene(
             placement,
             frames: mosaic.frames,
             interval: Some(mosaic.interval),
-            sample: grana_core::VoxelFormat::F32,
+            sample: mosaic.sample,
             calibration: mosaic.calibration,
             orientations: [None; 3],
             fill: Fill::FinestLevel(&fill),
@@ -534,7 +557,8 @@ struct Mosaic {
     placement: [f32; 3],
     frames: u32,
     interval: f32,
-    feather: f32,
+    sample: VoxelFormat,
+    centers_um: Vec<[f64; 2]>,
     registration_resumed: usize,
 }
 
@@ -690,6 +714,7 @@ impl Mosaic {
         ];
         let calibration = base.calibration();
         let placement = base.placement();
+        let sample = base.channels()[0].format();
         let interval = base.frame_interval();
         let mut solved = Vec::with_capacity(frames as usize);
         let mut registration_resumed = 0usize;
@@ -721,19 +746,19 @@ impl Mosaic {
             progress(Stage::Register, time as usize + 1, frames as usize);
         }
         let positions = propagate(solved)?;
-        let mut min = Offset::new(i64::MAX, i64::MAX);
-        let mut max = Offset::new(i64::MIN, i64::MIN);
+        let mut min = Offset::new(f64::INFINITY, f64::INFINITY);
+        let mut max = Offset::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
         for positions in &positions {
             for offset in positions {
                 min.x = min.x.min(offset.x);
                 min.y = min.y.min(offset.y);
-                max.x = max.x.max(offset.x + i64::from(extent.x()));
-                max.y = max.y.max(offset.y + i64::from(extent.y()));
+                max.x = max.x.max(offset.x + f64::from(extent.x()));
+                max.y = max.y.max(offset.y + f64::from(extent.y()));
             }
         }
-        let width = u32::try_from(max.x - min.x)
+        let width = u32::try_from((max.x - min.x).ceil() as i64)
             .map_err(|_| Error::new("the mosaic is wider than the image format holds"))?;
-        let height = u32::try_from(max.y - min.y)
+        let height = u32::try_from((max.y - min.y).ceil() as i64)
             .map_err(|_| Error::new("the mosaic is taller than the image format holds"))?;
         let canvas = Extent::checked(width, height, extent.z())
             .ok_or_else(|| Error::new("the mosaic is wider than the image format holds"))?;
@@ -750,7 +775,20 @@ impl Mosaic {
             placement[1] + shift[1],
             placement[2],
         ];
-        let feather = (extent.x().min(extent.y()) as f32 / 8.0).clamp(1.0, FEATHER);
+        let centers_um = positions[0]
+            .iter()
+            .map(|offset| {
+                [
+                    f64::from(placement[0])
+                        + (offset.x - min.x + 0.5 * f64::from(extent.x()) - 0.5 * f64::from(width))
+                            * f64::from(spacing.x()),
+                    f64::from(placement[1])
+                        + (offset.y - min.y + 0.5 * f64::from(extent.y())
+                            - 0.5 * f64::from(height))
+                            * f64::from(spacing.y()),
+                ]
+            })
+            .collect();
         Ok(Self {
             images,
             positions,
@@ -761,7 +799,8 @@ impl Mosaic {
             placement,
             frames,
             interval,
-            feather,
+            sample,
+            centers_um,
             registration_resumed,
         })
     }
@@ -809,14 +848,14 @@ impl Mosaic {
                     color_table: base[channel].color_table(),
                     illumination: base[channel].illumination(),
                     appearance: base[channel].appearance(),
-                    no_data: NoData::zero(VoxelFormat::F32),
+                    no_data: NoData::zero(self.sample),
                     semantics: VoxelSemantics::Scalar,
                 }
             })
             .collect()
     }
 
-    fn offsets(&self) -> Vec<[i64; 2]> {
+    fn offsets(&self) -> Vec<[f64; 2]> {
         self.positions[0]
             .iter()
             .map(|offset| [offset.x - self.min.x, offset.y - self.min.y])
@@ -863,7 +902,7 @@ impl Mosaic {
                     (offset.y - self.min.y) as f32 * self.spacing.y(),
                     0.0,
                 ];
-                View::new(source, corner, grana_warp::Warp::IDENTITY, self.feather)
+                View::new(source, corner, grana_warp::Warp::IDENTITY, true)
             })
             .collect::<Vec<_>>();
         let grid = fusion::Grid::new([0.0; 3], self.spacing);
@@ -936,16 +975,21 @@ fn decode_solution(text: &str) -> Result<FrameSolution, Error> {
                 "the registration checkpoint holds the invalid offset {part}"
             )));
         };
-        let x = x.parse::<i64>().map_err(|_| {
+        let x = x.parse::<f64>().map_err(|_| {
             Error::new(format!(
                 "the registration checkpoint holds the invalid offset {part}"
             ))
         })?;
-        let y = y.parse::<i64>().map_err(|_| {
+        let y = y.parse::<f64>().map_err(|_| {
             Error::new(format!(
                 "the registration checkpoint holds the invalid offset {part}"
             ))
         })?;
+        if !x.is_finite() || !y.is_finite() {
+            return Err(Error::new(format!(
+                "the registration checkpoint holds a non-finite offset {part}"
+            )));
+        }
         offsets.push(Offset::new(x, y));
     }
     Ok(FrameSolution::Solved(offsets))
@@ -964,50 +1008,85 @@ fn frame_positions(
     if planes.iter().all(flat) {
         return Ok(FrameSolution::Blank);
     }
-    let mut edges = Vec::new();
+    let mut specs = Vec::new();
     for row in 0..request.rows {
         for column in 0..request.columns {
             let tile = row * request.columns + column;
             if column + 1 < request.columns {
-                let next = tile + 1;
-                let offset = mosaic::estimate(&planes[tile], &planes[next], Side::Right).map_err(
-                    |error| {
-                        Error::new(format!(
-                            "the tiles {} and {} do not register: {error}",
-                            tile + 1,
-                            next + 1
-                        ))
-                    },
-                )?;
-                edges.push(Edge::new(tile, next, offset));
+                specs.push((tile, tile + 1, Side::Right));
             }
             if row + 1 < request.rows {
-                let next = tile + request.columns;
-                let offset = mosaic::estimate(&planes[tile], &planes[next], Side::Below).map_err(
-                    |error| {
-                        Error::new(format!(
-                            "the tiles {} and {} do not register: {error}",
-                            tile + 1,
-                            next + 1
-                        ))
-                    },
-                )?;
-                edges.push(Edge::new(tile, next, offset));
+                specs.push((tile, tile + request.columns, Side::Below));
             }
         }
     }
-    let solved = mosaic::solve(images.len(), &edges)?;
+    let overlaps = mosaic::parallel_map(&specs, |spec| {
+        Overlap::new(spec.0, spec.1, spec.2, &planes[spec.0], &planes[spec.1])
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
+    let solved = mosaic::solve(request.rows, request.columns, &overlaps)?;
     Ok(FrameSolution::Solved(
         solved
             .iter()
-            .map(|offset| {
-                Offset::new(
-                    (offset.x as f64 * scale[0]).round() as i64,
-                    (offset.y as f64 * scale[1]).round() as i64,
-                )
-            })
+            .map(|offset| Offset::new(offset.x * scale[0], offset.y * scale[1]))
             .collect(),
     ))
+}
+
+fn to_sample(values: Vec<f32>, format: VoxelFormat) -> VoxelData {
+    match format {
+        VoxelFormat::U8 => VoxelData::U8(
+            values
+                .iter()
+                .map(|v| v.round().clamp(0.0, f32::from(u8::MAX)) as u8)
+                .collect(),
+        ),
+        VoxelFormat::U16 => VoxelData::U16(
+            values
+                .iter()
+                .map(|v| v.round().clamp(0.0, f32::from(u16::MAX)) as u16)
+                .collect(),
+        ),
+        VoxelFormat::U32 => VoxelData::U32(
+            values
+                .iter()
+                .map(|v| v.round().clamp(0.0, u32::MAX as f32) as u32)
+                .collect(),
+        ),
+        VoxelFormat::U64 => VoxelData::U64(
+            values
+                .iter()
+                .map(|v| v.round().clamp(0.0, u64::MAX as f32) as u64)
+                .collect(),
+        ),
+        VoxelFormat::I8 => VoxelData::I8(
+            values
+                .iter()
+                .map(|v| v.round().clamp(f32::from(i8::MIN), f32::from(i8::MAX)) as i8)
+                .collect(),
+        ),
+        VoxelFormat::I16 => VoxelData::I16(
+            values
+                .iter()
+                .map(|v| v.round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16)
+                .collect(),
+        ),
+        VoxelFormat::I32 => VoxelData::I32(
+            values
+                .iter()
+                .map(|v| v.round().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
+                .collect(),
+        ),
+        VoxelFormat::I64 => VoxelData::I64(
+            values
+                .iter()
+                .map(|v| v.round().clamp(i64::MIN as f32, i64::MAX as f32) as i64)
+                .collect(),
+        ),
+        VoxelFormat::F32 => VoxelData::F32(values),
+        VoxelFormat::F64 => VoxelData::F64(values.into_iter().map(f64::from).collect()),
+    }
 }
 
 fn flat(plane: &Plane) -> bool {

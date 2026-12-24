@@ -14,6 +14,16 @@ use crate::core::{Error, Plane, Result};
 
 pub const FORMAT_ID: &str = "sequence";
 
+pub(crate) fn open_time_sequence(path: &Path) -> Result<Option<(FileInfo, Box<dyn Dataset>)>> {
+    let input = Input::local(path);
+    if !input.fs().is_dir(path) || frames(input.fs(), path).is_none() {
+        return Ok(None);
+    }
+    let dataset = SequenceDataset::open(&input, &SequenceReader, true)?;
+    let info = dataset.info()?;
+    Ok(Some((info, Box::new(dataset))))
+}
+
 const EXTENSIONS: [&str; 5] = ["tif", "tiff", "tf2", "tf8", "btf"];
 
 pub struct SequenceReader;
@@ -27,6 +37,7 @@ enum Axis {
 struct Layout {
     files: Vec<PathBuf>,
     pure_numeric_prefix: bool,
+    z_prefix: bool,
 }
 
 fn frames(fs: &Fs, dir: &Path) -> Option<Layout> {
@@ -77,6 +88,13 @@ fn frames(fs: &Fs, dir: &Path) -> Option<Layout> {
     {
         return None;
     }
+    let last_token = prefix
+        .rsplit(['_', '-'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let z_prefix =
+        last_token == "z" || last_token.starts_with("slice") || last_token.starts_with("depth");
     let pure_numeric_prefix = prefix
         .trim_matches(|character: char| character == '_' || character == '-')
         .is_empty();
@@ -86,6 +104,7 @@ fn frames(fs: &Fs, dir: &Path) -> Option<Layout> {
             .map(|frame| dir.join(frame.name))
             .collect(),
         pure_numeric_prefix,
+        z_prefix,
     })
 }
 
@@ -112,7 +131,7 @@ pub struct SequenceDataset {
 }
 
 impl SequenceDataset {
-    fn open(input: &Input, reader: &SequenceReader) -> Result<Self> {
+    fn open(input: &Input, reader: &SequenceReader, time_pages: bool) -> Result<Self> {
         let fs = input.fs();
         let path = input.path().to_path_buf();
         let layout = frames(fs, &path).ok_or_else(|| {
@@ -156,7 +175,10 @@ impl SequenceDataset {
             }
         }
         let (dataset, mut info, mut image) = first.expect("a sequence holds frames");
-        let axis = if image.size_z > 1 || !layout.pure_numeric_prefix {
+        let axis = if time_pages
+            || image.size_z > 1
+            || (!layout.pure_numeric_prefix && !layout.z_prefix)
+        {
             Axis::Time
         } else {
             Axis::Depth
@@ -497,7 +519,8 @@ impl FormatReader for SequenceReader {
     }
 
     fn open_input(&self, input: &Input) -> Result<Box<dyn Dataset>> {
-        SequenceDataset::open(input, self).map(|dataset| Box::new(dataset) as Box<dyn Dataset>)
+        SequenceDataset::open(input, self, false)
+            .map(|dataset| Box::new(dataset) as Box<dyn Dataset>)
     }
 
     fn reads_any_source(&self) -> bool {

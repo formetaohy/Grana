@@ -2,8 +2,9 @@ use std::path::Path;
 
 use crate::calibration::Settings;
 use grana_base::fault::Fault;
-use grana_measure::{ColocSettings, ColocThresholds};
+use grana_measure::ColocSettings;
 use grana_object::SurfaceCut;
+use grana_protocol::ColocThresholdSpec;
 use grana_scene::{Alignment, ObjectKind, ObjectParams, ObjectSetId, Provenance, Scene};
 
 use super::notice::{Notice, What};
@@ -301,7 +302,7 @@ pub fn relation(
 pub fn coloc(
     scene: &Scene,
     env: &Env<'_>,
-    thresholds: Option<ColocThresholds>,
+    thresholds: Option<ColocThresholdSpec>,
 ) -> Result<Work, ReplayError> {
     let pair = scene.coloc.pair().ok_or(ReplayError::notice(
         Notice::DatasetNeedsTwoChannelsColocalize,

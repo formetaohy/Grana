@@ -28,6 +28,8 @@ pub struct View {
     group: u32,
     warp: Warp,
     psf: Psf,
+    kernel_spacing: Option<Spacing>,
+    kernel_planes: Option<u32>,
 }
 
 impl View {
@@ -50,7 +52,23 @@ impl View {
             group,
             warp,
             psf,
+            kernel_spacing: None,
+            kernel_planes: None,
         }
+    }
+
+    pub fn with_kernel_grid(mut self, spacing: Spacing, planes: u32) -> Self {
+        self.kernel_spacing = Some(spacing);
+        self.kernel_planes = Some(planes);
+        self
+    }
+
+    pub fn kernel_spacing(&self) -> Option<Spacing> {
+        self.kernel_spacing
+    }
+
+    pub fn kernel_planes(&self) -> Option<u32> {
+        self.kernel_planes
     }
 
     pub fn source(&self) -> &Source {
@@ -245,14 +263,16 @@ impl Prepared {
     }
 }
 
-fn checked_intensities(label: &str, values: Vec<f32>) -> Result<Vec<f32>, Error> {
-    if values
-        .iter()
-        .any(|value| !value.is_finite() || *value < 0.0)
-    {
+fn checked_intensities(label: &str, mut values: Vec<f32>) -> Result<Vec<f32>, Error> {
+    if values.iter().any(|value| !value.is_finite()) {
         return Err(Error::new(format!(
-            "{label} holds a negative or non-finite intensity, which deconvolution cannot read"
+            "{label} holds a non-finite intensity, which deconvolution cannot read"
         )));
+    }
+    for value in &mut values {
+        if *value < 0.0 {
+            *value = 0.0;
+        }
     }
     Ok(values)
 }
@@ -716,6 +736,9 @@ pub fn deconvolve_to(
         plane_hits: 0,
         plane_built: 0,
         offsets: Vec::new(),
+        centers_um: Vec::new(),
+        sample: VoxelFormat::F32,
+        spacing,
         resumed: resumed_chunks + resumed_iterations,
         peak_gpu_bytes,
         retries,
@@ -1016,7 +1039,7 @@ fn restore(
         let grid = fusion::Grid::new(origin, spacing);
         let fused_views = views
             .iter()
-            .map(|view| fusion::View::new(view, [0.0; 3], view.warp.clone(), 0.0))
+            .map(|view| fusion::View::new(view, [0.0; 3], view.warp.clone(), false))
             .collect::<Vec<_>>();
         let mut blended = 0usize;
         for z in (0..extent.z()).step_by(blend_edge as usize) {

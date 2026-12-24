@@ -44,7 +44,7 @@ pub fn render_plan(scene: &Scene, set: ObjectSetId) -> Result<RenderPlan, Fault>
         spec,
         window,
         pixel,
-        grouped: !source.clustered(),
+        grouped: source.clustered(),
     })
 }
 

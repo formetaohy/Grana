@@ -33,57 +33,25 @@ impl ColocPair {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColocThresholds {
-    a: f32,
-    b: f32,
+    a: f64,
+    b: f64,
 }
 
 impl ColocThresholds {
-    pub fn new(a: f32, b: f32) -> Self {
+    pub fn new(a: f64, b: f64) -> Self {
         assert!(
-            (0.0..=1.0).contains(&a) && (0.0..=1.0).contains(&b),
-            "a colocalization threshold is a unit fraction"
+            a.is_finite() && b.is_finite(),
+            "colocalization thresholds are finite raw intensities"
         );
         Self { a, b }
     }
 
-    pub fn a(self) -> f32 {
+    pub fn a(self) -> f64 {
         self.a
     }
 
-    pub fn b(self) -> f32 {
+    pub fn b(self) -> f64 {
         self.b
-    }
-
-    fn cuts(self, bins: usize) -> [usize; 2] {
-        assert!(
-            bins > 0,
-            "a colocalization histogram holds at least one bin"
-        );
-        [self.a, self.b].map(|threshold| cut(f64::from(threshold), bins))
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ColocThresholdRange {
-    low: ColocThresholds,
-    high: ColocThresholds,
-}
-
-impl ColocThresholdRange {
-    pub fn new(low: ColocThresholds, high: ColocThresholds) -> Self {
-        assert!(
-            low.a() <= high.a() && low.b() <= high.b(),
-            "a colocalization threshold range grows with its thresholds"
-        );
-        Self { low, high }
-    }
-
-    pub fn low(self) -> ColocThresholds {
-        self.low
-    }
-
-    pub fn high(self) -> ColocThresholds {
-        self.high
     }
 }
 
@@ -385,10 +353,12 @@ impl ColocRanks {
 pub struct ColocStatistics {
     voxels: u64,
     pearson: Option<f64>,
+    pearson_threshold: Option<f64>,
     overlap: Option<f64>,
     spearman: Option<f64>,
     icq: Option<f64>,
     manders: [Option<f64>; 2],
+    manders_coloc2: [Option<f64>; 2],
     significance: Option<ColocSignificance>,
 }
 
@@ -399,6 +369,10 @@ impl ColocStatistics {
 
     pub fn pearson(self) -> Option<f64> {
         self.pearson
+    }
+
+    pub fn pearson_threshold(self) -> Option<f64> {
+        self.pearson_threshold
     }
 
     pub fn overlap(self) -> Option<f64> {
@@ -415,6 +389,10 @@ impl ColocStatistics {
 
     pub fn manders(self) -> [Option<f64>; 2] {
         self.manders
+    }
+
+    pub fn manders_coloc2(self) -> [Option<f64>; 2] {
+        self.manders_coloc2
     }
 
     pub fn significance(self) -> Option<ColocSignificance> {
@@ -624,22 +602,6 @@ impl ColocFrame {
             *target += source;
         }
     }
-
-    pub fn statistics(&self, thresholds: ColocThresholds) -> ColocStatistics {
-        let [cut_a, cut_b] = thresholds.cuts(self.bins());
-        let [a_mass, b_mass, ..] = self.raw.sums();
-        let first = (a_mass > 0.0).then(|| (above(&self.a_by_b, cut_b) / a_mass).clamp(0.0, 1.0));
-        let second = (b_mass > 0.0).then(|| (above(&self.b_by_a, cut_a) / b_mass).clamp(0.0, 1.0));
-        ColocStatistics {
-            voxels: self.raw.voxels(),
-            pearson: self.raw.pearson(),
-            overlap: self.raw.overlap(),
-            spearman: self.ranks.spearman(),
-            icq: self.ranks.icq(),
-            manders: [first, second],
-            significance: None,
-        }
-    }
 }
 
 impl Default for ColocFrame {
@@ -656,8 +618,11 @@ pub struct ColocSeries {
     frames: Vec<ColocFrame>,
     joint: ColocJoint,
     total: ColocFrame,
+    frame_pairs: Vec<Vec<(f32, f32)>>,
+    total_pairs: Vec<(f32, f32)>,
+    ranges: [[f32; 2]; 2],
     significance: Option<ColocSignificance>,
-    costes: Option<ColocThresholdRange>,
+    costes: Option<ColocThresholds>,
     cost: ColocCost,
 }
 
@@ -667,6 +632,8 @@ pub struct ColocSeriesParts {
     pub bins: usize,
     pub frames: Vec<ColocFrame>,
     pub joint: ColocJoint,
+    pub frame_pairs: Vec<Vec<(f32, f32)>>,
+    pub ranges: [[f32; 2]; 2],
     pub significance: Option<ColocSignificance>,
     pub cost: ColocCost,
     pub ranks: ColocRanks,
@@ -680,6 +647,8 @@ impl ColocSeries {
             bins,
             frames,
             joint,
+            frame_pairs,
+            ranges,
             significance,
             cost,
             ranks,
@@ -690,16 +659,16 @@ impl ColocSeries {
             "a colocalization series bins intensities within the supported range"
         );
         assert!(
-            joint.bins() == bins,
-            "a colocalization series scatters the square scatter grid"
+            joint.bins() == bins && joint.frames().len() == frames.len(),
+            "a colocalization series scatters the square scatter grid per frame"
         );
         assert!(
-            joint.frames().len() == frames.len(),
-            "a colocalization series scatters every frame"
-        );
-        assert!(
-            frames.iter().all(|frame| frame.bins() == bins),
-            "a colocalization series bins every frame at one resolution"
+            frame_pairs.len() == frames.len()
+                && frame_pairs
+                    .iter()
+                    .zip(&frames)
+                    .all(|(pairs, frame)| pairs.len() as u64 == frame.raw().voxels()),
+            "each frame carries its exact raw intensity pairs"
         );
         for (frame, cells) in frames.iter().zip(joint.frames()) {
             assert_eq!(
@@ -715,20 +684,18 @@ impl ColocSeries {
         total.set_ranks(ranks);
         let voxels = total.moments().voxels();
         assert!(
-            voxels > 0,
-            "a colocalization series covers at least one voxel"
-        );
-        assert!(
-            cost.voxels() == voxels,
-            "a colocalization cost counts the voxels of its series"
+            voxels > 0 && cost.voxels() == voxels,
+            "a colocalization series covers its measured voxels"
         );
         if let Some(significance) = significance {
-            assert!(
-                significance.randomizations() == cost.randomizations(),
+            assert_eq!(
+                significance.randomizations(),
+                cost.randomizations(),
                 "a colocalization cost counts the randomizations of its significance test"
             );
         }
-        let costes = threshold::costes(bins, joint.total(), total.moments());
+        let total_pairs: Vec<(f32, f32)> = frame_pairs.iter().flatten().copied().collect();
+        let costes = threshold::costes(&total_pairs);
         Self {
             pair,
             info,
@@ -736,6 +703,9 @@ impl ColocSeries {
             frames,
             joint,
             total,
+            frame_pairs,
+            total_pairs,
+            ranges,
             significance,
             costes,
             cost,
@@ -786,11 +756,31 @@ impl ColocSeries {
         &self.total
     }
 
+    pub fn ranges(&self) -> [[f32; 2]; 2] {
+        self.ranges
+    }
+
+    pub fn raw_frame_pairs(&self) -> &[Vec<(f32, f32)>] {
+        &self.frame_pairs
+    }
+
+    pub fn unit_thresholds(&self, thresholds: ColocThresholds) -> [f32; 2] {
+        let values = [thresholds.a(), thresholds.b()];
+        std::array::from_fn(|axis| {
+            let [min, span] = self.ranges[axis];
+            if span > 0.0 {
+                (((values[axis] - f64::from(min)) / f64::from(span)) as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        })
+    }
+
     pub fn significance(&self) -> Option<ColocSignificance> {
         self.significance
     }
 
-    pub fn costes(&self) -> Option<ColocThresholdRange> {
+    pub fn costes(&self) -> Option<ColocThresholds> {
         self.costes
     }
 
@@ -799,9 +789,12 @@ impl ColocSeries {
     }
 
     pub fn statistics(&self, thresholds: ColocThresholds) -> ColocStatistics {
-        let mut statistics = self.total.statistics(thresholds);
-        statistics.significance = self.significance;
-        statistics
+        statistics_for(
+            &self.total_pairs,
+            thresholds,
+            self.total.ranks(),
+            self.significance,
+        )
     }
 
     pub fn frame_statistics(
@@ -809,25 +802,33 @@ impl ColocSeries {
         time: u32,
         thresholds: ColocThresholds,
     ) -> Option<ColocStatistics> {
-        self.frame(time).map(|frame| frame.statistics(thresholds))
+        let pairs = self.frame_pairs.get(time as usize)?;
+        let ranks = self.frame(time).map_or_default(ColocFrame::ranks);
+        Some(statistics_for(pairs, thresholds, ranks, None))
     }
 
     pub fn otsu(&self) -> ColocThresholds {
-        let (counts_a, counts_b) = self.marginals();
-        ColocThresholds::new(otsu(&counts_a), otsu(&counts_b))
+        threshold::otsu(&self.total_pairs)
     }
 
     pub fn csv(&self, thresholds: ColocThresholds) -> String {
         let mut text = crate::csv::line(&[
             "scope",
             "frame",
+            "level",
+            "stride",
             "voxels",
+            "threshold_a",
+            "threshold_b",
             "pearson",
+            "pearson_threshold",
             "overlap",
             "spearman",
             "icq",
             "manders_a",
             "manders_b",
+            "manders_coloc2_a",
+            "manders_coloc2_b",
             "p",
             "randomizations",
         ]);
@@ -836,12 +837,10 @@ impl ColocSeries {
             String::new(),
             self.statistics(thresholds),
         )];
-        for (time, frame) in self.frames.iter().enumerate() {
-            rows.push((
-                "frame".to_string(),
-                time.to_string(),
-                frame.statistics(thresholds),
-            ));
+        for (time, _) in self.frames.iter().enumerate() {
+            if let Some(stats) = self.frame_statistics(time as u32, thresholds) {
+                rows.push(("frame".to_string(), time.to_string(), stats));
+            }
         }
         let randomizations = self
             .significance
@@ -853,42 +852,99 @@ impl ColocSeries {
                 .map(|significance| format!("{:.6}", significance.p()))
                 .unwrap_or_default();
             let voxels = statistics.voxels().to_string();
+            let threshold_a = format!("{}", thresholds.a());
+            let threshold_b = format!("{}", thresholds.b());
             let pearson = option(statistics.pearson());
+            let pearson_threshold = option(statistics.pearson_threshold());
             let overlap = option(statistics.overlap());
             let spearman = option(statistics.spearman());
             let icq = option(statistics.icq());
             let manders = statistics.manders();
             let first = option(manders[0]);
             let second = option(manders[1]);
+            let coloc2 = statistics.manders_coloc2();
+            let c1 = option(coloc2[0]);
+            let c2 = option(coloc2[1]);
             text.push_str(&crate::csv::line(&[
                 &scope,
                 &frame,
+                &self.level().to_string(),
+                &self.stride().to_string(),
                 &voxels,
+                &threshold_a,
+                &threshold_b,
                 &pearson,
+                &pearson_threshold,
                 &overlap,
                 &spearman,
                 &icq,
                 &first,
                 &second,
+                &c1,
+                &c2,
                 &p,
                 &randomizations,
             ]));
         }
         text
     }
+}
 
-    fn marginals(&self) -> (Vec<u64>, Vec<u64>) {
-        let joint = self.joint.total();
-        let mut counts_a = vec![0; self.bins];
-        let mut counts_b = vec![0; self.bins];
-        for (b, count_b) in counts_b.iter_mut().enumerate() {
-            for (a, count_a) in counts_a.iter_mut().enumerate() {
-                let count = joint[a + self.bins * b];
-                *count_a += count;
-                *count_b += count;
-            }
+fn pearson_of(pairs: &[(f32, f32)]) -> Option<f64> {
+    let mut acc = Pearson::default();
+    for &(a, b) in pairs {
+        acc.push(f64::from(a), f64::from(b));
+    }
+    acc.value()
+}
+
+fn statistics_for(
+    pairs: &[(f32, f32)],
+    thresholds: ColocThresholds,
+    ranks: ColocRanks,
+    significance: Option<ColocSignificance>,
+) -> ColocStatistics {
+    let ta = thresholds.a();
+    let tb = thresholds.b();
+    let mut all = Pearson::default();
+    let mut both = Pearson::default();
+    let mut sum_a_both = 0.0f64;
+    let mut sum_b_both = 0.0f64;
+    let mut sum_a_when_b = 0.0f64;
+    let mut sum_b_when_a = 0.0f64;
+    for &(a, b) in pairs {
+        let (a, b) = (f64::from(a), f64::from(b));
+        all.push(a, b);
+        if b >= tb {
+            sum_a_when_b += a;
         }
-        (counts_a, counts_b)
+        if a >= ta {
+            sum_b_when_a += b;
+        }
+        if a >= ta && b >= tb {
+            both.push(a, b);
+            sum_a_both += a;
+            sum_b_both += b;
+        }
+    }
+    let [a_mass, b_mass, sum_aa, sum_bb, sum_ab] = all.sums();
+    let overlap_mass = sum_aa * sum_bb;
+    ColocStatistics {
+        voxels: pairs.len() as u64,
+        pearson: all.value(),
+        pearson_threshold: both.value(),
+        overlap: (overlap_mass > 0.0).then(|| (sum_ab / overlap_mass.sqrt()).clamp(0.0, 1.0)),
+        spearman: ranks.spearman(),
+        icq: ranks.icq(),
+        manders: [
+            (a_mass > 0.0).then(|| (sum_a_both / a_mass).clamp(0.0, 1.0)),
+            (b_mass > 0.0).then(|| (sum_b_both / b_mass).clamp(0.0, 1.0)),
+        ],
+        manders_coloc2: [
+            (a_mass > 0.0).then(|| (sum_a_when_b / a_mass).clamp(0.0, 1.0)),
+            (b_mass > 0.0).then(|| (sum_b_when_a / b_mass).clamp(0.0, 1.0)),
+        ],
+        significance,
     }
 }
 
@@ -1060,50 +1116,6 @@ impl ObjectColoc {
 
 fn bin(unit: f32, bins: usize) -> usize {
     ((unit.clamp(0.0, 1.0) * bins as f32) as usize).min(bins - 1)
-}
-
-fn cut(unit: f64, bins: usize) -> usize {
-    let position = unit * bins as f64 - 0.5;
-    if position <= 0.0 {
-        0
-    } else if position >= bins as f64 {
-        bins
-    } else {
-        position.ceil() as usize
-    }
-}
-
-fn above(sums: &[f64], cut: usize) -> f64 {
-    sums.get(cut..).map_or(0.0, |tail| tail.iter().sum())
-}
-
-fn otsu(counts: &[u64]) -> f32 {
-    let total: f64 = counts.iter().map(|count| *count as f64).sum();
-    if total <= 0.0 {
-        return 0.5;
-    }
-    let mut sum_all = 0.0;
-    for (index, count) in counts.iter().enumerate() {
-        sum_all += (index as f64 + 0.5) * (*count as f64);
-    }
-    let mut weight = 0.0;
-    let mut sum = 0.0;
-    let mut best = -1.0;
-    let mut split = None;
-    for (index, count) in counts.iter().enumerate() {
-        weight += *count as f64;
-        sum += (index as f64 + 0.5) * (*count as f64);
-        let remaining = total - weight;
-        if weight <= 0.0 || remaining <= 0.0 {
-            continue;
-        }
-        let between = weight * remaining * (sum / weight - (sum_all - sum) / remaining).powi(2);
-        if between > best {
-            best = between;
-            split = Some(index);
-        }
-    }
-    split.map_or(0.5, |split| (split as f32 + 1.0) / counts.len() as f32)
 }
 
 fn option(value: Option<f64>) -> String {
