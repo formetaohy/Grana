@@ -118,12 +118,19 @@ impl Protocol {
                         "the dataset holds no channel named {name} for {role}"
                     )))
                 }
-                None => Ok(channels
-                    .iter()
-                    .find(|channel| channel.intensity().span() > 0.0)
-                    .unwrap_or(&channels[0])
-                    .name()
-                    .to_string()),
+                None => {
+                    if matches!(preset, ProtocolPreset::Surfaces | ProtocolPreset::Filaments)
+                        && let Some(name) = preferred_color_channel(channels)
+                    {
+                        return Ok(name);
+                    }
+                    Ok(channels
+                        .iter()
+                        .find(|channel| channel.intensity().span() > 0.0)
+                        .unwrap_or(&channels[0])
+                        .name()
+                        .to_string())
+                }
             }
         };
         let primary = resolve(primary, "the preset")?;
@@ -264,6 +271,27 @@ impl Protocol {
                 }
                 _ => kind.default_params(spacing),
             };
+            let primary_channel = channels
+                .iter()
+                .find(|channel| channel.name() == primary)
+                .unwrap_or(&channels[0]);
+            let params = match (preset, params) {
+                (ProtocolPreset::Surfaces, ObjectParams::Surfaces(params)) => {
+                    let polarity = match surface_dark(channels, primary_channel) {
+                        true => grana_object::Polarity::Dark,
+                        false => grana_object::Polarity::Auto,
+                    };
+                    ObjectParams::Surfaces(params.with_polarity(polarity))
+                }
+                (ProtocolPreset::Filaments, ObjectParams::Filaments(params)) => {
+                    let polarity = match field_dark(primary_channel) {
+                        true => grana_object::Polarity::Dark,
+                        false => grana_object::Polarity::Auto,
+                    };
+                    ObjectParams::Filaments(params.with_polarity(polarity))
+                }
+                (_, params) => params,
+            };
             let source = source_of(&primary, params);
             let key = match preset {
                 ProtocolPreset::Neurons => "neurons",
@@ -361,6 +389,108 @@ impl Protocol {
     }
 }
 
+fn histogram_mean(channel: &ChannelInfo) -> Option<f32> {
+    let histogram = channel.histogram()?;
+    let range = histogram.range();
+    let bins = histogram.bins();
+    let total = bins.iter().sum::<u64>();
+    if total == 0 || bins.len() < 2 {
+        return None;
+    }
+    let width = range.span() / bins.len() as f32;
+    let weighted = bins
+        .iter()
+        .enumerate()
+        .map(|(index, count)| (index as f64 + 0.5) * *count as f64)
+        .sum::<f64>();
+    Some(range.min() + (weighted / total as f64) as f32 * width)
+}
+
+fn chromatic(channels: &[ChannelInfo]) -> bool {
+    let color = channels
+        .iter()
+        .filter(|channel| channel.is_color())
+        .collect::<Vec<_>>();
+    if color.len() < 3 {
+        return false;
+    }
+    let Some(means) = color
+        .iter()
+        .map(|channel| histogram_mean(channel))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let high = means.iter().copied().fold(f32::MIN, f32::max);
+    let low = means.iter().copied().fold(f32::MAX, f32::min);
+    let span = color
+        .iter()
+        .map(|channel| channel.intensity().span())
+        .fold(0.0f32, f32::max);
+    high - low > 0.04 * span
+}
+
+fn preferred_color_channel(channels: &[ChannelInfo]) -> Option<String> {
+    let color = channels
+        .iter()
+        .filter(|channel| channel.is_color() && channel.intensity().span() > 0.0)
+        .collect::<Vec<_>>();
+    if color.len() < 2 {
+        return None;
+    }
+    let scored = color
+        .iter()
+        .map(|channel| {
+            let histogram = channel.histogram()?;
+            let low = histogram.quantile(0.5) - histogram.quantile(0.1);
+            let high = histogram.quantile(0.9) - histogram.quantile(0.5);
+            Some((*channel, low.max(high), histogram_mean(channel)?))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let best = scored
+        .iter()
+        .map(|(_, score, _)| *score)
+        .fold(f32::MIN, f32::max);
+    scored
+        .iter()
+        .filter(|(_, score, _)| *score >= 0.97 * best)
+        .min_by(|(_, _, left), (_, _, right)| left.total_cmp(right))
+        .map(|(channel, _, _)| channel.name().to_string())
+}
+
+fn surface_dark(channels: &[ChannelInfo], channel: &ChannelInfo) -> bool {
+    if !channel.is_color() || !chromatic(channels) {
+        return false;
+    }
+    let Some(histogram) = channel.histogram() else {
+        return false;
+    };
+    let intensity = channel.intensity();
+    let median = histogram.quantile(0.5);
+    let top = histogram.quantile(0.999);
+    median > intensity.min() + 0.35 * (top - intensity.min())
+}
+
+fn field_dark(channel: &ChannelInfo) -> bool {
+    let Some(histogram) = channel.histogram() else {
+        return false;
+    };
+    let intensity = channel.intensity();
+    let span = intensity.span();
+    if span <= 0.0 {
+        return false;
+    }
+    let mode = histogram.background();
+    if mode > intensity.min() + 0.5 * span {
+        return true;
+    }
+    let p1 = histogram.quantile(0.01);
+    let p50 = histogram.quantile(0.5);
+    let p99 = histogram.quantile(0.99);
+    let top = intensity.max();
+    (p50 - p1) > 1.5 * (p99 - p50) || (top > 0.0 && p1 > 0.12 * top && p50 > 0.5 * top)
+}
+
 struct CellTrackingSettings {
     threshold: Threshold,
     contrast: f32,
@@ -423,8 +553,15 @@ fn cell_tracking_settings(
             histogram.above(histogram.background() * 2.0)
         });
         if coverage < 0.08 {
+            let stretched = histogram.is_some_and(|histogram| {
+                let background = histogram.background();
+                background > 0.0 && histogram.quantile(0.999) > 6.0 * background
+            });
             return CellTrackingSettings {
-                threshold: Threshold::local(1.0),
+                threshold: Threshold::local(match stretched {
+                    true => 0.3,
+                    false => 1.0,
+                }),
                 contrast: 0.25,
                 seeded: false,
                 diameter: None,
@@ -496,6 +633,7 @@ fn surfaces_source(channel: &str, params: SurfaceParams, seed_source: Option<&st
             channel,
             threshold,
             threshold_absolute,
+            polarity,
             grain,
             grain_y,
             grain_z,
@@ -511,6 +649,7 @@ fn surfaces_source(channel: &str, params: SurfaceParams, seed_source: Option<&st
             channel,
             threshold,
             threshold_absolute,
+            polarity,
             grain,
             grain_y,
             grain_z,
@@ -545,6 +684,7 @@ fn source_of(channel: &str, params: ObjectParams) -> SourceSpec {
                 channel: channel.to_string(),
                 threshold: params.threshold().value(),
                 threshold_absolute: params.threshold().is_absolute(),
+                polarity: crate::PolaritySpec::of(params.polarity()),
                 grain: grain.x(),
                 grain_y: (grain.y() != grain.x()).then(|| grain.y()),
                 grain_z: (grain.z() != grain.x()).then(|| grain.z()),
@@ -564,6 +704,7 @@ fn source_of(channel: &str, params: ObjectParams) -> SourceSpec {
                 channel: channel.to_string(),
                 threshold: params.threshold().value(),
                 threshold_absolute: params.threshold().is_absolute(),
+                polarity: crate::PolaritySpec::of(params.polarity()),
                 min_length: params.min_length(),
                 min_diameter: params.min_diameter(),
                 max_diameter: maximum.is_finite().then_some(maximum),

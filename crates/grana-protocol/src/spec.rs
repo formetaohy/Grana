@@ -2973,6 +2973,39 @@ impl CompositionSpec {
     }
 }
 
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum PolaritySpec {
+    #[default]
+    Auto,
+    Bright,
+    Dark,
+}
+
+impl PolaritySpec {
+    pub fn of(polarity: grana_object::Polarity) -> Self {
+        match polarity {
+            grana_object::Polarity::Auto => Self::Auto,
+            grana_object::Polarity::Bright => Self::Bright,
+            grana_object::Polarity::Dark => Self::Dark,
+        }
+    }
+
+    pub fn polarity(self) -> grana_object::Polarity {
+        match self {
+            Self::Auto => grana_object::Polarity::Auto,
+            Self::Bright => grana_object::Polarity::Bright,
+            Self::Dark => grana_object::Polarity::Dark,
+        }
+    }
+}
+
+fn is_auto_polarity(value: &PolaritySpec) -> bool {
+    *value == PolaritySpec::Auto
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum SourceSpec {
@@ -2990,6 +3023,8 @@ pub enum SourceSpec {
         threshold: f32,
         #[serde(default, skip_serializing_if = "is_false")]
         threshold_absolute: bool,
+        #[serde(default, skip_serializing_if = "is_auto_polarity")]
+        polarity: PolaritySpec,
         grain: f32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         grain_y: Option<f32>,
@@ -3011,6 +3046,8 @@ pub enum SourceSpec {
         threshold: f32,
         #[serde(default, skip_serializing_if = "is_false")]
         threshold_absolute: bool,
+        #[serde(default, skip_serializing_if = "is_auto_polarity")]
+        polarity: PolaritySpec,
         min_length: f32,
         #[serde(default, skip_serializing_if = "is_f32_zero")]
         min_diameter: f32,
@@ -5648,6 +5685,7 @@ impl SourceSpec {
             Self::Surfaces {
                 threshold,
                 threshold_absolute,
+                polarity,
                 grain,
                 grain_y,
                 grain_z,
@@ -5658,26 +5696,33 @@ impl SourceSpec {
                 min_sphericity,
                 min_mean_intensity,
                 ..
-            } => ObjectParams::Surfaces(SurfaceParams::new(
-                threshold_of(threshold, threshold_absolute),
-                reach_of(grain, grain_y, grain_z),
-                split,
-                min_volume,
-                SurfaceFilter::new(opening, closing, min_sphericity, min_mean_intensity),
-            )),
+            } => ObjectParams::Surfaces(
+                SurfaceParams::new(
+                    threshold_of(threshold, threshold_absolute),
+                    reach_of(grain, grain_y, grain_z),
+                    split,
+                    min_volume,
+                    SurfaceFilter::new(opening, closing, min_sphericity, min_mean_intensity),
+                )
+                .with_polarity(polarity.polarity()),
+            ),
             Self::Filaments {
                 threshold,
                 threshold_absolute,
+                polarity,
                 min_length,
                 min_diameter,
                 max_diameter,
                 ..
-            } => ObjectParams::Filaments(FilamentParams::new(
-                threshold_of(threshold, threshold_absolute),
-                min_length,
-                min_diameter,
-                max_diameter.unwrap_or(f32::INFINITY),
-            )),
+            } => ObjectParams::Filaments(
+                FilamentParams::new(
+                    threshold_of(threshold, threshold_absolute),
+                    min_length,
+                    min_diameter,
+                    max_diameter.unwrap_or(f32::INFINITY),
+                )
+                .with_polarity(polarity.polarity()),
+            ),
             Self::Cells {
                 reach,
                 grain,
@@ -6136,6 +6181,7 @@ impl SourceSpec {
                 channel,
                 threshold,
                 threshold_absolute,
+                polarity: _,
                 grain,
                 grain_y,
                 grain_z,
@@ -6204,6 +6250,7 @@ impl SourceSpec {
                 channel,
                 threshold,
                 threshold_absolute,
+                polarity: _,
                 min_length,
                 min_diameter,
                 max_diameter,

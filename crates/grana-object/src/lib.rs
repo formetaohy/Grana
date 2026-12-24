@@ -48,8 +48,8 @@ pub use morph::{
 };
 pub use overlap::{Overlap, overlap};
 pub use params::{
-    CellParams, FilamentParams, SpineParams, SpotParams, SurfaceCut, SurfaceFilter, SurfaceParams,
-    Threshold, TrackEvents, TrackParams,
+    CellParams, FilamentParams, Polarity, SpineParams, SpotParams, SurfaceCut, SurfaceFilter,
+    SurfaceParams, Threshold, TrackEvents, TrackParams,
 };
 pub use polygon::Polygon;
 pub use relation::{RelationFrame, RelationPair, RelationReading};

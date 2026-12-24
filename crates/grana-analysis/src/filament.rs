@@ -237,6 +237,7 @@ impl FilamentScan {
             data: detection,
             grid: &self.grid,
             threshold: self.threshold,
+            polarity: self.params.polarity(),
             intensity: self.intensity,
             no_data: self.channels.no_data(self.channels.detection()),
             gate: volume::Gate {

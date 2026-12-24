@@ -1001,6 +1001,7 @@ fn detection(
                 channel: channel.to_string(),
                 threshold: params.threshold().value(),
                 threshold_absolute: params.threshold().is_absolute(),
+                polarity: crate::PolaritySpec::of(params.polarity()),
                 grain: lateral(params.grain()),
                 grain_y: width(params.grain()),
                 grain_z: depth(params.grain()),
@@ -1020,6 +1021,7 @@ fn detection(
                 channel: channel.to_string(),
                 threshold: params.threshold().value(),
                 threshold_absolute: params.threshold().is_absolute(),
+                polarity: crate::PolaritySpec::of(params.polarity()),
                 min_length: params.min_length(),
                 min_diameter: params.min_diameter(),
                 max_diameter: params

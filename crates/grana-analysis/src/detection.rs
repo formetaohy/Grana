@@ -9,6 +9,7 @@ use std::sync::mpsc;
 
 use grana_base::fault::Fault;
 use grana_core::{Histogram, Intensity, NoData, Noise, VoxelData};
+use grana_object::Polarity;
 
 use self::spill::Storage;
 use crate::budget::Budget;
@@ -123,6 +124,7 @@ pub(crate) struct Plan<'a> {
     pub(crate) no_data: Option<NoData>,
     pub(crate) image_bytes: u64,
     pub(crate) field: FieldMode,
+    pub(crate) polarity: Polarity,
     pub(crate) budget: Budget,
     pub(crate) cancel: &'a Cancel,
     pub(crate) read: &'a Read<'a>,
@@ -184,6 +186,7 @@ impl Plan<'_> {
             no_data,
             image_bytes,
             field,
+            polarity,
             budget,
             cancel,
             read,
@@ -305,11 +308,18 @@ impl Plan<'_> {
             Some(levels) => Field::Local(levels.finish()),
             None => Field::Raw,
         };
+        if field_mode == FieldMode::Raw && polarity == Polarity::Dark {
+            image.invert(intensity.min(), intensity.max());
+        }
         let threshold = production.histogram.and_then(|histogram| {
             histogram.otsu().map(|otsu| {
-                let base = histogram.background();
                 let (low, high) = (intensity.min(), intensity.max());
-                let inverted = otsu < base;
+                let inverted = polarity.inverted().unwrap_or(otsu < histogram.background());
+                let base = match polarity {
+                    Polarity::Auto => histogram.background(),
+                    Polarity::Dark => histogram.background_above(otsu),
+                    Polarity::Bright => histogram.background_below(otsu),
+                };
                 let (oriented_otsu, oriented_p90) = if inverted {
                     (low + high - otsu, low + high - histogram.quantile(0.10))
                 } else {

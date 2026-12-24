@@ -1,5 +1,44 @@
 use grana_core::{Reach, Stretch};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Polarity {
+    #[default]
+    Auto,
+    Bright,
+    Dark,
+}
+
+impl Polarity {
+    pub fn inverted(self) -> Option<bool> {
+        match self {
+            Self::Auto => None,
+            Self::Bright => Some(false),
+            Self::Dark => Some(true),
+        }
+    }
+
+    pub fn dark(self) -> bool {
+        matches!(self, Self::Dark)
+    }
+
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Auto => 0,
+            Self::Bright => 1,
+            Self::Dark => 2,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Auto),
+            1 => Some(Self::Bright),
+            2 => Some(Self::Dark),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SurfaceCut {
     split: f32,
@@ -261,6 +300,7 @@ pub struct SurfaceParams {
     split: f32,
     min_volume: f32,
     filter: SurfaceFilter,
+    polarity: Polarity,
 }
 
 impl SurfaceParams {
@@ -287,11 +327,21 @@ impl SurfaceParams {
             split,
             min_volume,
             filter,
+            polarity: Polarity::Auto,
         }
     }
 
     pub fn threshold(self) -> Threshold {
         self.threshold
+    }
+
+    pub fn polarity(self) -> Polarity {
+        self.polarity
+    }
+
+    pub fn with_polarity(mut self, polarity: Polarity) -> Self {
+        self.polarity = polarity;
+        self
     }
 
     pub fn grain(self) -> Reach {
@@ -406,6 +456,7 @@ pub struct FilamentParams {
     min_length: f32,
     min_diameter: f32,
     max_diameter: f32,
+    polarity: Polarity,
 }
 
 impl FilamentParams {
@@ -431,11 +482,21 @@ impl FilamentParams {
             min_length,
             min_diameter,
             max_diameter,
+            polarity: Polarity::Auto,
         }
     }
 
     pub fn threshold(self) -> Threshold {
         self.threshold
+    }
+
+    pub fn polarity(self) -> Polarity {
+        self.polarity
+    }
+
+    pub fn with_polarity(mut self, polarity: Polarity) -> Self {
+        self.polarity = polarity;
+        self
     }
 
     pub fn min_length(self) -> f32 {
@@ -491,6 +552,7 @@ impl FilamentParams {
             self.min_diameter * length,
             self.max_diameter * length,
         )
+        .with_polarity(self.polarity)
     }
 
     pub(crate) fn set_min_length(&mut self, min_length: f32) -> bool {

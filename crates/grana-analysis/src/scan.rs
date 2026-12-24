@@ -6,7 +6,7 @@ use grana_base::fault::Fault;
 use grana_core::{Intensity, Level, Noise, Pyramid, Region as VolumeRegion, VoxelData};
 use grana_object::{IntensityTable, ObjectIds, SampleAccumulator, Spot, SpotSet};
 
-use grana_object::{Mask, SpotParams};
+use grana_object::{Mask, Polarity, SpotParams};
 
 use crate::budget::Budget;
 use crate::channel::ChannelSet;
@@ -158,6 +158,7 @@ impl SpotScanner {
             no_data: self.channels.no_data(detection),
             image_bytes: self.budget.detection_bytes(),
             field: FieldMode::Local,
+            polarity: Polarity::Auto,
             budget: self.budget,
             cancel,
             read: &detection_read,

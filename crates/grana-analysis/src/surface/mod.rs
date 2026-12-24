@@ -25,8 +25,10 @@ use grana_store::SpillStore;
 
 use crate::morphology::Element;
 use grana_object::Mask;
+use grana_object::Polarity;
 use grana_object::SurfaceCut;
 use grana_object::SurfaceParams;
+use grana_object::Threshold;
 
 use assemble::Assembler;
 use detection::DetectionSource;
@@ -199,6 +201,7 @@ pub struct SurfaceBuilder {
     intensity: Intensity,
     noise: Option<Noise>,
     params: SurfaceParams,
+    polarity: Polarity,
     threshold: f32,
     absolute: bool,
     region: [Range<u32>; 3],
@@ -259,6 +262,13 @@ impl SurfaceBuilder {
             region[1].start as i64,
             region[2].start as i64,
         ];
+        let polarity = params.polarity();
+        let threshold = match (params.threshold(), polarity) {
+            (Threshold::Absolute(value), Polarity::Dark) => {
+                intensity.min() + intensity.max() - value
+            }
+            (threshold, _) => threshold.value(),
+        };
         Self {
             level_index,
             channels,
@@ -267,7 +277,8 @@ impl SurfaceBuilder {
             intensity,
             noise,
             params,
-            threshold: params.threshold().value(),
+            polarity,
+            threshold,
             absolute: params.threshold().is_absolute(),
             region,
             anchor,
@@ -560,6 +571,7 @@ impl SurfaceBuilder {
                 } else {
                     FieldMode::Auto
                 },
+                polarity: self.polarity,
                 budget,
                 cancel,
                 read: sources.read,

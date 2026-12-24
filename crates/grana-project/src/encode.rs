@@ -1485,6 +1485,7 @@ impl Encode for ObjectParams {
                 writer.f32(params.min_sphericity());
                 writer.f32(params.min_mean_intensity());
                 writer.bool(params.threshold().is_absolute());
+                writer.u8(params.polarity().code());
             }
             Self::Filaments(params) => {
                 writer.f32(params.threshold().value());
@@ -1492,6 +1493,7 @@ impl Encode for ObjectParams {
                 writer.bool(params.threshold().is_absolute());
                 writer.f32(params.min_diameter());
                 writer.f32(params.max_diameter());
+                writer.u8(params.polarity().code());
             }
             Self::Cells(params) => {
                 writer.f32(params.reach());

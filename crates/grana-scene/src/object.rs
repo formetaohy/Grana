@@ -529,13 +529,16 @@ impl ObjectParams {
                 params.diameter().scaled(stretch),
                 params.threshold(),
             )),
-            Self::Surfaces(params) => Self::Surfaces(SurfaceParams::new(
-                params.threshold(),
-                params.grain().scaled(stretch),
-                params.split(),
-                params.min_volume() * stretch.volume(),
-                params.filter().scaled(stretch),
-            )),
+            Self::Surfaces(params) => Self::Surfaces(
+                SurfaceParams::new(
+                    params.threshold(),
+                    params.grain().scaled(stretch),
+                    params.split(),
+                    params.min_volume() * stretch.volume(),
+                    params.filter().scaled(stretch),
+                )
+                .with_polarity(params.polarity()),
+            ),
             Self::Filaments(params) => Self::Filaments(params.scaled(stretch)),
             Self::Cells(params) => Self::Cells(CellParams::new(
                 params.reach(),

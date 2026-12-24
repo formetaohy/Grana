@@ -104,6 +104,32 @@ impl Histogram {
         self.center(self.mode())
     }
 
+    pub fn background_above(&self, value: f32) -> f32 {
+        let start = (self.bin(value) + 1).min(BINS);
+        match self.counts[start..]
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, count)| **count)
+            .filter(|(_, count)| **count > 0)
+        {
+            Some((offset, _)) => self.center(start + offset),
+            None => self.background(),
+        }
+    }
+
+    pub fn background_below(&self, value: f32) -> f32 {
+        let end = self.bin(value).min(BINS);
+        match self.counts[..end]
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, count)| **count)
+            .filter(|(_, count)| **count > 0)
+        {
+            Some((bin, _)) => self.center(bin),
+            None => self.background(),
+        }
+    }
+
     pub fn ceiling(&self, value: f32, fraction: f32) -> f32 {
         self.reach(value, fraction, true)
     }

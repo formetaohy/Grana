@@ -1,6 +1,6 @@
 use glam::Vec3;
 use grana_core::{Intensity, NoData, Region, VoxelData};
-use grana_object::{Mask, Threshold};
+use grana_object::{Mask, Polarity, Threshold};
 
 use super::Grid;
 use super::neighbour;
@@ -11,6 +11,8 @@ const HYSTERESIS: f32 = 0.35;
 const NOISE_MARGIN: f32 = 1.0;
 const BACKGROUND_SIGMA: f32 = 4.5;
 const HISTOGRAM_BINS: usize = 2048;
+const NOISY_CONTRAST: f32 = 0.04;
+const SMOOTH_SIGMA: f32 = 1.0;
 
 type Chamfer = ([isize; 3], u16);
 
@@ -33,6 +35,7 @@ pub(super) struct MaskRequest<'a> {
     pub(super) data: &'a VoxelData,
     pub(super) grid: &'a Grid,
     pub(super) threshold: Threshold,
+    pub(super) polarity: Polarity,
     pub(super) intensity: Intensity,
     pub(super) no_data: Option<NoData>,
     pub(super) gate: Gate<'a>,
@@ -46,6 +49,7 @@ pub(super) fn mask(request: MaskRequest<'_>) {
         data,
         grid,
         threshold,
+        polarity,
         intensity,
         no_data,
         gate,
@@ -53,11 +57,16 @@ pub(super) fn mask(request: MaskRequest<'_>) {
         raw,
         background,
     } = request;
+    let dark = polarity.dark();
     fill_max(data, grid, no_data, raw);
     let Threshold::Local(high) = threshold else {
         let value = threshold.value();
         core(grid, |index| {
-            mask[index] = u8::from(gate.admits(position(grid, index)) && raw[index] >= value);
+            let admitted = match dark {
+                true => raw[index] <= value,
+                false => raw[index] >= value,
+            };
+            mask[index] = u8::from(gate.admits(position(grid, index)) && admitted);
         });
         return;
     };
@@ -65,7 +74,11 @@ pub(super) fn mask(request: MaskRequest<'_>) {
     let mut maximum = 0.0f32;
     let mut spread = 0.0f32;
     core(grid, |index| {
-        let difference = raw[index] - background[index];
+        let difference = match dark {
+            true => background[index] - raw[index],
+            false => raw[index] - background[index],
+        };
+        raw[index] = difference;
         maximum = maximum.max(difference.max(0.0));
         spread = spread.max(difference.abs());
     });
@@ -73,20 +86,43 @@ pub(super) fn mask(request: MaskRequest<'_>) {
         mask.fill(0);
         return;
     }
+    let span = intensity.span();
+    let mut total = 0u64;
+    core(grid, |_| total += 1);
+    let absolute_noise = |values: &[f32], spread: f32| {
+        let mut absolute = vec![0u64; HISTOGRAM_BINS];
+        let scale = (HISTOGRAM_BINS - 1) as f32 / spread.max(f32::MIN_POSITIVE);
+        core(grid, |index| {
+            let bin = ((values[index].abs() * scale) as usize).min(HISTOGRAM_BINS - 1);
+            absolute[bin] += 1;
+        });
+        rank(&absolute, total / 2, spread, HISTOGRAM_BINS) * 1.4826
+    };
+    if absolute_noise(raw, spread) > NOISY_CONTRAST * span {
+        smooth(raw, grid);
+        maximum = 0.0;
+        spread = 0.0;
+        core(grid, |index| {
+            maximum = maximum.max(raw[index].max(0.0));
+            spread = spread.max(raw[index].abs());
+        });
+        if maximum <= 0.0 {
+            mask.fill(0);
+            return;
+        }
+    }
     let mut histogram = vec![0u64; HISTOGRAM_BINS];
     let mut absolute = vec![0u64; HISTOGRAM_BINS];
     let positive_scale = (HISTOGRAM_BINS - 1) as f32 / maximum;
     let spread_scale = (HISTOGRAM_BINS - 1) as f32 / spread.max(f32::MIN_POSITIVE);
-    let mut total = 0u64;
     core(grid, |index| {
-        let difference = raw[index] - background[index];
+        let difference = raw[index];
         raw[index] = difference.max(0.0);
         let positive_bin =
             ((difference.max(0.0) * positive_scale) as usize).min(HISTOGRAM_BINS - 1);
         histogram[positive_bin] += 1;
         let abs = ((difference.abs()) * spread_scale) as usize;
         absolute[abs.min(HISTOGRAM_BINS - 1)] += 1;
-        total += 1;
     });
     let noise = rank(&absolute, total / 2, spread, HISTOGRAM_BINS) * 1.4826;
     let signal = rank(
@@ -334,6 +370,55 @@ fn rank(histogram: &[u64], target: u64, maximum: f32, bins: usize) -> f32 {
         }
     }
     maximum
+}
+
+fn smooth(values: &mut [f32], grid: &Grid) {
+    let dims = grid.dims;
+    let stride = grid.stride;
+    let kernel = kernel(SMOOTH_SIGMA);
+    let radius = kernel.len() / 2;
+    let mut line = vec![
+        0.0f32;
+        [dims[0], dims[1], dims[2]]
+            .iter()
+            .map(|v| *v as usize)
+            .max()
+            .unwrap_or(0)
+            + 2 * radius
+    ];
+    for axis in 0..3 {
+        if axis == 2 && dims[2] == 1 {
+            continue;
+        }
+        let length = dims[axis] as usize;
+        let (first, second) = match axis {
+            0 => (dims[1] as usize, dims[2] as usize),
+            1 => (dims[0] as usize, dims[2] as usize),
+            _ => (dims[0] as usize, dims[1] as usize),
+        };
+        for a in 0..first {
+            for b in 0..second {
+                let index = |step: usize| -> usize {
+                    let (x, y, z) = match axis {
+                        0 => (step, a, b),
+                        1 => (a, step, b),
+                        _ => (a, b, step),
+                    };
+                    stride[2] * (z + 1) + stride[1] * (y + 1) + x + 1
+                };
+                for (step, slot) in line.iter_mut().enumerate().take(length + 2 * radius) {
+                    *slot = values[index(step.saturating_sub(radius).min(length - 1))];
+                }
+                for step in 0..length {
+                    let mut sum = 0.0f32;
+                    for (tap, weight) in kernel.iter().enumerate() {
+                        sum += line[step + tap] * weight;
+                    }
+                    values[index(step)] = sum;
+                }
+            }
+        }
+    }
 }
 
 fn blur(source: &[f32], target: &mut [f32], grid: &Grid) {

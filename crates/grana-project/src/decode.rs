@@ -2351,18 +2351,23 @@ impl Decode for ObjectParams {
                 } else {
                     grana_object::Threshold::local(unit(raw)?)
                 };
-                Ok(Self::Surfaces(grana_object::SurfaceParams::new(
-                    threshold,
-                    grain,
-                    split,
-                    min_volume,
-                    grana_object::SurfaceFilter::new(
-                        opening,
-                        closing,
-                        min_sphericity,
-                        min_mean_intensity,
-                    ),
-                )))
+                let polarity =
+                    grana_object::Polarity::from_code(reader.u8()?).ok_or(FAULT_VALUE)?;
+                Ok(Self::Surfaces(
+                    grana_object::SurfaceParams::new(
+                        threshold,
+                        grain,
+                        split,
+                        min_volume,
+                        grana_object::SurfaceFilter::new(
+                            opening,
+                            closing,
+                            min_sphericity,
+                            min_mean_intensity,
+                        ),
+                    )
+                    .with_polarity(polarity),
+                ))
             }
             ObjectKind::Filaments => {
                 let raw = reader.f32()?;
@@ -2381,12 +2386,17 @@ impl Decode for ObjectParams {
                 } else {
                     grana_object::Threshold::local(unit(raw)?)
                 };
-                Ok(Self::Filaments(grana_object::FilamentParams::new(
-                    threshold,
-                    min_length,
-                    min_diameter,
-                    max_diameter,
-                )))
+                let polarity =
+                    grana_object::Polarity::from_code(reader.u8()?).ok_or(FAULT_VALUE)?;
+                Ok(Self::Filaments(
+                    grana_object::FilamentParams::new(
+                        threshold,
+                        min_length,
+                        min_diameter,
+                        max_diameter,
+                    )
+                    .with_polarity(polarity),
+                ))
             }
             ObjectKind::Cells => {
                 let reach_value = positive(reader.f32()?)?;
