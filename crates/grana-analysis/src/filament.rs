@@ -277,6 +277,9 @@ impl FilamentScan {
         self.label(&traced);
         let mut accumulators = vec![SampleAccumulator::new(); traced.len() * self.channels.count()];
         for channel in 0..self.channels.count() {
+            if !self.channels.measured(channel) {
+                continue;
+            }
             let measured = if channel == self.channels.detection() {
                 None
             } else {

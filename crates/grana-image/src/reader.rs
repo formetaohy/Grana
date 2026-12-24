@@ -10,6 +10,14 @@ use grana_warp::Warp;
 
 use crate::{Error, Plate, Series, Source};
 
+#[derive(Clone, Copy)]
+pub(crate) enum Sampling<'a> {
+    Measured,
+    Metadata,
+    Channels(&'a [String]),
+    Visible,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Zarr,
@@ -47,12 +55,16 @@ impl Reader {
         group: Option<&str>,
         selection: &grana_format::zarr::Selection,
         time_pages: bool,
-        channels: Option<&[String]>,
+        sampling: Sampling<'_>,
     ) -> Result<(Self, Vec<Series>), Error> {
+        let channels = match sampling {
+            Sampling::Channels(names) => Some(names),
+            _ => None,
+        };
         if path.is_dir() {
             if is_zarr(path) {
                 let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
-                let (image, series) = open_zarr(root, path, series, group, true)?;
+                let (image, series) = open_zarr(root, path, series, group, sampling)?;
                 return Ok((Self::Zarr(image), series));
             }
             if grana_format::dicom::is_directory(path) {
@@ -96,7 +108,7 @@ impl Reader {
         }
         if grana_format::zarr::is_archive(path) {
             let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
-            let (image, series) = open_zarr(root, path, series, group, true)?;
+            let (image, series) = open_zarr(root, path, series, group, sampling)?;
             return Ok((Self::Zarr(image), series));
         }
         if is_czi(path)? {
@@ -258,20 +270,10 @@ impl Reader {
         series: usize,
         group: Option<&str>,
         selection: &grana_format::zarr::Selection,
+        sampling: Sampling<'_>,
     ) -> Result<(Self, Vec<Series>), Error> {
         let root = grana_format::zarr::Root::remote(url)?.with_selection(selection.clone());
-        let (image, series) = open_zarr(root, Path::new(url), series, group, true)?;
-        Ok((Self::Zarr(image), series))
-    }
-
-    pub(crate) fn open_remote_metadata(
-        url: &str,
-        series: usize,
-        group: Option<&str>,
-        selection: &grana_format::zarr::Selection,
-    ) -> Result<(Self, Vec<Series>), Error> {
-        let root = grana_format::zarr::Root::remote(url)?.with_selection(selection.clone());
-        let (image, series) = open_zarr(root, Path::new(url), series, group, false)?;
+        let (image, series) = open_zarr(root, Path::new(url), series, group, sampling)?;
         Ok((Self::Zarr(image), series))
     }
 
@@ -555,8 +557,9 @@ fn open_zarr(
     location: &Path,
     series: usize,
     group: Option<&str>,
-    measured: bool,
+    sampling: Sampling<'_>,
 ) -> Result<(grana_format::zarr::Image, Vec<Series>), Error> {
+    let measured = !matches!(sampling, Sampling::Metadata);
     let names = grana_format::zarr::archive_names(&root)?;
     if !names.is_empty() {
         let selected = match group {
@@ -589,7 +592,7 @@ fn open_zarr(
         let mut listed = Vec::with_capacity(names.len());
         for held in &names {
             let group = format!("/{held}");
-            let opened = open_image(root.clone(), &group, measured)?;
+            let opened = open_image(root.clone(), &group, sampling)?;
             let pyramid = opened.pyramid();
             listed.push(Series::new(
                 pyramid.level(0).extent(),
@@ -598,7 +601,7 @@ fn open_zarr(
                 Some(held.clone()),
             ));
         }
-        let image = open_image(root, &format!("/{}", names[selected]), measured)?;
+        let image = open_image(root, &format!("/{}", names[selected]), sampling)?;
         return Ok((image, listed));
     }
     let kind = grana_format::zarr::group_kind(&root)?;
@@ -607,7 +610,7 @@ fn open_zarr(
     }
     let plate = kind == grana_format::zarr::GroupKind::Plate;
     if let Some(group) = group {
-        let image = open_image(root.clone(), group, measured)?;
+        let image = open_image(root.clone(), group, sampling)?;
         let listed = if plate {
             let name = plate_of_root(&root)?.and_then(|plate| {
                 plate
@@ -643,7 +646,7 @@ fn open_zarr(
                 plate.len()
             ),
         })?;
-        let image = open_image(root.clone(), field.path(), measured)?;
+        let image = open_image(root.clone(), field.path(), sampling)?;
         let paths = plate
             .fields()
             .iter()
@@ -666,7 +669,7 @@ fn open_zarr(
         return Ok((image, listed));
     }
     let Some(collection) = collection_of_root(&root)? else {
-        let image = open_image(root, "/", measured)?;
+        let image = open_image(root, "/", sampling)?;
         let listed = single_series(image.pyramid(), location, series)?;
         return Ok((image, listed));
     };
@@ -679,7 +682,7 @@ fn open_zarr(
                 collection.series().len()
             ),
         })?;
-    let image = open_image(root.clone(), entry.path(), measured)?;
+    let image = open_image(root.clone(), entry.path(), sampling)?;
     let listed = collection_series(&root, &collection, series, &image)?;
     Ok((image, listed))
 }
@@ -687,11 +690,15 @@ fn open_zarr(
 fn open_image(
     root: grana_format::zarr::Root,
     group: &str,
-    measured: bool,
+    sampling: Sampling<'_>,
 ) -> Result<grana_format::zarr::Image, Error> {
-    let opened = match measured {
-        true => grana_format::zarr::Image::open_root(root, group),
-        false => grana_format::zarr::Image::open_root_metadata(root, group),
+    let opened = match sampling {
+        Sampling::Metadata => grana_format::zarr::Image::open_root_metadata(root, group),
+        Sampling::Channels(names) => {
+            grana_format::zarr::Image::open_root_channels(root, group, names)
+        }
+        Sampling::Visible => grana_format::zarr::Image::open_root_visible(root, group),
+        Sampling::Measured => grana_format::zarr::Image::open_root(root, group),
     };
     opened.map_err(Into::into)
 }

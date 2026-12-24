@@ -86,8 +86,12 @@ impl Protocol {
                 let window = channel.display();
                 ChannelSpec {
                     name: channel.name().to_string(),
-                    enabled: true,
-                    opacity: 1.0,
+                    enabled: channel
+                        .appearance()
+                        .is_none_or(|appearance| appearance.enabled()),
+                    opacity: channel
+                        .appearance()
+                        .map_or(1.0, |appearance| appearance.opacity()),
                     window: WindowSpec {
                         low: window.min(),
                         high: window.max(),

@@ -325,13 +325,17 @@ impl Tile<'_> {
         let channels = plan.channels.count();
         let mut measured = Vec::with_capacity(channels);
         for channel in 0..channels {
+            if !plan.channels.measured(channel) {
+                measured.push(None);
+                continue;
+            }
             let data = measure(channel, &ranges)?;
             assert_eq!(
                 data.voxel_count(),
                 measured_count,
                 "the measured tile covers the requested region"
             );
-            measured.push(data);
+            measured.push(Some(data));
         }
         for z in span[2].clone() {
             for y in span[1].clone() {
@@ -349,6 +353,9 @@ impl Tile<'_> {
                         + measured_dims[0]
                             * ((y - span[1].start) + measured_dims[1] * (z - span[2].start));
                     for (channel, data) in measured.iter().enumerate() {
+                        let Some(data) = data else {
+                            continue;
+                        };
                         if plan
                             .channels
                             .no_data(channel)

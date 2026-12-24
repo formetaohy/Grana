@@ -42,7 +42,8 @@ pub(super) fn summary(plate: &Plate) -> Result<String, String> {
                 let source = plate
                     .field_source(field.series())
                     .map_err(|error| error.to_string())?;
-                let image = grana_image::Image::open(&source).map_err(|error| error.to_string())?;
+                let image = grana_image::Image::open_metadata(&source)
+                    .map_err(|error| error.to_string())?;
                 super::dataset::image_summary(&mut output, &image);
             }
             None => output.push_str("  volume unavailable: no complete field on disk\n"),

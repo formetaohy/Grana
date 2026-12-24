@@ -269,6 +269,7 @@ pub struct Channels {
     pyramid: Pyramid,
     metric: Option<Metric>,
     registration: Registration,
+    measured: Vec<bool>,
 }
 
 impl Channels {
@@ -278,24 +279,35 @@ impl Channels {
             || scene.dataset.pyramid().clone(),
             |metric| metric.pyramid().clone(),
         );
+        let measured = (0..pyramid.channel_count())
+            .map(|channel| {
+                scene
+                    .channels
+                    .get(channel)
+                    .is_none_or(|state| state.enabled)
+            })
+            .collect();
         let mut channels = Self {
             pyramid,
             reader,
             derived: Vec::new(),
             metric,
             registration: scene.registration().clone(),
+            measured,
         };
         channels.derived = channels.derive(scene);
         channels
     }
 
     pub fn render(reader: Arc<Image>, scene: &Scene) -> Self {
+        let measured = vec![true; scene.dataset.pyramid().channel_count()];
         let mut channels = Self {
             pyramid: scene.dataset.pyramid().clone(),
             reader,
             derived: Vec::new(),
             metric: None,
             registration: scene.registration().clone(),
+            measured,
         };
         channels.derived = channels.derive(scene);
         channels
@@ -303,13 +315,19 @@ impl Channels {
 
     pub fn stored(reader: Arc<Image>) -> Self {
         let pyramid = reader.pyramid().clone();
+        let measured = vec![true; pyramid.channel_count()];
         Self {
             pyramid,
             reader,
             derived: Vec::new(),
             metric: None,
             registration: Registration::default(),
+            measured,
         }
+    }
+
+    pub fn measured(&self) -> &[bool] {
+        &self.measured
     }
 
     pub fn image(&self) -> &Image {

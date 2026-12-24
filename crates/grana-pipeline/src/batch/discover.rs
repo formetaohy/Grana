@@ -457,7 +457,13 @@ fn plate_entries(root: &Path, plate: &grana_image::Plate) -> Vec<DatasetEntry> {
     let mut entries = Vec::with_capacity(plate.len());
     for well in plate.wells() {
         for field in well.fields() {
-            let (path, scene, scenes) = match field.group() {
+            let (path, scene, scenes, image_group) = match field.group() {
+                Some(group) if root.is_file() => (
+                    root.to_path_buf(),
+                    field.series(),
+                    plate.len(),
+                    Some(group.to_string()),
+                ),
                 Some(group) => {
                     let mut path = root.to_path_buf();
                     for segment in group
@@ -467,19 +473,22 @@ fn plate_entries(root: &Path, plate: &grana_image::Plate) -> Vec<DatasetEntry> {
                     {
                         path.push(segment);
                     }
-                    (path, 0, 1)
+                    (path, 0, 1, None)
                 }
-                None => (root.to_path_buf(), field.series(), plate.len()),
+                None => (root.to_path_buf(), field.series(), plate.len(), None),
             };
-            entries.push(DatasetEntry::well(
-                path,
-                plate.name().to_string(),
-                WellKey::new(well.label(), well.row(), well.column(), field.index()),
-                field.name().to_string(),
-                scene,
-                scenes,
-                plate.field_files(field.series()).to_vec(),
-            ));
+            entries.push(
+                DatasetEntry::well(
+                    path,
+                    plate.name().to_string(),
+                    WellKey::new(well.label(), well.row(), well.column(), field.index()),
+                    field.name().to_string(),
+                    scene,
+                    scenes,
+                    plate.field_files(field.series()).to_vec(),
+                )
+                .with_selection(image_group, Selection::new()),
+            );
         }
     }
     entries

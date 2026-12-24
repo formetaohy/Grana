@@ -187,8 +187,9 @@ impl Workspace {
     fn load_source(&mut self, source: Source, _cancel: &Cancel) -> Result<(), Fault> {
         let resolved = grana_image::resolve_series(&source)
             .map_err(|error| Fault::external(error.to_string()))?;
-        let image =
-            Arc::new(Image::open(&resolved).map_err(|error| Fault::external(error.to_string()))?);
+        let image = Arc::new(
+            Image::open_display(&resolved).map_err(|error| Fault::external(error.to_string()))?,
+        );
         let dataset = dataset_of(Arc::clone(&image), &resolved, image.format());
         let scene = Scene::new(dataset);
         let channels = Arc::new(Channels::analysis(Arc::clone(&image), &scene));

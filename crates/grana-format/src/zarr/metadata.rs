@@ -2106,13 +2106,17 @@ fn channels(
                 _ if spatial => Some(index.to_string()),
                 _ => None,
             };
+            let appearance = channel
+                .get("active")
+                .and_then(Value::as_bool)
+                .map(|enabled| grana_core::Appearance::new(None, 1.0, enabled));
             Ok(ChannelMetadata {
                 label,
                 tint,
                 window,
                 color_table: None,
                 prior: crate::archive::ChannelPrior::none(),
-                appearance: None,
+                appearance,
             })
         })
         .collect()

@@ -302,7 +302,7 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
         }
         _ => false,
     };
-    validate_root(&root, consolidated, true)
+    validate_root(&root, consolidated, false)
 }
 
 pub fn validate_url(url: &str) -> Result<Validation, Error> {

@@ -11,7 +11,7 @@ use grana_warp::{Warp, Warps};
 use crate::Error;
 use crate::align;
 use crate::read::Read;
-use crate::reader::{Format, Reader};
+use crate::reader::{Format, Reader, Sampling};
 use crate::slice::{PlaneReuse, Vault, default_root, mix, stamp};
 use crate::{Series, Source};
 
@@ -34,27 +34,30 @@ impl Image {
     }
 
     pub fn open_with_cache(source: &Source, cache: Option<PathBuf>) -> Result<Self, Error> {
-        Self::open_inner(source, cache, true, false, None)
+        Self::open_inner(source, cache, true, Sampling::Measured)
     }
 
     pub fn open_channels(source: &Source, channels: &[String]) -> Result<Self, Error> {
-        Self::open_inner(source, default_root(), true, false, Some(channels))
+        Self::open_inner(source, default_root(), true, Sampling::Channels(channels))
+    }
+
+    pub fn open_display(source: &Source) -> Result<Self, Error> {
+        Self::open_inner(source, default_root(), true, Sampling::Visible)
     }
 
     pub fn open_stored_with_cache(source: &Source, cache: Option<PathBuf>) -> Result<Self, Error> {
-        Self::open_inner(source, cache, false, false, None)
+        Self::open_inner(source, cache, false, Sampling::Measured)
     }
 
     pub fn open_metadata(source: &Source) -> Result<Self, Error> {
-        Self::open_inner(source, default_root(), true, true, None)
+        Self::open_inner(source, default_root(), true, Sampling::Metadata)
     }
 
     fn open_inner(
         source: &Source,
         cache: Option<PathBuf>,
         registered: bool,
-        metadata: bool,
-        channels: Option<&[String]>,
+        sampling: Sampling<'_>,
     ) -> Result<Self, Error> {
         let (reader, series) = match source {
             Source::File {
@@ -70,7 +73,7 @@ impl Image {
                 group.as_deref(),
                 selection,
                 *time_pages,
-                channels,
+                sampling,
             )?,
             Source::Remote {
                 url,
@@ -78,10 +81,7 @@ impl Image {
                 group,
                 selection,
                 ..
-            } => match metadata {
-                true => Reader::open_remote_metadata(url, *series, group.as_deref(), selection)?,
-                false => Reader::open_remote(url, *series, group.as_deref(), selection)?,
-            },
+            } => Reader::open_remote(url, *series, group.as_deref(), selection, sampling)?,
         };
         let frames = reader.pyramid().frame_count();
         let warps = if registered {

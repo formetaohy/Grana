@@ -32,6 +32,7 @@ struct Shard<K, V, E>(Mutex<Held<K, V, E>>);
 
 pub struct Pages<K, V, E> {
     shards: Box<[Shard<K, V, E>]>,
+    large: Mutex<Rows<K, V>>,
     hash: RandomState,
     size: fn(&V) -> u64,
     capacity: u64,
@@ -81,6 +82,7 @@ where
                     }))
                 })
                 .collect(),
+            large: Mutex::new(Rows::new()),
             hash: RandomState::default(),
             size,
             capacity,
@@ -96,17 +98,29 @@ where
     }
 
     pub fn capacity(&self) -> u64 {
-        let share = match self.scopes {
+        match self.scopes {
             Some(scopes) => {
                 let live = scopes.load(Ordering::Relaxed).max(1) as u64;
                 (self.capacity / live).max(1)
             }
             None => self.capacity,
-        };
-        (share / SHARDS as u64).max(1)
+        }
+    }
+
+    fn share(&self) -> u64 {
+        (self.capacity() / (SHARDS as u64 * 32)).max(1)
+    }
+
+    fn large_capacity(&self) -> u64 {
+        self.capacity()
+            .saturating_sub(self.share().saturating_mul(SHARDS as u64))
+            .max(self.share())
     }
 
     pub fn fetch(&self, key: &K) -> Option<Arc<V>> {
+        if let Some(value) = self.large.lock_or_reset(|held| held.clear()).held(key) {
+            return Some(value);
+        }
         self.lock(key).rows.held(key)
     }
 
@@ -114,6 +128,18 @@ where
         let value = Arc::new(value);
         let bytes = (self.size)(&value);
         if bytes > self.capacity() {
+            return value;
+        }
+        if let Some(held) = self.large.lock_or_reset(|held| held.clear()).held(&key) {
+            return held;
+        }
+        if bytes > self.share() {
+            let budget = self.large_capacity();
+            let mut held = self.large.lock_or_reset(|held| held.clear());
+            if let Some(held) = held.held(&key) {
+                return held;
+            }
+            held.insert(key, Arc::clone(&value), bytes, budget);
             return value;
         }
         let shard = self.index(&key);
@@ -124,7 +150,7 @@ where
         if let Some(held) = held.rows.held(&key) {
             return held;
         }
-        let capacity = self.capacity();
+        let capacity = self.share();
         held.rows.insert(key, Arc::clone(&value), bytes, capacity);
         value
     }
@@ -139,11 +165,17 @@ where
             bytes += held.rows.bytes();
             held.rows.clear();
         }
+        let mut large = self.large.lock_or_reset(|held| held.clear());
+        bytes += large.bytes();
+        large.clear();
         bytes
     }
 
     pub fn load(&self, key: K, load: impl FnOnce() -> Result<V, E>) -> Result<Arc<V>, E> {
         let board = loop {
+            if let Some(value) = self.large.lock_or_reset(|held| held.clear()).held(&key) {
+                return Ok(value);
+            }
             let mut held = self.lock(&key);
             if let Some(value) = held.rows.held(&key) {
                 return Ok(value);
@@ -218,8 +250,17 @@ where
     E: Clone + Send + Sync,
 {
     fn embark(&self, value: Arc<V>, bytes: u64) {
+        if bytes > self.pages.share() {
+            let capacity = self.pages.large_capacity();
+            let mut large = self.pages.large.lock_or_reset(|held| held.clear());
+            large.insert(self.key.clone(), value, bytes, capacity);
+            drop(large);
+            let mut held = self.guard();
+            held.flights.remove(&self.key);
+            return;
+        }
         let mut held = self.guard();
-        let capacity = self.pages.capacity();
+        let capacity = self.pages.share();
         held.rows.insert(self.key.clone(), value, bytes, capacity);
         held.flights.remove(&self.key);
     }

@@ -342,7 +342,7 @@ impl<'a> SpotWorker<'a> {
             self.accumulators[slot * channels + detection] = accumulator;
         }
         for channel in 0..channels {
-            if channel == detection {
+            if channel == detection || !self.channels.measured(channel) {
                 continue;
             }
             self.load(channel, &range, read)?;

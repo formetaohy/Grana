@@ -74,6 +74,14 @@ pub(crate) enum Footprint {
     Source,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Sampling<'a> {
+    Measured,
+    Metadata,
+    Channels(&'a [String]),
+    Visible,
+}
+
 pub struct Image {
     kind: Kind,
 }
@@ -119,33 +127,51 @@ impl Image {
     }
 
     pub fn open_root(root: Root, group: &str) -> Result<Self, Error> {
-        Self::open_based(root, group, group, true)
+        Self::open_based(root, group, group, Sampling::Measured)
     }
 
     pub fn open_spatial(root: Root, group: &str) -> Result<Self, Error> {
-        Self::open_based(root, group, "/", true)
+        Self::open_based(root, group, "/", Sampling::Measured)
+    }
+
+    pub fn open_root_channels(root: Root, group: &str, channels: &[String]) -> Result<Self, Error> {
+        Self::open_based(root, group, group, Sampling::Channels(channels))
+    }
+
+    pub fn open_root_visible(root: Root, group: &str) -> Result<Self, Error> {
+        Self::open_based(root, group, group, Sampling::Visible)
     }
 
     pub fn open_root_metadata(root: Root, group: &str) -> Result<Self, Error> {
-        Self::open_based(root, group, group, false)
+        Self::open_based(root, group, group, Sampling::Metadata)
     }
 
     pub fn open_spatial_metadata(root: Root, group: &str) -> Result<Self, Error> {
-        Self::open_based(root, group, "/", false)
+        Self::open_based(root, group, "/", Sampling::Metadata)
     }
 
-    fn open_based(root: Root, group: &str, base: &str, measured: bool) -> Result<Self, Error> {
+    fn open_based(
+        root: Root,
+        group: &str,
+        base: &str,
+        sampling: Sampling<'_>,
+    ) -> Result<Self, Error> {
         let attributes = crate::zarr::hcs::attributes(&root, group)?;
         let fields = crate::zarr::hcs::fields(&attributes);
         if fields.contains_key("multiscales") {
             let image =
-                GroupImage::open(&root, group, attributes, Footprint::Display, base, measured)?;
+                GroupImage::open(&root, group, attributes, Footprint::Display, base, sampling)?;
             return Ok(Self {
                 kind: Kind::Group(Box::new(image)),
             });
         }
         if fields.contains_key("scene") {
-            let scene = Scene::open(root, group, &attributes, measured)?;
+            let scene = Scene::open(
+                root,
+                group,
+                &attributes,
+                !matches!(sampling, Sampling::Metadata),
+            )?;
             return Ok(Self {
                 kind: Kind::Scene(Box::new(scene)),
             });
@@ -305,12 +331,23 @@ impl GroupImage {
     pub fn open_group(path: &Path, group: &str) -> Result<Self, Error> {
         let root = Root::local(path)?;
         let attributes = crate::zarr::hcs::attributes(&root, group)?;
-        Self::open(&root, group, attributes, Footprint::Display, group, true)
+        Self::open(
+            &root,
+            group,
+            attributes,
+            Footprint::Display,
+            group,
+            Sampling::Measured,
+        )
     }
 
     pub(crate) fn open_member(root: &Root, group: &str, measured: bool) -> Result<Self, Error> {
         let attributes = crate::zarr::hcs::attributes(root, group)?;
-        Self::open(root, group, attributes, Footprint::Source, group, measured)
+        let sampling = match measured {
+            true => Sampling::Measured,
+            false => Sampling::Metadata,
+        };
+        Self::open(root, group, attributes, Footprint::Source, group, sampling)
     }
 
     pub(crate) fn open(
@@ -319,7 +356,7 @@ impl GroupImage {
         attributes: Map<String, Value>,
         footprint: Footprint,
         base: &str,
-        measured: bool,
+        sampling: Sampling<'_>,
     ) -> Result<Self, Error> {
         let tag = root.tag(group);
         let metadata = metadata::parse(root, group, &attributes)?;
@@ -456,10 +493,11 @@ impl GroupImage {
             }
             _ => grana_warp::Warp::IDENTITY,
         };
-        let digest = if measured {
-            dataset_digest(root, &levels)?
-        } else {
-            None
+        let digest = match sampling {
+            Sampling::Measured | Sampling::Channels(_) | Sampling::Visible => {
+                dataset_digest(root, &levels)?
+            }
+            Sampling::Metadata => None,
         };
         let mut identity = digest.map(|digest| crate::zarr::identity::fold(&origin, digest));
         if !warp.identity() {
@@ -479,7 +517,7 @@ impl GroupImage {
             levels: &levels,
             views: &views,
         };
-        let channels = channels(channel_set, semantics, measured)?;
+        let channels = channels(channel_set, semantics, sampling)?;
         let name = metadata
             .name
             .clone()
@@ -1080,7 +1118,7 @@ struct ChannelSet<'a> {
 fn channels(
     set: ChannelSet<'_>,
     semantics: VoxelSemantics,
-    measured: bool,
+    sampling: Sampling<'_>,
 ) -> Result<Vec<ChannelInfo>, Error> {
     let ChannelSet {
         store,
@@ -1127,6 +1165,14 @@ fn channels(
                 .map(|metadata| metadata.tint)
                 .unwrap_or_else(|| tint_of(index));
             let appearance = metadata.and_then(|metadata| metadata.appearance.clone());
+            let sampled = match sampling {
+                Sampling::Measured => true,
+                Sampling::Metadata => false,
+                Sampling::Channels(names) => names.iter().any(|held| held == &name),
+                Sampling::Visible => appearance
+                    .as_ref()
+                    .is_none_or(grana_core::Appearance::enabled),
+            };
             if let Some(color_table) = metadata.and_then(|metadata| metadata.color_table.clone()) {
                 let info = ChannelInfo::declared(name, tint, color_table.indices(), format)
                     .with_color_table(color_table)
@@ -1143,7 +1189,7 @@ fn channels(
                 .filter(|window| {
                     !(window.min() == 0.0 && window.max() == format.display_maximum())
                 });
-            if !measured {
+            if !sampled {
                 let extent = format.display_maximum();
                 let statistics = Statistics::declared(
                     Intensity::new(0.0, extent.max(1.0)),

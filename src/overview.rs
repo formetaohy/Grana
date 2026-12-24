@@ -93,7 +93,20 @@ fn cell_size(request: &Request, columns: usize, rows: usize) -> Result<OutputSiz
     };
     let width = width as u32;
     let height = height as u32;
-    OutputSize::try_of(width, height).ok_or(Fault::OutputSize { width, height })
+    if let Some(size) = OutputSize::try_of(width, height) {
+        return Ok(size);
+    }
+    let given = |value: Option<u32>| {
+        value.is_none_or(|edge| (OutputSize::MIN..=OutputSize::MAX).contains(&edge))
+    };
+    if given(request.width) && given(request.height) {
+        return Err(Fault::external(format!(
+            "a plate overview at {} × {} leaves {width} × {height} thumbnails; raise --width or --height",
+            request.width.unwrap_or(DEFAULT_CELL),
+            request.height.unwrap_or(DEFAULT_CELL)
+        )));
+    }
+    Err(Fault::OutputSize { width, height })
 }
 
 fn output_format(request: &Request) -> Result<Format, Fault> {
