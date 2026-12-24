@@ -3,6 +3,7 @@ mod error;
 mod fingerprint;
 mod identity;
 mod image;
+pub mod mask;
 mod metric;
 mod plate;
 mod read;

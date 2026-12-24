@@ -74,6 +74,45 @@ pub fn digested(
     }
 }
 
+pub fn digested_scope(
+    root: &Path,
+    files: &[PathBuf],
+    cancelled: &Cancel,
+) -> io::Result<Option<Digested>> {
+    let mut entries = files
+        .iter()
+        .map(|path| {
+            let name = path
+                .strip_prefix(root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let size = std::fs::metadata(path)?.len();
+            Ok((name, path.clone(), size))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut hasher = Sha256::new();
+    hasher.update((entries.len() as u64).to_le_bytes());
+    let mut bytes = 0;
+    for (name, path, size) in &entries {
+        if cancelled.cancelled() {
+            return Ok(None);
+        }
+        hasher.update(size.to_le_bytes());
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        if !digest_file(&mut hasher, path, *size, cancelled)? {
+            return Ok(None);
+        }
+        bytes += size;
+    }
+    Ok(Some(Digested {
+        content: Fingerprint::new(hasher.finalize().into()),
+        bytes,
+    }))
+}
+
 fn directory_digested(
     root: &Path,
     cancelled: &Cancel,

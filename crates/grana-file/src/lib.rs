@@ -10,7 +10,7 @@ mod digest;
 mod identity;
 mod lease;
 
-pub use digest::{Digested, digested, sha256, sha256_bytes, sha256_cancellable};
+pub use digest::{Digested, digested, digested_scope, sha256, sha256_bytes, sha256_cancellable};
 pub use identity::{START, Stamp, age, created, identity, mix, modified};
 pub use lease::Lease;
 

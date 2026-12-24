@@ -26,6 +26,7 @@ pub struct PlateDataset {
     format: String,
     summary: crate::core::plate::PlateSummary,
     info: crate::core::FileInfo,
+    field_files: Vec<Vec<std::path::PathBuf>>,
 }
 
 impl PlateDataset {
@@ -39,6 +40,10 @@ impl PlateDataset {
 
     pub fn info(&self) -> &crate::core::FileInfo {
         &self.info
+    }
+
+    pub fn field_files(&self, series: usize) -> &[std::path::PathBuf] {
+        self.field_files.get(series).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -66,9 +71,18 @@ pub fn plate(path: &Path) -> Result<Option<PlateDataset>, Error> {
             "the plate reader reports no plate layout",
         )
     })?;
+    let field_files = (0..document.info.images.len())
+        .map(|index| {
+            document
+                .dataset
+                .image_files(index as u32)
+                .unwrap_or_default()
+        })
+        .collect();
     Ok(Some(PlateDataset {
         format: document.info.format.id.clone(),
         summary,
         info: document.info,
+        field_files,
     }))
 }

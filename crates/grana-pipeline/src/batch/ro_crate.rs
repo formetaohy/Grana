@@ -181,7 +181,7 @@ fn coverage(subject: &str) -> String {
 }
 
 fn fingerprint(path: &Path, excluded: &[String]) -> Result<Fingerprint, Fault> {
-    let evidence = resume::digested(path, excluded, &grana_base::exec::Cancel::new())?
+    let evidence = resume::digested(path, &[], excluded, &grana_base::exec::Cancel::new())?
         .ok_or(Fault::Cancelled)?;
     Ok(Fingerprint {
         sha256: evidence.content.hex(),

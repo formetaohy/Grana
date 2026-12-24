@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use crate::core::region::Region;
 use crate::core::{Error, Fs, PixelType, Plane, Result};
 use crate::tiff::family::{PageLayout, SampleSelect, TiffFile, read_page};
 
@@ -178,6 +179,58 @@ pub fn read_file_plane(fs: &Fs, path: &Path, page: u32) -> Result<Plane> {
         width: layout.width,
         height: layout.height,
         pixel_type: layout.pixel_type()?,
+        samples_per_pixel: u32::from(layout.samples_per_pixel),
+        data,
+    })
+}
+
+/// Decode only `region` of page `page`, so a plate window costs its chunks instead of the full
+/// plane. The page must be the `width` × `height` image the plate declares.
+pub fn read_file_region(
+    fs: &Fs,
+    path: &Path,
+    page: u32,
+    region: Region,
+    width: u32,
+    height: u32,
+    pixel_type: PixelType,
+) -> Result<Plane> {
+    let (tf, mut src) = TiffFile::open_in(fs, path)?;
+    let ifd = tf.ifds.get(page as usize).ok_or_else(|| {
+        Error::corrupt(
+            "tiff",
+            format!(
+                "{} has {} page(s); page {page} is expected",
+                path.display(),
+                tf.ifds.len()
+            ),
+        )
+    })?;
+    let layout = PageLayout::from_ifd(ifd, tf.header.byte_order)?;
+    if layout.width != width || layout.height != height || layout.pixel_type()? != pixel_type {
+        return Err(Error::corrupt(
+            "hcs",
+            format!(
+                "plane file {} is {}x{} {}, the plate declares {width}x{height} {}",
+                path.display(),
+                layout.width,
+                layout.height,
+                layout.pixel_type()?.ome_name(),
+                pixel_type.ome_name()
+            ),
+        ));
+    }
+    let data = crate::tiff::family::decode::read_region(
+        &mut src,
+        &layout,
+        SampleSelect::All,
+        region,
+        None,
+    )?;
+    Ok(Plane {
+        width: region.width,
+        height: region.height,
+        pixel_type,
         samples_per_pixel: u32::from(layout.samples_per_pixel),
         data,
     })

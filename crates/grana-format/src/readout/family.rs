@@ -13,7 +13,7 @@ pub enum Family {
 
 impl Family {
     pub(crate) fn regional(self) -> bool {
-        matches!(self, Self::Vsi | Self::Slide | Self::Tiff)
+        matches!(self, Self::Vsi | Self::Slide | Self::Tiff | Self::Plate)
     }
 
     pub(crate) fn of(id: &str) -> Option<Self> {

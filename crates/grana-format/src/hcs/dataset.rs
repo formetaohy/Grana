@@ -13,11 +13,12 @@ use crate::core::model::{
 };
 use crate::core::plate::{PlateSummary, PlateWell, row_name, well_name};
 use crate::core::reader::{Dataset, PlaneIndex};
+use crate::core::region::Region;
 use crate::core::{Error, Fs, PixelType, Plane, ProvenanceMap, Result, Source};
 use serde_json::{Value, json};
 
 use crate::hcs::model::{HcsPlate, PlaneSlot, list_names, mark_missing};
-use crate::hcs::planes::{blank_plane, check_file, page_shape, read_file_plane};
+use crate::hcs::planes::{blank_plane, check_file, page_shape, read_file_plane, read_file_region};
 
 /// Plates kept parsed for further opens of the same index (parallel reads open one handle per
 /// worker thread; the MCP server opens the same plate for every call).
@@ -653,6 +654,25 @@ impl Dataset for HcsDataset {
         Ok(self.plate.vendor.clone())
     }
 
+    fn image_files(&self, image: u32) -> Option<Vec<std::path::PathBuf>> {
+        let field = self.plate.fields.get(image as usize)?;
+        let mut files = Vec::new();
+        if self.plate.source.is_file() {
+            files.push(self.plate.source.clone());
+        }
+        files.extend(self.plate.sidecars.iter().cloned());
+        for slot in &field.planes {
+            for file in slot.files() {
+                if !file.missing {
+                    files.push(self.plate.path_of(&file.name));
+                }
+            }
+        }
+        files.sort();
+        files.dedup();
+        Some(files)
+    }
+
     fn provenance(&self) -> ProvenanceMap {
         let mut m = ProvenanceMap::new();
         for (k, s) in [
@@ -898,6 +918,88 @@ impl Dataset for HcsDataset {
                     ));
                 }
                 blank_plane(width, height, pt)
+            }
+            PlaneSlot::Missing { name } => {
+                let path = name
+                    .as_deref()
+                    .map_or_else(|| p.root.clone(), |n| p.path_of(n));
+                Err(Error::io(
+                    path,
+                    std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        format!(
+                            "the plane file of {} {} is not on disk: this copy of the plate is incomplete (`grana validate` reports every missing file; images[].extra.missing_planes says which planes of an image can be read)",
+                            self.where_is(image, index),
+                            name.as_deref().map_or_else(
+                                || "(no file found for it)".to_string(),
+                                |n| format!("({n})")
+                            )
+                        ),
+                    ),
+                ))
+            }
+        }
+    }
+
+    fn read_region(
+        &mut self,
+        image: u32,
+        index: PlaneIndex,
+        level: u32,
+        region: Region,
+    ) -> Result<Plane> {
+        if level != 0 {
+            let plane = self.read_plane(image, index)?;
+            return crate::core::region::crop(plane, region, &self.where_is(image, index));
+        }
+        let p = Arc::clone(&self.plate);
+        let pt = p.pixel_type.unwrap_or(PixelType::Uint16);
+        let field = p.fields.get(image as usize).ok_or_else(|| {
+            Error::Usage(format!(
+                "image {image} does not exist (the plate has {} fields of view)",
+                p.fields.len()
+            ))
+        })?;
+        let width = if field.size_x > 0 {
+            field.size_x
+        } else {
+            p.size_x
+        };
+        let height = if field.size_y > 0 {
+            field.size_y
+        } else {
+            p.size_y
+        };
+        match self.slot(image, index)?.clone() {
+            PlaneSlot::File(file) => {
+                let plane = read_file_region(
+                    &self.fs,
+                    &p.path_of(&file.name),
+                    file.page,
+                    region,
+                    width,
+                    height,
+                    pt,
+                )?;
+                if plane.samples_per_pixel != 1 {
+                    return Err(Error::corrupt(
+                        p.format_id,
+                        format!(
+                            "plane file {} ({}) stores {} samples per pixel, expected 1",
+                            file.name,
+                            self.where_is(image, index),
+                            plane.samples_per_pixel
+                        ),
+                    ));
+                }
+                Ok(plane)
+            }
+            PlaneSlot::Tiled { .. } => {
+                let plane = self.read_plane(image, index)?;
+                crate::core::region::crop(plane, region, &self.where_is(image, index))
+            }
+            PlaneSlot::NotAcquired | PlaneSlot::NotRecorded => {
+                blank_plane(region.width, region.height, pt)
             }
             PlaneSlot::Missing { name } => {
                 let path = name

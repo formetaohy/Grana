@@ -276,6 +276,7 @@ fn solid(path: &Path) -> Option<String> {
 
 pub(super) fn digested(
     dataset: &Path,
+    scope: &[std::path::PathBuf],
     excluded: &[String],
     cancel: &Cancel,
 ) -> Result<Option<Evidence>, Fault> {
@@ -308,6 +309,25 @@ pub(super) fn digested(
                     .is_some_and(|rest| rest.starts_with('/'))
         })
     };
+    if !scope.is_empty() {
+        let held =
+            grana_file::digested_scope(dataset, scope, cancel).map_err(|error| Fault::Read {
+                path: dataset.display().to_string(),
+                detail: error.to_string(),
+            })?;
+        let Some(held) = held else {
+            return Ok(None);
+        };
+        return Ok(Some(Evidence {
+            content: held.content,
+            bytes: held.bytes,
+            modified: scope
+                .iter()
+                .filter_map(|path| std::fs::metadata(path).ok())
+                .filter_map(|metadata| modified(&metadata))
+                .max(),
+        }));
+    }
     let held = grana_file::digested(dataset, cancel, &skip).map_err(|error| Fault::Read {
         path: dataset.display().to_string(),
         detail: error.to_string(),

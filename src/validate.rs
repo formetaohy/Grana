@@ -28,6 +28,18 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         }
         return validate_project(target);
     }
+    if let Some(remote) = target
+        .to_str()
+        .filter(|value| grana_image::is_remote(value))
+    {
+        if spacing.is_some() {
+            return Err(spacing_target());
+        }
+        if arguments.headers_only {
+            return Err(headers_only_target());
+        }
+        return validate_zarr(Some(remote), target);
+    }
     if is_zarr(target) {
         if spacing.is_some() {
             return Err(spacing_target());
@@ -35,7 +47,7 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         if arguments.headers_only {
             return Err(headers_only_target());
         }
-        return validate_zarr(target);
+        return validate_zarr(None, target);
     }
     if target.exists()
         && let Some(report) = grana_format::validate::check_depth(
@@ -323,8 +335,12 @@ fn is_zarr(path: &Path) -> bool {
             .any(|marker| path.join(marker).is_file())
 }
 
-fn validate_zarr(target: &Path) -> Result<String, Error> {
-    let validation = grana_format::zarr::validate_store(target).map_err(|error| {
+fn validate_zarr(remote: Option<&str>, target: &Path) -> Result<String, Error> {
+    let held = match remote {
+        Some(url) => grana_format::zarr::validate_remote_store(url),
+        None => grana_format::zarr::validate_store(target),
+    };
+    let validation = held.map_err(|error| {
         let detail = error.to_string();
         let hint = zarr_hint(&detail);
         failed_report("store", target, &detail, "store validation failed", hint)
@@ -392,7 +408,9 @@ fn validate_zarr(target: &Path) -> Result<String, Error> {
     for notice in validation.notices() {
         output.push_str(&format!("  notice {notice}\n"));
     }
-    verify_manifest(target)?;
+    if remote.is_none() {
+        verify_manifest(target)?;
+    }
     Ok(output)
 }
 

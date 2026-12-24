@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 use crate::Intensity;
 
 pub(crate) const BINS: usize = 4096;
+const SATURATION_GAP: f64 = 0.01;
 
 #[derive(Clone, Debug)]
 pub struct Histogram {
@@ -218,28 +219,21 @@ impl Histogram {
         let mut occupied = self.counts.iter().filter(|count| **count > 0);
         occupied.next()?;
         occupied.next()?;
-        let ceiling = self.quantile(0.99);
-        let cap = match ceiling > 0.0 && f64::from(self.range.max()) > 2.0 * f64::from(ceiling) {
-            true => self.bin(ceiling),
-            false => BINS - 1,
-        };
-        let merged = self.counts[cap..].iter().sum::<u64>();
-        let total = self.counts[..cap]
-            .iter()
-            .map(|count| *count as f64)
-            .sum::<f64>()
-            + merged as f64;
-        let weighted = self.counts[..cap]
+        let limit = self.signal_limit();
+        let merged = self.counts[limit..].iter().sum::<u64>();
+        let counts = &self.counts[..limit];
+        let total = counts.iter().map(|count| *count as f64).sum::<f64>() + merged as f64;
+        let weighted = counts
             .iter()
             .enumerate()
             .map(|(bin, count)| (bin as f64 + 0.5) * (*count as f64))
             .sum::<f64>()
-            + (cap as f64 + 0.5) * merged as f64;
+            + (limit as f64 + 0.5) * merged as f64;
         let mut weight = 0.0f64;
         let mut sum = 0.0f64;
         let mut best = -1.0f64;
         let mut split = None;
-        for (bin, count) in self.counts[..cap]
+        for (bin, count) in counts
             .iter()
             .copied()
             .chain(std::iter::once(merged))
@@ -267,6 +261,25 @@ impl Histogram {
         let split = 0.5 * (first + last) as f64;
         let threshold = f64::from(self.range.min()) + (split + 1.0) * width;
         Some(threshold.clamp(f64::from(self.range.min()), f64::from(self.range.max())) as f32)
+    }
+
+    fn signal_limit(&self) -> usize {
+        let mut occupied = self
+            .counts
+            .iter()
+            .enumerate()
+            .filter(|(_, count)| **count > 0);
+        let Some((top, _)) = occupied.next_back() else {
+            return BINS;
+        };
+        let Some((previous, _)) = occupied.next_back() else {
+            return BINS;
+        };
+        let detached = top == BINS - 1 && (top - previous) as f64 >= SATURATION_GAP * BINS as f64;
+        match detached {
+            true => self.bin(self.quantile(0.99)).min(previous),
+            false => BINS,
+        }
     }
 
     pub fn quantile(&self, fraction: f32) -> f32 {
@@ -350,6 +363,22 @@ mod tests {
         assert!(
             threshold > 200.0 && threshold < 900.0,
             "threshold {threshold} stays between background and nuclei"
+        );
+    }
+
+    #[test]
+    fn otsu_splits_sparse_bright_objects() {
+        let mut histogram = Histogram::over(Intensity::new(0.0, 255.0));
+        for _ in 0..65_000 {
+            histogram.add(12.0);
+        }
+        for _ in 0..500 {
+            histogram.add(120.0);
+        }
+        let threshold = histogram.otsu().expect("two modes have a threshold");
+        assert!(
+            threshold > 50.0 && threshold < 90.0,
+            "threshold {threshold} stays above the background and below the objects"
         );
     }
 

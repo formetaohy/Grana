@@ -173,7 +173,9 @@ impl Plan {
         for dataset in &self.datasets {
             let excluded =
                 written_labels(&self.output.join(dataset.folder()), dataset.image_path());
-            let Some(evidence) = digested(dataset.image_path(), &excluded, cancel)? else {
+            let Some(evidence) =
+                digested(dataset.image_path(), dataset.scope(), &excluded, cancel)?
+            else {
                 return Err(if cancel.cancelled() {
                     Fault::Cancelled
                 } else {
@@ -1115,7 +1117,12 @@ fn evidence_of(
                         &plan.output.join(plan.datasets[index].folder()),
                         plan.datasets[index].image_path(),
                     );
-                    match digested(plan.datasets[index].image_path(), &excluded, cancel) {
+                    match digested(
+                        plan.datasets[index].image_path(),
+                        plan.datasets[index].scope(),
+                        &excluded,
+                        cancel,
+                    ) {
                         Ok(Some(found)) => done.push((index, Ok(found))),
                         Ok(None) => return done,
                         Err(detail) => done.push((index, Err(detail))),

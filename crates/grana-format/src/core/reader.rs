@@ -78,6 +78,13 @@ pub trait Dataset: Send {
     fn member_files(&self) -> Vec<std::path::PathBuf> {
         Vec::new()
     }
+    /// Files whose content defines one image of this dataset, for fingerprinting and resume
+    /// checks: the plane files of a plate field plus the index and sidecars that place them.
+    /// `None` (the default) means the dataset path alone defines the image.
+    fn image_files(&self, image: u32) -> Option<Vec<std::path::PathBuf>> {
+        let _ = image;
+        None
+    }
     /// Evidence that the file is not finished: the structures its software writes last that
     /// are absent and the planes already complete ([`crate::core::live::WriteState`]). `None` for
     /// finished files and for formats that do not know their write order (the default).

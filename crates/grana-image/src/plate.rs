@@ -103,6 +103,7 @@ pub struct Plate {
     column_names: Vec<String>,
     wells: Vec<Well>,
     fields: Vec<Field>,
+    field_files: Vec<Vec<PathBuf>>,
     planes_expected: u64,
     planes_absent: u64,
     planes_missing: u64,
@@ -154,6 +155,10 @@ impl Plate {
 
     pub fn field(&self, series: usize) -> Option<&Field> {
         self.fields.get(series)
+    }
+
+    pub fn field_files(&self, series: usize) -> &[PathBuf] {
+        self.field_files.get(series).map_or(&[], Vec::as_slice)
     }
 
     pub fn len(&self) -> usize {
@@ -284,6 +289,7 @@ impl Plate {
             complete: true,
             location: Location::Zarr { local, remote },
             spacing: None,
+            field_files: Vec::new(),
         }
     }
 
@@ -345,6 +351,9 @@ impl Plate {
         let column_names = (0..summary.columns)
             .map(|column| format!("{:02}", column + 1))
             .collect();
+        let field_files = (0..info.images.len())
+            .map(|series| dataset.field_files(series).to_vec())
+            .collect();
         Ok(Self {
             name,
             format: dataset.format().to_string(),
@@ -356,6 +365,7 @@ impl Plate {
             column_names,
             wells,
             fields,
+            field_files,
             planes_expected: summary.planes_expected,
             planes_absent: summary.planes_absent,
             planes_missing: summary.planes_missing,

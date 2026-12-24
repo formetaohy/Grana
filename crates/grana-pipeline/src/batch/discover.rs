@@ -53,6 +53,7 @@ pub struct DatasetEntry {
     scene_name: Option<String>,
     well: Option<WellKey>,
     plate_label: Option<String>,
+    scope: Vec<PathBuf>,
     scan: Option<grana_base::fault::Fault>,
     image_group: Option<String>,
     selection: Selection,
@@ -69,6 +70,7 @@ impl DatasetEntry {
             scene_name: None,
             well: None,
             plate_label: None,
+            scope: Vec::new(),
             scan: None,
             image_group: None,
             selection: Selection::new(),
@@ -102,6 +104,7 @@ impl DatasetEntry {
             scene_name,
             well: None,
             plate_label: None,
+            scope: Vec::new(),
             scan: None,
             image_group: None,
             selection: Selection::new(),
@@ -115,6 +118,7 @@ impl DatasetEntry {
         field: String,
         scene: usize,
         scenes: usize,
+        scope: Vec<PathBuf>,
     ) -> Self {
         assert!(
             scenes >= 1 && scene < scenes,
@@ -129,6 +133,7 @@ impl DatasetEntry {
             scene_name: None,
             well: Some(key),
             plate_label: Some(field),
+            scope,
             scan: None,
             image_group: None,
             selection: Selection::new(),
@@ -157,6 +162,7 @@ impl DatasetEntry {
             scene_name,
             well,
             plate_label,
+            scope: Vec::new(),
             scan: None,
             image_group: None,
             selection: Selection::new(),
@@ -253,6 +259,10 @@ impl DatasetEntry {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(crate) fn scope(&self) -> &[PathBuf] {
+        &self.scope
     }
 
     pub fn group(&self) -> &str {
@@ -468,6 +478,7 @@ fn plate_entries(root: &Path, plate: &grana_image::Plate) -> Vec<DatasetEntry> {
                 field.name().to_string(),
                 scene,
                 scenes,
+                plate.field_files(field.series()).to_vec(),
             ));
         }
     }

@@ -1,5 +1,7 @@
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(transparent)]
+    Mask(#[from] grana_image::mask::Error),
     #[error("failed to read {path}: {detail}")]
     Read { path: String, detail: String },
     #[error("failed to decode {path}: {detail}")]

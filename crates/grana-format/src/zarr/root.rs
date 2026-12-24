@@ -49,6 +49,12 @@ enum Origin {
 
 impl Root {
     pub fn local(path: &Path) -> Result<Self, Error> {
+        if !path.exists() {
+            return Err(Error::Open {
+                path: path.display().to_string(),
+                detail: "the dataset path does not exist".to_string(),
+            });
+        }
         if path.is_file() {
             if !ozx::is_archive(path) {
                 return Err(Error::Open {

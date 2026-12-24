@@ -1,12 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use grana_analysis::{LabelBuilder, LabelSlab};
-use grana_format::bmp::BmpReader;
-use grana_format::core::reader::{Dataset, FormatReader, PlaneIndex};
-use grana_format::core::{PixelType, Plane};
-use grana_format::raster::PngReader;
-use grana_format::sequence::SequenceReader;
-use grana_format::tiff::family::TiffReader;
 use grana_object::VoxelLabels;
 use grana_scene::ObjectFrame;
 
@@ -23,38 +17,12 @@ pub(super) fn import(
     cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
-    let mut dataset: Box<dyn Dataset> = if path.is_dir() {
-        SequenceReader
-            .open(path)
-            .map_err(|error| Fault::external(error.to_string()))?
-    } else {
-        let extension = path
-            .extension()
-            .and_then(|value| value.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        match extension.as_str() {
-            "png" => PngReader.open(path),
-            "bmp" => BmpReader.open(path),
-            _ => TiffReader.open(path),
-        }
-        .map_err(|error| Fault::external(error.to_string()))?
-    };
-    let info = dataset
-        .info()
-        .map_err(|error| Fault::external(error.to_string()))?;
-    let image = info
-        .images
+    let masks =
+        grana_image::mask::open(path, None).map_err(|error| Fault::external(error.to_string()))?;
+    let first = masks
         .first()
-        .ok_or_else(|| Fault::external(format!("{} holds no image", path.display())))?;
-    let [width, height, depth] = [image.size_x, image.size_y, image.size_z];
-    if image.size_c != 1 || image.samples_per_pixel != 1 {
-        return Err(Fault::external(format!(
-            "{} holds {} samples per voxel; a label image is single-channel",
-            path.display(),
-            image.samples_per_pixel
-        )));
-    }
+        .ok_or_else(|| Fault::external(format!("{} holds no label frame", path.display())))?;
+    let [width, height, depth] = first.extent();
     let pyramid = reader.pyramid();
     let image_level = (0..pyramid.level_count())
         .find(|&index| {
@@ -70,13 +38,8 @@ pub(super) fn import(
     let level_info = pyramid.level(image_level);
     let channels_count = pyramid.channel_count();
     let frames = pyramid.frame_count();
-    let file_frames = image.size_t;
-    let volume = (width as usize)
-        .checked_mul(height as usize)
-        .and_then(|value| value.checked_mul(depth as usize))
-        .ok_or_else(|| Fault::external("label volume dimensions overflow"))?;
+    let file_frames = masks.len() as u32;
     let full_labels_path: PathBuf = path.to_path_buf();
-    let mut label_map = vec![0u32; volume];
     sink(Event::Progress {
         time: 0,
         done: 0,
@@ -96,21 +59,7 @@ pub(super) fn import(
                 full_labels_path.display()
             )));
         };
-        for z in 0..depth {
-            let plane = dataset
-                .read_plane(
-                    0,
-                    PlaneIndex {
-                        c: 0,
-                        z,
-                        t: file_time,
-                    },
-                )
-                .map_err(|error| Fault::external(error.to_string()))?;
-            let start = z as usize * width as usize * height as usize;
-            let target = &mut label_map[start..start + width as usize * height as usize];
-            fill_labels(&plane, target)?;
-        }
+        let label_map = masks[file_time as usize].labels();
         let ranges = [0..width, 0..height, 0..depth];
         let warps = request.drifts.warps(time, channels_count);
         let mut channels = Vec::with_capacity(channels_count);
@@ -126,7 +75,7 @@ pub(super) fn import(
             shift: [0, 0, 0],
             core: [width, height, depth],
             extent: [width, height, depth],
-            labels: &label_map,
+            labels: label_map,
             channels: &channels,
             truncated: &[],
         });
@@ -140,7 +89,7 @@ pub(super) fn import(
                 image_level,
                 [0, 0, 0],
                 [width, height, depth],
-                &label_map,
+                label_map,
                 set.object_count() as u32,
                 &slot_of,
             );
@@ -158,58 +107,4 @@ pub(super) fn import(
     }
     sink(Event::Done);
     Ok(())
-}
-
-fn fill_labels(plane: &Plane, target: &mut [u32]) -> Result<(), Fault> {
-    if plane.width as usize * plane.height as usize != target.len() || plane.samples_per_pixel != 1
-    {
-        return Err(Fault::external(
-            "label plane dimensions disagree with the label volume",
-        ));
-    }
-    match plane.pixel_type {
-        PixelType::Uint8 => {
-            for (value, byte) in target.iter_mut().zip(&plane.data) {
-                *value = u32::from(*byte);
-            }
-        }
-        PixelType::Uint16 => {
-            for (value, pair) in target.iter_mut().zip(plane.data.as_chunks::<2>().0.iter()) {
-                *value = u32::from(u16::from_le_bytes([pair[0], pair[1]]));
-            }
-        }
-        PixelType::Uint32 | PixelType::Int32 => {
-            for (value, quad) in target.iter_mut().zip(plane.data.as_chunks::<4>().0.iter()) {
-                *value = u32::from_le_bytes([quad[0], quad[1], quad[2], quad[3]]);
-            }
-        }
-        other => {
-            return Err(Fault::external(format!(
-                "label plane has unsupported sample type {other:?}; expected unsigned or 32-bit integer labels"
-            )));
-        }
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn integer_label_planes_keep_raw_label_values() {
-        let mut plane = Plane {
-            width: 2,
-            height: 2,
-            pixel_type: PixelType::Uint16,
-            samples_per_pixel: 1,
-            data: Vec::new(),
-        };
-        for value in [0u16, 7, 300, 4096] {
-            plane.data.extend_from_slice(&value.to_le_bytes());
-        }
-        let mut target = [0u32; 4];
-        fill_labels(&plane, &mut target).unwrap();
-        assert_eq!(target, [0, 7, 300, 4096]);
-    }
 }

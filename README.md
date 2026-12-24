@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo/logo.svg" width="100" alt="Grana">
+  <img src="assets/logo/logo.svg" width="256" alt="Grana">
 </p>
 
 <h1 align="center">Grana</h1>

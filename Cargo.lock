@@ -4097,6 +4097,7 @@ dependencies = [
  "grana-store",
  "grana-warp",
  "parquet",
+ "png 0.18.1",
  "rayon",
  "serde",
  "serde_json",

@@ -302,22 +302,31 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
         }
         _ => false,
     };
-    match spatial::Container::of_root(&root)? {
+    validate_root(&root, consolidated)
+}
+
+pub fn validate_url(url: &str) -> Result<Validation, Error> {
+    let root = Root::remote(url)?;
+    validate_root(&root, false)
+}
+
+fn validate_root(root: &Root, consolidated: bool) -> Result<Validation, Error> {
+    match spatial::Container::of_root(root)? {
         Some(spatial::Container::Storage04 | spatial::Container::Storage05) => {
-            return validate_spatial(&root, consolidated);
+            return validate_spatial(root, consolidated);
         }
-        Some(spatial::Container::Legacy) => return Err(spatial_legacy(&root)),
+        Some(spatial::Container::Legacy) => return Err(spatial_legacy(root)),
         None => {}
     }
-    if spatial::legacy(&root)? {
-        return Err(spatial_legacy(&root));
+    if spatial::legacy(root)? {
+        return Err(spatial_legacy(root));
     }
-    let label_names = crate::zarr::archive_names(&root)?;
+    let label_names = crate::zarr::archive_names(root)?;
     if !label_names.is_empty() {
-        return validate_labels(&root, &label_names, consolidated);
+        return validate_labels(root, &label_names, consolidated);
     }
-    if hcs::kind(&root)? == hcs::Kind::Plate {
-        let plate = hcs::open(&root)?;
+    if hcs::kind(root)? == hcs::Kind::Plate {
+        let plate = hcs::open(root)?;
         let mut primary = None;
         for field in plate.fields() {
             let image = Image::open_root(root.clone(), field.path())?;
@@ -354,7 +363,7 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
             notices: Vec::new(),
         });
     }
-    if let Some(collection) = collection::collection(&root)? {
+    if let Some(collection) = collection::collection(root)? {
         let mut primary = None;
         for series in collection.series() {
             let image = Image::open_root(root.clone(), series.path())?;
