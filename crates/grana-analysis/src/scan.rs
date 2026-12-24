@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use grana_base::fault::Fault;
-use grana_core::{Intensity, Level, Pyramid, Region as VolumeRegion, VoxelData};
+use grana_core::{Intensity, Level, Noise, Pyramid, Region as VolumeRegion, VoxelData};
 use grana_object::{IntensityTable, ObjectIds, SampleAccumulator, Spot, SpotSet};
 
 use grana_object::{Mask, SpotParams};
@@ -88,6 +88,7 @@ pub fn spot_level(
 pub struct SpotScanner {
     level_index: usize,
     channels: ChannelSet,
+    noise: Option<Noise>,
     budget: Budget,
     template: SpotScan,
 }
@@ -96,6 +97,7 @@ pub struct SpotSetup {
     pub level_index: usize,
     pub level: Level,
     pub intensity: Intensity,
+    pub noise: Option<Noise>,
     pub channels: ChannelSet,
     pub budget: Budget,
 }
@@ -106,6 +108,7 @@ impl SpotScanner {
             level_index,
             level,
             intensity,
+            noise,
             channels,
             budget,
         } = setup;
@@ -113,6 +116,7 @@ impl SpotScanner {
             level_index,
             channels,
             budget,
+            noise,
             template: SpotScan::new(level, intensity, params, region, budget),
         }
     }
@@ -150,6 +154,7 @@ impl SpotScanner {
             anchor: self.template.field_anchor(),
             region: self.template.ranges.clone(),
             intensity: self.template.intensity,
+            noise: self.noise,
             no_data: self.channels.no_data(detection),
             image_bytes: self.budget.detection_bytes(),
             field: FieldMode::Local,

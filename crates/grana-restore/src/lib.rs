@@ -754,8 +754,25 @@ mod tests {
         ]
     }
 
+    fn gpu_available() -> bool {
+        match Restorer::graphics() {
+            Ok(_) => true,
+            Err(error)
+                if error.contains("no graphics adapter")
+                    || error.contains("cannot stream packed volume bricks") =>
+            {
+                eprintln!("skipping GPU restoration test: {error}");
+                false
+            }
+            Err(error) => panic!("restoration graphics failed to initialize: {error}"),
+        }
+    }
+
     #[test]
     fn rl_matches_cpu_and_tiling() {
+        if !gpu_available() {
+            return;
+        }
         let dims = [19u32, 17, 11];
         let n = (dims[0] * dims[1] * dims[2]) as usize;
         let src = (0..n)
@@ -957,6 +974,9 @@ mod tests {
 
     #[test]
     fn joint_multiview_recovers_groundtruth() {
+        if !gpu_available() {
+            return;
+        }
         let dims = [28u32, 24, 12];
         let (nx, ny, nz) = (dims[0] as i32, dims[1] as i32, dims[2] as i32);
         let n = (nx * ny * nz) as usize;

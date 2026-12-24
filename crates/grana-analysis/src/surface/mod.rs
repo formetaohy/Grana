@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use grana_base::fault::Fault;
-use grana_core::{Intensity, Level, Pyramid, Region, VoxelData};
+use grana_core::{Intensity, Level, Noise, Pyramid, Region, VoxelData};
 use grana_object::{SurfaceSet, TopologyGeometry};
 use grana_store::SpillStore;
 
@@ -197,6 +197,7 @@ pub struct SurfaceBuilder {
     extent: [u32; 3],
     placement: Level,
     intensity: Intensity,
+    noise: Option<Noise>,
     params: SurfaceParams,
     threshold: f32,
     absolute: bool,
@@ -222,6 +223,7 @@ impl SurfaceBuilder {
         channels: ChannelSet,
         region: Region,
         intensity: Intensity,
+        noise: Option<Noise>,
     ) -> Self {
         let extent = level.extent();
         let extent = [extent.x(), extent.y(), extent.z()];
@@ -263,6 +265,7 @@ impl SurfaceBuilder {
             extent,
             placement: level,
             intensity,
+            noise,
             params,
             threshold: params.threshold().value(),
             absolute: params.threshold().is_absolute(),
@@ -483,7 +486,7 @@ impl SurfaceBuilder {
     }
 
     fn seeds(&self, solid: &SolidMask) -> Result<Option<Vec<[i64; 3]>>, Fault> {
-        if self.seed_policy == SeedPolicy::Unseeded {
+        if self.seed_policy == SeedPolicy::Unseeded || self.seeds.is_empty() {
             return Ok(Some(Vec::new()));
         }
         let strict = self.seed_policy == SeedPolicy::Strict;
@@ -504,7 +507,7 @@ impl SurfaceBuilder {
             }
             landed.push(voxel);
         }
-        Ok((!landed.is_empty()).then_some(landed))
+        Ok(Some(landed))
     }
 
     pub fn scan(
@@ -549,6 +552,7 @@ impl SurfaceBuilder {
                 anchor: self.anchor,
                 region: self.region.clone(),
                 intensity: self.intensity,
+                noise: self.noise,
                 no_data: self.channels.no_data(self.channels.detection()),
                 image_bytes: volume,
                 field: if self.absolute {
@@ -586,7 +590,15 @@ impl SurfaceBuilder {
             return Ok(SurfaceScan::Empty);
         };
         let fixed = if self.seed_policy != SeedPolicy::Unseeded && !seeds.is_empty() {
-            match seeded::watershed(&image, &mask.solid, self.anchor, &cover, &seeds, cancel)? {
+            match seeded::watershed(
+                &image,
+                &mask.solid,
+                self.anchor,
+                &cover,
+                &seeds,
+                cancel,
+                self.intensity.min(),
+            )? {
                 Some(fixed) => Some(fixed),
                 None => return Ok(SurfaceScan::Cancelled),
             }

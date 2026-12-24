@@ -161,6 +161,7 @@ fn push(squares: &mut Vec<f64>, low: f64, center: f64, high: f64, ceiling: f64) 
         return;
     }
     if low == center && center == high {
+        squares.push(0.0);
         return;
     }
     if low >= ceiling || center >= ceiling || high >= ceiling {

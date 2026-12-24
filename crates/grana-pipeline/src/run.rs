@@ -584,11 +584,18 @@ fn spots(
     let window = budget.window(field_bytes(level, region, budget));
     let share = budget.split(window, totals);
     let no_data = reader.no_data();
+    let channel_info = &pyramid.channels()[channel];
+    let sparse = channel_info
+        .histogram()
+        .and_then(|histogram| histogram.otsu().map(|otsu| histogram.above(otsu) <= 0.35))
+        .unwrap_or(true);
+    let noise = sparse.then(|| channel_info.statistics().noise());
     let scanner = SpotScanner::new(
         grana_analysis::SpotSetup {
             level_index,
             level,
             intensity,
+            noise,
             channels: ChannelSet::new(channel, &no_data),
             budget: share,
         },
@@ -696,6 +703,7 @@ fn surfaces(
                 ChannelSet::new(channel, &no_data),
                 region,
                 pyramid.channels()[channel].intensity(),
+                Some(pyramid.channels()[channel].statistics().noise()),
             )
             .with_seeds(frame_seeds, policy);
             let mask = domain.mask(roi.as_ref(), time)?;

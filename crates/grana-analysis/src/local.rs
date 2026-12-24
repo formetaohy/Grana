@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::mem::size_of;
 use std::ops::Range;
 
-use grana_core::{Intensity, Level, Region};
+use grana_core::{Intensity, Level, Noise, Region};
 
 use crate::budget::Budget;
 use crate::work;
@@ -12,11 +12,18 @@ pub(crate) const WINDOW: i64 = 2;
 
 const SIGNAL_QUANTILE: f64 = 0.995;
 const MINIMUM_RANGE: f32 = 0.02;
+const NOISE_SIGMA_LIMIT: f32 = 2.0;
 const INVALID: f32 = f32::NAN;
 const MARGIN: i64 = 1;
 
-pub(crate) fn floor(intensity: Intensity) -> f32 {
-    intensity.span() * MINIMUM_RANGE
+pub(crate) fn floor(intensity: Intensity, noise: Option<Noise>) -> f32 {
+    let span = intensity.span();
+    let base = span * MINIMUM_RANGE;
+    let measured = noise
+        .map(Noise::value)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map_or(base, |value| span * value.sqrt() * NOISE_SIGMA_LIMIT);
+    measured.max(base)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,6 +211,7 @@ pub struct BlockLevels {
     height: usize,
     blocks: [usize; 3],
     intensity: Intensity,
+    floor: f32,
     workers: usize,
     bins: usize,
     scale: f32,
@@ -221,6 +229,7 @@ impl BlockLevels {
         region: [Range<u32>; 3],
         cover: [Range<u32>; 3],
         intensity: Intensity,
+        noise: Option<Noise>,
         budget: Budget,
     ) -> Self {
         assert!(
@@ -244,6 +253,7 @@ impl BlockLevels {
             height,
             blocks,
             intensity,
+            floor: floor(intensity, noise),
             workers: budget.workers(),
             bins,
             scale: bins as f32 / intensity.span(),
@@ -378,6 +388,7 @@ impl BlockLevels {
             self.intensity,
             self.background,
             self.signal,
+            self.floor,
             self.workers,
         )
     }
@@ -470,11 +481,11 @@ impl FieldRow<'_> {
 
 fn finish(
     anchor: [i64; 3],
-    origin: [i64; 3],
     blocks: [usize; 3],
     intensity: Intensity,
     mut background: Vec<f32>,
     mut signal: Vec<f32>,
+    floor: f32,
     workers: usize,
 ) -> Grid {
     let windowed = window_median(&background, blocks, workers);
@@ -492,11 +503,11 @@ fn finish(
     extrapolate(&mut signal, padded);
     Grid {
         anchor,
-        origin: origin.map(|value| value - MARGIN),
+        origin: [0; 3].map(|value| value - MARGIN),
         blocks: padded,
         background,
         signal,
-        floor: floor(intensity),
+        floor,
     }
 }
 
@@ -509,6 +520,7 @@ impl BlockField {
         intensity: Intensity,
         background: Vec<f32>,
         signal: Vec<f32>,
+        floor: f32,
         workers: usize,
     ) -> Self {
         assert_eq!(
@@ -522,7 +534,7 @@ impl BlockField {
             "a block field holds a signal level per background level"
         );
         Self(finish(
-            anchor, [0; 3], blocks, intensity, background, signal, workers,
+            anchor, blocks, intensity, background, signal, floor, workers,
         ))
     }
 

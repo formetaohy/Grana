@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::sync::mpsc;
 
 use grana_base::fault::Fault;
-use grana_core::{Histogram, Intensity, NoData, VoxelData};
+use grana_core::{Histogram, Intensity, NoData, Noise, VoxelData};
 
 use self::spill::Storage;
 use crate::budget::Budget;
@@ -119,6 +119,7 @@ pub(crate) struct Plan<'a> {
     pub(crate) anchor: [i64; 3],
     pub(crate) region: [Range<u32>; 3],
     pub(crate) intensity: Intensity,
+    pub(crate) noise: Option<Noise>,
     pub(crate) no_data: Option<NoData>,
     pub(crate) image_bytes: u64,
     pub(crate) field: FieldMode,
@@ -179,6 +180,7 @@ impl Plan<'_> {
             anchor,
             region,
             intensity,
+            noise,
             no_data,
             image_bytes,
             field,
@@ -215,7 +217,7 @@ impl Plan<'_> {
         let mut done = 0usize;
         let mut production = Production {
             levels: (field_mode == FieldMode::Local)
-                .then(|| BlockLevels::new(anchor, region, cover.clone(), intensity, budget)),
+                .then(|| BlockLevels::new(anchor, region, cover.clone(), intensity, noise, budget)),
             histogram: (field_mode == FieldMode::Auto).then(|| Histogram::new(intensity)),
             kernels,
             radius: kernels[2].len() / 2,

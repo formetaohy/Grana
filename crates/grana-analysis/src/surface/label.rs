@@ -201,7 +201,7 @@ impl Tile<'_> {
         self.seeds.clear();
         self.nodes.clear();
         self.accumulators.clear();
-        let mut map = vec![EMPTY; fixed.seeds() + 1];
+        let mut map = vec![EMPTY; fixed.labels() + 1];
         let mut low = [usize::MAX; 3];
         let mut high = [0usize; 3];
         let mut occupied = false;

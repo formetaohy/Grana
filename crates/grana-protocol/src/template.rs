@@ -190,11 +190,17 @@ impl Protocol {
                 value.clamp(4.0 * pixel, 160.0 * pixel)
             });
             let depth = lateral.max(grana_object::RADIUS_PER_SIGMA * spacing.z());
+            let cell_minimum_volume = match volume {
+                true => 0.1 * lateral * lateral * depth,
+                false => 0.15 * lateral * lateral * spacing.z(),
+            }
+            .max(minimum_volume)
+            .clamp(1.0e-9, 1000.0);
             let cells_params = SurfaceParams::new(
                 settings.threshold,
                 grana_core::Reach::voxels(spacing, 3.0),
                 0.2,
-                minimum_volume,
+                cell_minimum_volume,
                 SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
             );
             let style = ObjectKind::Surfaces.track_style(spacing);

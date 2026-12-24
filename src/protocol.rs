@@ -119,18 +119,35 @@ fn estimate_object_diameter(image: &grana_image::Image, channel: Option<&str>) -
     let level = pyramid.level(level_index);
     let extent = level.extent();
     let ranges = [0..extent.x(), 0..extent.y(), 0..extent.z()];
-    let time = pyramid.frame_count() / 2;
-    let plane = image
-        .read_region(
+    let spacing = level.spacing();
+    let frames = pyramid.frame_count();
+    let samples = frames.min(5);
+    let mut diameters = Vec::new();
+    for sample in 0..samples {
+        let time = if samples == 1 {
+            0
+        } else {
+            sample * (frames - 1) / (samples - 1)
+        };
+        let Ok(plane) = image.read_region(
             time,
             level_index,
             index,
             &ranges,
             &grana_warp::Warp::IDENTITY,
-        )
-        .ok()?;
-    let spacing = level.spacing();
-    grana_protocol::estimate_diameter(&plane, extent.x(), extent.y(), (spacing.x(), spacing.y()))
+        ) else {
+            continue;
+        };
+        if let Some(diameter) = grana_protocol::estimate_diameter(
+            &plane,
+            extent.x(),
+            extent.y(),
+            (spacing.x(), spacing.y()),
+        ) {
+            diameters.push(diameter);
+        }
+    }
+    diameters.into_iter().max_by(f32::total_cmp)
 }
 
 fn capture(arguments: ProtocolCaptureArgs) -> Result<String, Error> {
