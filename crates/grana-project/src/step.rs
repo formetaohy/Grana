@@ -24,7 +24,7 @@ const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
 const HEADER: usize = MAGIC.len() + VERSION_BYTES + LENGTH;
 const RAW_LIMIT: u64 = 16 << 30;
-const COMPRESSION_LEVEL: i32 = 6;
+const COMPRESSION_LEVEL: i32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StepPosition {

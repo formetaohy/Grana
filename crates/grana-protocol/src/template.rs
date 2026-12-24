@@ -118,7 +118,12 @@ impl Protocol {
                         "the dataset holds no channel named {name} for {role}"
                     )))
                 }
-                None => Ok(channels[0].name().to_string()),
+                None => Ok(channels
+                    .iter()
+                    .find(|channel| channel.intensity().span() > 0.0)
+                    .unwrap_or(&channels[0])
+                    .name()
+                    .to_string()),
             }
         };
         let primary = resolve(primary, "the preset")?;
@@ -285,8 +290,10 @@ impl Protocol {
                         Some(name) => resolve(Some(name), "the colocalization pair")?,
                         None => channels
                             .iter()
+                            .filter(|channel| channel.name() != primary)
+                            .find(|channel| channel.intensity().span() > 0.0)
+                            .or_else(|| channels.iter().find(|channel| channel.name() != primary))
                             .map(|channel| channel.name().to_string())
-                            .find(|name| name != &primary)
                             .ok_or_else(|| {
                                 ProtocolError::Invalid(
                                     "colocalization needs two channels in the dataset".to_string(),
@@ -408,8 +415,17 @@ fn cell_tracking_settings(
             diameter: None,
         };
     }
+    let faint = histogram.is_some_and(|histogram| {
+        let intensity = channel.intensity();
+        let span = intensity.span();
+        span > 0.0 && (histogram.quantile(0.95) - histogram.background()) / span < 0.04
+    });
+    let threshold = match faint {
+        true => 0.05,
+        false => 0.15,
+    };
     CellTrackingSettings {
-        threshold: Threshold::local(0.15),
+        threshold: Threshold::local(threshold),
         contrast: 0.15,
         seeded: true,
         diameter,

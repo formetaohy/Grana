@@ -89,7 +89,12 @@ pub fn estimate_diameter(
     if ceiling <= background {
         return None;
     }
-    let threshold = otsu_threshold(&histogram)
+    let mut capped = histogram;
+    for bin in ceiling_bin + 1..HISTOGRAM_BINS {
+        capped[ceiling_bin] += capped[bin];
+        capped[bin] = 0;
+    }
+    let threshold = otsu_threshold(&capped)
         .map(|bin| low + (bin as f32 + 0.5) / HISTOGRAM_BINS as f32 * span)
         .filter(|value| *value > background && *value < ceiling)
         .unwrap_or(background + THRESHOLD_HEADROOM * (ceiling - background));

@@ -93,7 +93,9 @@ fn estimate_object_diameter(image: &grana_image::Image, channel: Option<&str>) -
     }
     let channels = pyramid.channels();
     let index = match channel {
-        None => 0,
+        None => channels
+            .iter()
+            .position(|channel| channel.intensity().span() > 0.0)?,
         Some(name) => channels
             .iter()
             .position(|channel| channel.name() == name)

@@ -2796,6 +2796,10 @@ impl SetSpec {
         &self.source
     }
 
+    pub fn track(&self) -> Option<&TrackSpec> {
+        self.track.as_ref()
+    }
+
     pub fn meshes(&self) -> &[MeshFormat] {
         &self.meshes
     }

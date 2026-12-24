@@ -24,6 +24,7 @@ const LENGTH: usize = size_of::<u64>();
 const STEPS: usize = size_of::<u32>();
 const HEADER: usize = MAGIC.len() + VERSION_BYTES + LENGTH + STEPS;
 const COMPRESSION_LEVEL: i32 = 6;
+const CHECKPOINT_COMPRESSION_LEVEL: i32 = 1;
 const RAW_LIMIT: u64 = 16 << 30;
 pub(crate) const GEOMETRY_LIMIT: u64 = u32::MAX as u64;
 pub(crate) const TOPOLOGY_LIMIT: u64 = 1 << 30;
@@ -364,12 +365,31 @@ impl Project {
         cancel: &Cancel,
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<(), Error> {
+        self.write_with(path, cancel, progress, COMPRESSION_LEVEL)
+    }
+
+    pub fn write_checkpoint(
+        &self,
+        path: &Path,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<(), Error> {
+        self.write_with(path, cancel, progress, CHECKPOINT_COMPRESSION_LEVEL)
+    }
+
+    fn write_with(
+        &self,
+        path: &Path,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(usize, usize),
+        level: i32,
+    ) -> Result<(), Error> {
         let atomic = grana_file::Atomic::file(path).map_err(|error| Error::Write {
             path: path.to_path_buf(),
             detail: error.to_string(),
         })?;
         let total = self.steps();
-        self.write_stream(atomic.staging(), path, total, cancel, progress)?;
+        self.write_stream(atomic.staging(), path, total, cancel, progress, level)?;
         atomic.commit().map_err(|error| Error::Write {
             path: path.to_path_buf(),
             detail: error.to_string(),
@@ -452,6 +472,7 @@ impl Project {
         total: usize,
         cancel: &Cancel,
         progress: &mut dyn FnMut(usize, usize),
+        level: i32,
     ) -> Result<(), Error> {
         let write = |detail: String| {
             if cancel.cancelled() {
@@ -471,8 +492,8 @@ impl Project {
             .map_err(|error| write(error.to_string()))?;
         file.write_all(&[0u8; LENGTH + STEPS])
             .map_err(|error| write(error.to_string()))?;
-        let mut encoder = zstd::Encoder::new(file, COMPRESSION_LEVEL)
-            .map_err(|error| write(error.to_string()))?;
+        let mut encoder =
+            zstd::Encoder::new(file, level).map_err(|error| write(error.to_string()))?;
         encoder
             .include_checksum(true)
             .map_err(|error| write(error.to_string()))?;

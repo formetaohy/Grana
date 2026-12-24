@@ -371,6 +371,12 @@ fn run_segment(
     )?;
     replay.seek(restored);
     let mut checkpointed = restored;
+    let checkpoints = task
+        .protocol
+        .sets()
+        .iter()
+        .any(|spec| spec.track().is_some())
+        || replay.steps_len() > 2;
     let mut localization_start = localization_records.len();
     let mut channels = Arc::new(Channels::analysis(Arc::clone(&reader), &scene));
     let mut measure = Measure::new();
@@ -393,7 +399,7 @@ fn run_segment(
             Err(error) => return Err(error.into_fault()),
             Ok(Next::Continue) => {
                 let now = replay.position();
-                if now != checkpointed {
+                if checkpoints && now != checkpointed {
                     step::record(
                         stages,
                         &scene,
@@ -408,7 +414,7 @@ fn run_segment(
             }
             Ok(Next::Drift) => {
                 let now = replay.position();
-                if now != checkpointed {
+                if checkpoints && now != checkpointed {
                     step::record(
                         stages,
                         &scene,
@@ -427,7 +433,7 @@ fn run_segment(
             }
             Ok(Next::Register) => {
                 let now = replay.position();
-                if now != checkpointed {
+                if checkpoints && now != checkpointed {
                     step::record(
                         stages,
                         &scene,
@@ -449,7 +455,7 @@ fn run_segment(
             }
             Ok(Next::Work(work)) => {
                 let now = replay.position();
-                if now != checkpointed {
+                if checkpoints && now != checkpointed {
                     step::record(
                         stages,
                         &scene,
@@ -511,7 +517,7 @@ fn run_segment(
                     .complete(&mut scene, &work, Ok(()))
                     .map_err(ReplayError::into_fault)?;
                 let now = replay.position();
-                if now != checkpointed {
+                if checkpoints && now != checkpointed {
                     step::record(
                         stages,
                         &scene,
@@ -526,7 +532,7 @@ fn run_segment(
             }
             Ok(Next::Present) => {
                 let now = replay.position();
-                if now != checkpointed {
+                if checkpoints && now != checkpointed {
                     step::record(
                         stages,
                         &scene,
@@ -560,7 +566,7 @@ fn run_segment(
     .with_localizations(localization_records.clone());
     let mut progress = |_: usize, _: usize| {};
     project
-        .write(&snapshot, task.cancel, &mut progress)
+        .write_checkpoint(&snapshot, task.cancel, &mut progress)
         .map_err(|error| Fault::Write {
             path: snapshot.display().to_string(),
             detail: error.to_string(),
