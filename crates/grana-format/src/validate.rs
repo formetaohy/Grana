@@ -285,7 +285,7 @@ fn summary_of(info: &FileInfo) -> Option<Summary> {
         first.size_c as usize
     } else {
         first.channels.len()
-    };
+    } * first.samples_per_pixel.max(1) as usize;
     let channel_names = (0..channels)
         .map(|index| {
             first

@@ -95,6 +95,24 @@ impl TransferFunction {
         )
     }
 
+    pub fn emissive(tint: [f32; 3]) -> Self {
+        assert!(
+            tint.iter().all(|channel| (0.0..=1.0).contains(channel)),
+            "a channel tint is an srgb triple"
+        );
+        let linear = srgb_to_linear(tint);
+        let steps = 32;
+        Self::new(
+            (0..=steps)
+                .map(|index| {
+                    let position = index as f32 / steps as f32;
+                    let color = [0, 1, 2].map(|axis| linear_to_srgb(linear[axis] * position));
+                    Stop::new(position, color, 0.0)
+                })
+                .collect(),
+        )
+    }
+
     pub fn anchored(tint: [f32; 3], background: f32, ramp: Ramp) -> Self {
         assert!(
             (0.0..=1.0).contains(&background),

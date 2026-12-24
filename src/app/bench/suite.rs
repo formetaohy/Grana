@@ -41,6 +41,7 @@ pub enum Projection {
     Maximum,
     Blend,
     Shading,
+    Additive,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -950,6 +950,7 @@ fn render_scenario(
             SuiteProjection::Maximum => ProjectionArg::Maximum,
             SuiteProjection::Blend => ProjectionArg::Blend,
             SuiteProjection::Shading => ProjectionArg::Shading,
+            SuiteProjection::Additive => ProjectionArg::Additive,
         }),
         convention: scenario.convention.map(|convention| match convention {
             SuiteConvention::Neurological => ConventionArg::Neurological,

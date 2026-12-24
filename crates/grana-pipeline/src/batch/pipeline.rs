@@ -344,6 +344,38 @@ fn restore_segment(
     })
 }
 
+fn checkpoint_step(
+    checkpoints: &mut bool,
+    checkpointed: &mut crate::replay::Position,
+    stages: &mut stage::Stages,
+    scene: &Scene,
+    replay: &Replay,
+    localization_records: &[LocalizationRecord],
+    localization_start: &mut usize,
+) -> Result<(), Fault> {
+    if !*checkpoints {
+        return Ok(());
+    }
+    let now = replay.position();
+    if now == *checkpointed {
+        return Ok(());
+    }
+    if step::record(
+        stages,
+        scene,
+        replay,
+        *checkpointed,
+        now,
+        localization_records,
+        localization_start,
+    )? {
+        *checkpointed = now;
+    } else {
+        *checkpoints = false;
+    }
+    Ok(())
+}
+
 fn run_segment(
     task: &Task<'_>,
     dataset: &DatasetEntry,
@@ -371,7 +403,7 @@ fn run_segment(
     )?;
     replay.seek(restored);
     let mut checkpointed = restored;
-    let checkpoints = task
+    let mut checkpoints = task
         .protocol
         .sets()
         .iter()
@@ -398,53 +430,41 @@ fn run_segment(
         match next {
             Err(error) => return Err(error.into_fault()),
             Ok(Next::Continue) => {
-                let now = replay.position();
-                if checkpoints && now != checkpointed {
-                    step::record(
-                        stages,
-                        &scene,
-                        &replay,
-                        checkpointed,
-                        now,
-                        &localization_records,
-                        &mut localization_start,
-                    )?;
-                    checkpointed = now;
-                }
+                checkpoint_step(
+                    &mut checkpoints,
+                    &mut checkpointed,
+                    stages,
+                    &scene,
+                    &replay,
+                    &localization_records,
+                    &mut localization_start,
+                )?;
             }
             Ok(Next::Drift) => {
-                let now = replay.position();
-                if checkpoints && now != checkpointed {
-                    step::record(
-                        stages,
-                        &scene,
-                        &replay,
-                        checkpointed,
-                        now,
-                        &localization_records,
-                        &mut localization_start,
-                    )?;
-                    checkpointed = now;
-                }
+                checkpoint_step(
+                    &mut checkpoints,
+                    &mut checkpointed,
+                    stages,
+                    &scene,
+                    &replay,
+                    &localization_records,
+                    &mut localization_start,
+                )?;
                 let _ = task.events.send(Event::Step {
                     index: task.index,
                     label: Stage::Aligning(reader.resolved_name().to_string()),
                 });
             }
             Ok(Next::Register) => {
-                let now = replay.position();
-                if checkpoints && now != checkpointed {
-                    step::record(
-                        stages,
-                        &scene,
-                        &replay,
-                        checkpointed,
-                        now,
-                        &localization_records,
-                        &mut localization_start,
-                    )?;
-                    checkpointed = now;
-                }
+                checkpoint_step(
+                    &mut checkpoints,
+                    &mut checkpointed,
+                    stages,
+                    &scene,
+                    &replay,
+                    &localization_records,
+                    &mut localization_start,
+                )?;
                 let reference = scene.registration().reference();
                 let label = scene.dataset.channels()[reference].name().to_string();
                 let _ = task.events.send(Event::Step {
@@ -454,19 +474,15 @@ fn run_segment(
                 channels = Arc::new(Channels::analysis(Arc::clone(&reader), &scene));
             }
             Ok(Next::Work(work)) => {
-                let now = replay.position();
-                if checkpoints && now != checkpointed {
-                    step::record(
-                        stages,
-                        &scene,
-                        &replay,
-                        checkpointed,
-                        now,
-                        &localization_records,
-                        &mut localization_start,
-                    )?;
-                    checkpointed = now;
-                }
+                checkpoint_step(
+                    &mut checkpoints,
+                    &mut checkpointed,
+                    stages,
+                    &scene,
+                    &replay,
+                    &localization_records,
+                    &mut localization_start,
+                )?;
                 let _ = task.events.send(Event::Step {
                     index: task.index,
                     label: work.stage(),
@@ -516,34 +532,26 @@ fn run_segment(
                 replay
                     .complete(&mut scene, &work, Ok(()))
                     .map_err(ReplayError::into_fault)?;
-                let now = replay.position();
-                if checkpoints && now != checkpointed {
-                    step::record(
-                        stages,
-                        &scene,
-                        &replay,
-                        checkpointed,
-                        now,
-                        &localization_records,
-                        &mut localization_start,
-                    )?;
-                    checkpointed = now;
-                }
+                checkpoint_step(
+                    &mut checkpoints,
+                    &mut checkpointed,
+                    stages,
+                    &scene,
+                    &replay,
+                    &localization_records,
+                    &mut localization_start,
+                )?;
             }
             Ok(Next::Present) => {
-                let now = replay.position();
-                if checkpoints && now != checkpointed {
-                    step::record(
-                        stages,
-                        &scene,
-                        &replay,
-                        checkpointed,
-                        now,
-                        &localization_records,
-                        &mut localization_start,
-                    )?;
-                    checkpointed = now;
-                }
+                checkpoint_step(
+                    &mut checkpoints,
+                    &mut checkpointed,
+                    stages,
+                    &scene,
+                    &replay,
+                    &localization_records,
+                    &mut localization_start,
+                )?;
                 task.protocol
                     .present_measure(replay.sets(), &mut measure, &scene)?;
                 measure.apply(&mut scene);

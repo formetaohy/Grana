@@ -1,6 +1,7 @@
 const PROJECTION_MAXIMUM: u32 = 0u;
 const PROJECTION_BLEND: u32 = 1u;
 const PROJECTION_SHADING: u32 = 2u;
+const PROJECTION_ADDITIVE: u32 = 3u;
 
 const LABEL_ISOVALUE: f32 = 0.5;
 

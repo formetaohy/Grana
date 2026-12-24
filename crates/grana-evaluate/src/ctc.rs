@@ -215,6 +215,15 @@ impl Frames {
         }
     }
 
+    fn contains_label(&self, label: u32) -> Result<bool, Error> {
+        for path in self.files.values() {
+            if mask::open_single(path)?.areas().contains_key(&label) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn frames(&self) -> Vec<u32> {
         self.files.keys().copied().collect()
     }
@@ -431,9 +440,18 @@ fn load_sequence(
     mask_prefixes: &[&str],
 ) -> Result<Sequence, Error> {
     let track_file = find_track_file(dir, track_names)?;
-    let rows = read_tracks(&track_file)?;
-    let graph = Graph::build(&rows)?;
+    let mut rows = read_tracks(&track_file)?;
     let frames = Frames::open(dir, mask_prefixes)?;
+    let mut index = 0;
+    while index < rows.len() {
+        let row = rows[index];
+        if row.start > row.end && !frames.contains_label(row.id)? {
+            rows.remove(index);
+        } else {
+            index += 1;
+        }
+    }
+    let graph = Graph::build(&rows)?;
     Ok(Sequence { graph, frames })
 }
 

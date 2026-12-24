@@ -5,8 +5,8 @@ use std::sync::Arc;
 use crate::core::region::{self, ResolutionLevel};
 use crate::core::{ImageInfo, PixelType, Plane, PlaneIndex};
 use grana_core::{
-    Calibration, ChannelInfo, Extent, Illumination, Level, Measured, NoData, Pyramid, Spacing,
-    VoxelData, VoxelFormat, name_of, tint_for_name, tint_of,
+    Calibration, ChannelInfo, Extent, Illumination, Intensity, Level, Measured, NoData, Pyramid,
+    Spacing, VoxelData, VoxelFormat, name_of, tint_for_name, tint_of,
 };
 
 use crate::readout::error::Error;
@@ -465,7 +465,14 @@ fn channel(image: &ImageInfo, view: View, index: usize, probe: Measured) -> Chan
     let illumination = source
         .and_then(|channel| channel.acquisition_mode.as_deref())
         .and_then(Illumination::of);
-    ChannelInfo::measured(name, tint, probe, view.format).with_illumination(illumination)
+    let info =
+        ChannelInfo::measured(name, tint, probe, view.format).with_illumination(illumination);
+    if image.samples_per_pixel > 1 {
+        info.with_color()
+            .with_window(Intensity::new(0.0, view.format.display_maximum()))
+    } else {
+        info
+    }
 }
 
 fn format_of(pixel: PixelType) -> Option<VoxelFormat> {

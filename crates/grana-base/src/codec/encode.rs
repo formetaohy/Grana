@@ -15,6 +15,8 @@ pub struct Encoder<'a> {
     report: Option<&'a mut dyn FnMut(usize)>,
     steps: usize,
     written: usize,
+    limit: Option<usize>,
+    limited: bool,
     fault: Option<String>,
 }
 
@@ -26,6 +28,8 @@ impl<'a> Encoder<'a> {
             report: None,
             steps: 0,
             written: 0,
+            limit: None,
+            limited: false,
             fault: None,
         }
     }
@@ -37,6 +41,8 @@ impl<'a> Encoder<'a> {
             report: None,
             steps: 0,
             written: 0,
+            limit: None,
+            limited: false,
             fault: None,
         }
     }
@@ -52,8 +58,19 @@ impl<'a> Encoder<'a> {
             report: Some(report),
             steps: 0,
             written: 0,
+            limit: None,
+            limited: false,
             fault: None,
         }
+    }
+
+    pub fn bounded(mut self, limit: usize) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    pub fn limited(&self) -> bool {
+        self.limited
     }
 
     pub fn len(&self) -> usize {
@@ -228,6 +245,13 @@ impl<'a> Encoder<'a> {
         }
         if self.cancel.is_some_and(Cancel::cancelled) {
             self.fault = Some(FAULT_CANCELLED.to_string());
+            return;
+        }
+        if let Some(limit) = self.limit
+            && self.written.saturating_add(bytes.len()) > limit
+        {
+            self.limited = true;
+            self.fault = Some("the encoded payload exceeds its byte limit".to_string());
             return;
         }
         let written = match &mut self.sink {

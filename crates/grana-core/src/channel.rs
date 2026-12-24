@@ -157,6 +157,7 @@ pub struct ChannelInfo {
     illumination: Option<Illumination>,
     appearance: Option<Appearance>,
     censused: bool,
+    color: bool,
 }
 
 impl ChannelInfo {
@@ -182,7 +183,17 @@ impl ChannelInfo {
             illumination: None,
             appearance: None,
             censused: false,
+            color: false,
         }
+    }
+
+    pub fn with_color(mut self) -> Self {
+        self.color = true;
+        self
+    }
+
+    pub fn is_color(&self) -> bool {
+        self.color
     }
 
     pub fn measured(

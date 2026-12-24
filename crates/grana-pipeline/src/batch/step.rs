@@ -16,6 +16,7 @@ use super::stage::Stages;
 use crate::replay::{Position, Replay};
 
 pub(super) const PREFIX: &str = "step:";
+const CHECKPOINT_LIMIT: usize = 1 << 30;
 
 pub(super) fn key(position: Position) -> String {
     match position {
@@ -307,7 +308,7 @@ pub(super) fn record(
     to: Position,
     localization_records: &[LocalizationRecord],
     localization_start: &mut usize,
-) -> Result<(), Fault> {
+) -> Result<bool, Fault> {
     let patch = capture(
         scene,
         replay,
@@ -322,13 +323,24 @@ pub(super) fn record(
         detail: error.to_string(),
     })?;
     let path = directory.join(file_name(to));
-    grana_project::write_patch(&path, &patch).map_err(|error| Fault::Write {
-        path: path.display().to_string(),
-        detail: error.to_string(),
-    })?;
+    let written =
+        grana_project::write_patch_within(&path, &patch, CHECKPOINT_LIMIT).map_err(|error| {
+            Fault::Write {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            }
+        })?;
+    if !written {
+        grana_base::warn!(
+            target: "grana::batch",
+            path = %path.display(),
+            "a step checkpoint exceeds the size budget and was skipped"
+        );
+        return Ok(false);
+    }
     stages.record_value(&key(to), Some(&patch.summary), &[path])?;
     *localization_start = localization_records.len();
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn restore(

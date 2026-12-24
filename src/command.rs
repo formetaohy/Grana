@@ -710,6 +710,7 @@ pub(crate) enum ProjectionArg {
     Maximum,
     Blend,
     Shading,
+    Additive,
 }
 
 impl ProjectionArg {
@@ -718,6 +719,7 @@ impl ProjectionArg {
             Self::Maximum => grana_core::Projection::Maximum,
             Self::Blend => grana_core::Projection::Blend,
             Self::Shading => grana_core::Projection::Shading,
+            Self::Additive => grana_core::Projection::Additive,
         }
     }
 }

@@ -4,16 +4,18 @@ pub enum Projection {
     Maximum,
     Blend,
     Shading,
+    Additive,
 }
 
 impl Projection {
-    pub const ALL: [Self; 3] = [Self::Maximum, Self::Blend, Self::Shading];
+    pub const ALL: [Self; 4] = [Self::Maximum, Self::Blend, Self::Shading, Self::Additive];
 
     pub fn index(self) -> usize {
         match self {
             Self::Maximum => 0,
             Self::Blend => 1,
             Self::Shading => 2,
+            Self::Additive => 3,
         }
     }
 

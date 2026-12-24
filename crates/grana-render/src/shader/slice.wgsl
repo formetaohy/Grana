@@ -7,6 +7,7 @@ fn slice_color(point: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
     }
     var radiance = vec3<f32>(0.0);
     var transmittance = 1.0;
+    var opaque = false;
     var gathered: array<f32, CHANNEL_LIMIT>;
     var labels_gathered: array<u32, CHANNEL_LIMIT>;
     for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
@@ -46,6 +47,11 @@ fn slice_color(point: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
             continue;
         }
         let value = gathered[channel];
+        if (channel_projection(channel) == PROJECTION_ADDITIVE) {
+            radiance += project_colour(channel, value);
+            opaque = true;
+            continue;
+        }
         if (channel_empty(channel, value)) {
             continue;
         }
@@ -58,7 +64,7 @@ fn slice_color(point: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
         radiance += transmittance * alpha * color;
         transmittance *= 1.0 - alpha;
     }
-    return vec4<f32>(radiance, 1.0 - transmittance);
+    return vec4<f32>(radiance, select(1.0 - transmittance, 1.0, opaque));
 }
 
 @fragment

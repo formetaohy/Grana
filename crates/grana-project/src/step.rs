@@ -412,6 +412,19 @@ pub fn write_patch(path: &Path, patch: &StepPatch) -> Result<(), Error> {
         path: path.to_path_buf(),
         detail,
     };
+    match write_patch_within(path, patch, RAW_LIMIT as usize)? {
+        true => Ok(()),
+        false => Err(write(format!(
+            "the step checkpoint payload exceeds the {RAW_LIMIT} byte limit"
+        ))),
+    }
+}
+
+pub fn write_patch_within(path: &Path, patch: &StepPatch, limit: usize) -> Result<bool, Error> {
+    let write = |detail: String| Error::Write {
+        path: path.to_path_buf(),
+        detail,
+    };
     let atomic = grana_file::Atomic::file(path).map_err(|error| write(error.to_string()))?;
     let mut file =
         std::fs::File::create(atomic.staging()).map_err(|error| write(error.to_string()))?;
@@ -429,17 +442,18 @@ pub fn write_patch(path: &Path, patch: &StepPatch) -> Result<(), Error> {
     let cancel = Cancel::new();
     let raw = {
         let mut progress = |_: usize| {};
-        let mut writer = Encoder::stream(&mut encoder, &cancel, &mut progress);
+        let mut writer = Encoder::stream(&mut encoder, &cancel, &mut progress).bounded(limit);
         patch.encode(&mut writer);
+        if writer.limited() {
+            return Ok(false);
+        }
         if let Some(fault) = writer.fault() {
             return Err(write(fault.to_string()));
         }
         writer.len()
     };
-    if raw as u64 > RAW_LIMIT {
-        return Err(write(format!(
-            "the step checkpoint payload holds {raw} bytes, above the {RAW_LIMIT} byte limit"
-        )));
+    if raw > limit {
+        return Ok(false);
     }
     let mut file = encoder.finish().map_err(|error| write(error.to_string()))?;
     file.seek(SeekFrom::Start((MAGIC.len() + VERSION_BYTES) as u64))
@@ -449,7 +463,8 @@ pub fn write_patch(path: &Path, patch: &StepPatch) -> Result<(), Error> {
     file.flush().map_err(|error| write(error.to_string()))?;
     file.sync_all().map_err(|error| write(error.to_string()))?;
     drop(file);
-    atomic.commit().map_err(|error| write(error.to_string()))
+    atomic.commit().map_err(|error| write(error.to_string()))?;
+    Ok(true)
 }
 
 pub fn read_patch(

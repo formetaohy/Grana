@@ -374,14 +374,34 @@ fn cell_tracking_settings(
     diameter: Option<f32>,
 ) -> CellTrackingSettings {
     let histogram = channel.histogram();
+    let intensity = channel.intensity();
+    let span = intensity.span();
     let saturation = histogram.map_or(0.0, |histogram| {
-        let intensity = channel.intensity();
-        let span = intensity.span();
         if span <= 0.0 {
             return 0.0;
         }
         (histogram.quantile(0.995) - intensity.min()) / span
     });
+    let dark_below = span > 0.0
+        && histogram
+            .is_some_and(|histogram| histogram.cdf(histogram.background() - 0.1 * span) >= 0.002);
+    let bright_field = span > 0.0
+        && histogram
+            .is_some_and(|histogram| (histogram.background() - intensity.min()) / span > 0.3);
+    if let Some(histogram) = histogram
+        && dark_below
+        && saturation >= 0.9
+        && bright_field
+    {
+        let background = histogram.background();
+        let ceiling = histogram.quantile(0.995).max(background);
+        return CellTrackingSettings {
+            threshold: Threshold::absolute(background + 0.12 * (ceiling - background)),
+            contrast: 0.15,
+            seeded: true,
+            diameter: Some(32.0),
+        };
+    }
     if saturation >= 0.9 {
         return CellTrackingSettings {
             threshold: Threshold::local(0.02),
@@ -390,10 +410,6 @@ fn cell_tracking_settings(
             diameter: None,
         };
     }
-    let dark_below = histogram.is_some_and(|histogram| {
-        let span = channel.intensity().span();
-        span > 0.0 && histogram.cdf(histogram.background() - 0.1 * span) >= 0.002
-    });
     if dark_below {
         return CellTrackingSettings {
             threshold: Threshold::local(0.1),

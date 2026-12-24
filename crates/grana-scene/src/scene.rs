@@ -3854,12 +3854,16 @@ pub(crate) fn channel_of(info: &ChannelInfo) -> Channel {
     let recorded = info.appearance();
     let transfer = match recorded.and_then(Appearance::transfer) {
         Some(transfer) => transfer.clone(),
+        None if info.is_color() => TransferFunction::emissive(info.tint()),
         None => initial_transfer(info),
     };
     let mut channel = Channel::new(info.display(), info.tint(), transfer);
     if let Some(appearance) = recorded {
         channel.enabled = appearance.enabled();
         channel.opacity = appearance.opacity();
+    }
+    if info.is_color() && recorded.and_then(Appearance::transfer).is_none() {
+        channel.set_projection(grana_core::Projection::Additive);
     }
     channel
 }

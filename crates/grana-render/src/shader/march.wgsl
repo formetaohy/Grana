@@ -51,13 +51,17 @@ fn lanes_shaded() -> bool {
 fn compose_lanes() -> vec4<f32> {
     var colour = vec3<f32>(0.0);
     var held = 1.0;
+    var opaque = 0.0;
     for (var mask = frame.packs.x; mask != 0u; mask &= mask - 1u) {
         let channel = firstTrailingBit(mask);
         let lane = resolve_lane(channel, lane_state[channel]);
         colour += held * lane.rgb;
         held *= 1.0 - clamp(lane.a, 0.0, 1.0);
+        if (channel_projection(channel) == PROJECTION_ADDITIVE) {
+            opaque = 1.0;
+        }
     }
-    return vec4<f32>(colour, 1.0 - held);
+    return vec4<f32>(colour, max(1.0 - held, opaque));
 }
 
 struct Field {
@@ -344,8 +348,8 @@ fn project_scalar(
 ) -> bool {
     let held = lane_state[channel];
     let mode = channel_projection(channel);
-    if (mode == PROJECTION_MAXIMUM) {
-        if (value <= held.a || project_alpha(channel, value) <= 0.0) {
+    if (mode == PROJECTION_MAXIMUM || mode == PROJECTION_ADDITIVE) {
+        if (value <= held.a || (mode == PROJECTION_MAXIMUM && project_alpha(channel, value) <= 0.0)) {
             return false;
         }
         lane_state[channel] = vec4<f32>(0.0, 0.0, 0.0, value);

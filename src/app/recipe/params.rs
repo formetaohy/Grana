@@ -145,6 +145,7 @@ pub(crate) fn parse_projection(value: &str) -> Option<Projection> {
         "maximum" | "mip" => Some(Projection::Maximum),
         "blend" => Some(Projection::Blend),
         "shading" => Some(Projection::Shading),
+        "additive" => Some(Projection::Additive),
         _ => None,
     }
 }
@@ -154,6 +155,7 @@ pub(crate) fn projection_name(projection: Projection) -> &'static str {
         Projection::Maximum => "maximum",
         Projection::Blend => "blend",
         Projection::Shading => "shading",
+        Projection::Additive => "additive",
     }
 }
 

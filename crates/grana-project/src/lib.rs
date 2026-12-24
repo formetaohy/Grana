@@ -14,6 +14,6 @@ pub use project::{
 };
 pub use step::{
     ColocPatch, LabelExportPatch, ObjectColocPatch, RelationFramePatch, RelationPatch, StepPatch,
-    StepPosition, TrackPatch, read_patch, write_patch,
+    StepPosition, TrackPatch, read_patch, write_patch, write_patch_within,
 };
 pub use validate::{Validation, validate};

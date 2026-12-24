@@ -434,6 +434,7 @@ impl Image {
                 continue;
             }
             let window = window(lookup, index as usize, path)?;
+            let has_window = window.is_some();
             let sampled = sampled.ok_or_else(|| {
                 crate::error::Error::metadata(
                     crate::error::Format::Tiff,
@@ -462,6 +463,17 @@ impl Image {
             let info = match appearance(index as usize) {
                 Some(appearance) => info.with_appearance(appearance),
                 None => info,
+            };
+            let info = if samples > 1 {
+                let info = info.with_color();
+                match has_window {
+                    true => info,
+                    false => {
+                        info.with_window(grana_core::Intensity::new(0.0, format.display_maximum()))
+                    }
+                }
+            } else {
+                info
             };
             channels.push(info);
         }

@@ -387,10 +387,14 @@ impl SceneTable {
             row.histogram.as_deref(),
         );
         let lut = row.transfer.lut_mapped(width, &curve);
-        self.thresholds[index] = lut
-            .iter()
-            .position(|stop| stop[3] > MINIMUM_ALPHA)
-            .map(|position| position as f32 / width as f32);
+        let additive = row.projection == grana_core::Projection::Additive;
+        self.thresholds[index] = match additive {
+            true => Some(0.0),
+            false => lut
+                .iter()
+                .position(|stop| stop[3] > MINIMUM_ALPHA)
+                .map(|position| position as f32 / width as f32),
+        };
         self.palettes[index] = Some(PaletteCache {
             transfer: row.transfer.clone(),
             gamma: row.gamma,
@@ -398,7 +402,10 @@ impl SceneTable {
             window: row.intensity,
             histogram,
             entries: palette_entries(&lut),
-            zone: zero_zone(&lut),
+            zone: match additive {
+                true => (0.0, 0.0),
+                false => zero_zone(&lut),
+            },
         });
         true
     }

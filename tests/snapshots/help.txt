@@ -116,7 +116,8 @@ Options:
       --view <VIEW>                  Named view saved in the project
       --lineage <LINEAGE>            Render the lineage page of this object set
       --transparent                  Render with a transparent background
-      --projection <PROJECTION>      Channel projection [possible values: maximum, blend, shading]
+      --projection <PROJECTION>      Channel projection [possible values: maximum, blend, shading,
+                                     additive]
       --convention <CONVENTION>      Anatomical display convention [possible values: neurological,
                                      radiological]
       --params <PARAMS>              Toml file overriding render parameters
@@ -872,7 +873,8 @@ Options:
       --series <SERIES>          Zero-based series index
       --frame <FRAME>            Zero-based frame to render
       --transparent              Render with a transparent background
-      --projection <PROJECTION>  Channel projection [possible values: maximum, blend, shading]
+      --projection <PROJECTION>  Channel projection [possible values: maximum, blend, shading,
+                                 additive]
       --convention <CONVENTION>  Anatomical display convention [possible values: neurological,
                                  radiological]
       --params <PARAMS>          Toml file overriding render parameters

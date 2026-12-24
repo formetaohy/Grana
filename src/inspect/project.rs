@@ -62,6 +62,7 @@ pub(super) fn summary(path: &Path) -> Result<String, String> {
                 grana_core::Projection::Maximum => "maximum",
                 grana_core::Projection::Blend => "blend",
                 grana_core::Projection::Shading => "shading",
+                grana_core::Projection::Additive => "additive",
             };
             table.push([
                 index.to_string(),

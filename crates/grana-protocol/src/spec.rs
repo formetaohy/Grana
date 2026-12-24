@@ -48,6 +48,7 @@ pub enum ProjectionSpec {
     Mip,
     Blend,
     Shading,
+    Additive,
 }
 
 impl ProjectionSpec {
@@ -56,6 +57,7 @@ impl ProjectionSpec {
             Projection::Maximum => Self::Mip,
             Projection::Blend => Self::Blend,
             Projection::Shading => Self::Shading,
+            Projection::Additive => Self::Additive,
         }
     }
 
@@ -64,6 +66,7 @@ impl ProjectionSpec {
             Self::Mip => Projection::Maximum,
             Self::Blend => Projection::Blend,
             Self::Shading => Projection::Shading,
+            Self::Additive => Projection::Additive,
         }
     }
 }
