@@ -33,13 +33,13 @@ pub(crate) fn measure(
         let sampled_times = census_times(frames);
         if regional {
             let mut blocks = Vec::new();
-            for band in census.planes() {
-                blocks.extend_from_slice(band);
+            for band in census.reads() {
+                blocks.extend(band);
             }
             let mut planes = HashMap::new();
             for time in &sampled_times {
                 for block in &blocks {
-                    let key = (*time, block[2].start, block[0].start, block[1].start);
+                    let key = region_key(*time, block);
                     if let std::collections::hash_map::Entry::Vacant(slot) = planes.entry(key) {
                         slot.insert(region_at(path, dataset, info, view, block, source, *time)?);
                     }
@@ -47,7 +47,7 @@ pub(crate) fn measure(
             }
             let measured = census.measure(None, |time, block| {
                 let plane = planes
-                    .get(&(time, block[2].start, block[0].start, block[1].start))
+                    .get(&region_key(time, &block))
                     .cloned()
                     .ok_or_else(|| {
                         crate::error::Error::read(
@@ -156,6 +156,17 @@ fn plane_at(
         }
         Ok(plane)
     })
+}
+
+fn region_key(time: u32, block: &[Range<u32>; 3]) -> (u32, u32, u32, u32, u32, u32) {
+    (
+        time,
+        block[0].start,
+        block[0].end,
+        block[1].start,
+        block[1].end,
+        block[2].start,
+    )
 }
 
 fn region_at(

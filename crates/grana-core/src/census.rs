@@ -29,6 +29,7 @@ struct Sampled {
 pub struct Census {
     frames: u32,
     samples: u32,
+    budget: u64,
     bands: Vec<Band>,
 }
 
@@ -49,12 +50,25 @@ impl Census {
         Self {
             frames,
             samples,
+            budget,
             bands: spread(extent, budget),
         }
     }
 
     pub fn planes(&self) -> impl Iterator<Item = &[[Range<u32>; 3]]> {
         self.bands.iter().map(|band| band.blocks.as_slice())
+    }
+
+    pub fn reads(&self) -> Vec<Vec<[Range<u32>; 3]>> {
+        self.bands
+            .iter()
+            .map(|band| {
+                plan_reads(&band.blocks, self.budget)
+                    .into_iter()
+                    .map(|(range, _)| range)
+                    .collect()
+            })
+            .collect()
     }
 
     pub fn measure<E: Send>(
@@ -75,15 +89,35 @@ impl Census {
                 .bands
                 .par_iter()
                 .map(|band| {
+                    let reads = plan_reads(&band.blocks, self.budget);
+                    let mut results = (0..band.blocks.len()).map(|_| None).collect::<Vec<_>>();
+                    for (range, members) in reads {
+                        let extent = Extent::new(
+                            range[0].end - range[0].start,
+                            range[1].end - range[1].start,
+                            range[2].end - range[2].start,
+                        );
+                        let data = read(time, range.clone())?;
+                        for index in members {
+                            let block = &band.blocks[index];
+                            let region = data.region(
+                                extent,
+                                block[0].start - range[0].start..block[0].end - range[0].start,
+                                block[1].start - range[1].start..block[1].end - range[1].start,
+                                block[2].start - range[2].start..block[2].end - range[2].start,
+                            );
+                            results[index] = Some(Sampled {
+                                ranges: block.clone(),
+                                data: region,
+                            });
+                        }
+                    }
                     let mut held = Totals::empty();
                     let mut blocks = Vec::with_capacity(band.blocks.len());
-                    for block in &band.blocks {
-                        let data = read(time, block.clone())?;
-                        held.add(&data, no_data);
-                        blocks.push(Sampled {
-                            ranges: block.clone(),
-                            data,
-                        });
+                    for block in results {
+                        let block = block.expect("a census read covers every sampled block");
+                        held.add(&block.data, no_data);
+                        blocks.push(block);
                     }
                     Ok((held, blocks))
                 })
@@ -243,6 +277,80 @@ fn spread(extent: Extent, budget: u64) -> Vec<Band> {
     planes.into_values().map(|blocks| Band { blocks }).collect()
 }
 
+type PlannedRead = ([Range<u32>; 3], Vec<usize>);
+
+fn plan_reads(blocks: &[[Range<u32>; 3]], budget: u64) -> Vec<PlannedRead> {
+    let mut rects = blocks
+        .iter()
+        .enumerate()
+        .map(|(index, block)| (block.clone(), vec![index]))
+        .collect::<Vec<_>>();
+    loop {
+        let mut merged = false;
+        for axis in [0usize, 1] {
+            rects = merge_axis(rects, axis, budget, &mut merged);
+        }
+        if !merged {
+            break;
+        }
+    }
+    rects.sort_by_key(|(_, members)| members[0]);
+    rects
+}
+
+fn volume(range: &[Range<u32>; 3]) -> u64 {
+    range
+        .iter()
+        .map(|value| u64::from(value.end - value.start))
+        .product()
+}
+
+fn merge_axis(
+    rects: Vec<PlannedRead>,
+    axis: usize,
+    budget: u64,
+    merged: &mut bool,
+) -> Vec<PlannedRead> {
+    let other = [0, 1, 2]
+        .into_iter()
+        .filter(|value| *value != axis)
+        .collect::<Vec<_>>();
+    let mut groups: BTreeMap<(u32, u32, u32, u32), Vec<PlannedRead>> = BTreeMap::new();
+    for rect in rects {
+        let first = &rect.0[other[0]];
+        let second = &rect.0[other[1]];
+        let key = (first.start, first.end, second.start, second.end);
+        groups.entry(key).or_default().push(rect);
+    }
+    let mut out: Vec<PlannedRead> = Vec::new();
+    for (_, mut group) in groups {
+        group.sort_by_key(|(range, _)| range[axis].start);
+        let mut current: Option<PlannedRead> = None;
+        for (range, members) in group {
+            let Some((held, mut indices)) = current.take() else {
+                current = Some((range, members));
+                continue;
+            };
+            if range[axis].start == held[axis].end {
+                let mut joined = held.clone();
+                joined[axis].end = range[axis].end;
+                if volume(&joined) <= budget {
+                    indices.extend(members);
+                    current = Some((joined, indices));
+                    *merged = true;
+                    continue;
+                }
+            }
+            out.push((held, indices));
+            current = Some((range, members));
+        }
+        if let Some(rect) = current {
+            out.push(rect);
+        }
+    }
+    out
+}
+
 fn sampled(chunks: u32, count: u32) -> Vec<u32> {
     assert!(
         count >= 1 && count <= chunks,
@@ -284,5 +392,26 @@ mod tests {
         let expected =
             extent.x().div_ceil(BLOCK_SIDE) as usize * extent.y().div_ceil(BLOCK_SIDE) as usize;
         assert_eq!(blocks, expected);
+    }
+
+    #[test]
+    fn contiguous_sampled_blocks_coalesce_into_rectangles() {
+        let mut blocks = Vec::new();
+        for y in 0..2 {
+            for x in 0..3 {
+                blocks.push([
+                    x * BLOCK_SIDE..(x + 1) * BLOCK_SIDE,
+                    y * BLOCK_SIDE..(y + 1) * BLOCK_SIDE,
+                    0..1,
+                ]);
+            }
+        }
+        let block = u64::from(BLOCK_SIDE) * u64::from(BLOCK_SIDE);
+        let whole = plan_reads(&blocks, 6 * block);
+        assert_eq!(whole.len(), 1);
+        assert_eq!(whole[0].0, [0..96, 0..64, 0..1]);
+        assert_eq!(whole[0].1.len(), 6);
+        let partial = plan_reads(&blocks, 3 * block);
+        assert_eq!(partial.len(), 2);
     }
 }

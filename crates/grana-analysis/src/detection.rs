@@ -16,6 +16,46 @@ use crate::local::{BlockLevels, Field};
 
 const BAND: u32 = 32;
 const HISTOGRAM_SAMPLES: usize = 1 << 20;
+const HAZE_RATIO: f32 = 1.9;
+
+fn flatten_haze(
+    image: &mut DetectionImage,
+    intensity: Intensity,
+    workers: usize,
+) -> Option<AutoThreshold> {
+    let dims = image.dims;
+    let plane = image.plane;
+    let total = dims[0] * dims[1] * dims[2];
+    let narrow = dims[0].min(dims[1]);
+    let sigma = (narrow as f32 / 32.0).max(1.0);
+    let radius = (3.0 * sigma).ceil() as usize;
+    if radius * 2 + 1 >= narrow {
+        return None;
+    }
+    let kernel = grana_core::gaussian(sigma, radius);
+    let mut background = image.storage.floats(0, total).to_vec();
+    blur(
+        &mut background,
+        &[kernel.clone(), kernel, vec![1.0]],
+        dims,
+        plane,
+        workers,
+    );
+    image.storage.subtract(&background, total);
+    let mut histogram = Histogram::new(intensity);
+    let stride = (total / HISTOGRAM_SAMPLES).max(1);
+    for value in image.storage.floats(0, total).iter().step_by(stride) {
+        histogram.insert(*value);
+    }
+    let corrected = histogram.otsu().and_then(|otsu| {
+        let base = histogram.background();
+        (otsu > base).then_some(AutoThreshold { base, otsu })
+    });
+    if corrected.is_none() {
+        image.storage.restore(&background, total);
+    }
+    corrected
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldMode {
@@ -237,13 +277,31 @@ impl Plan<'_> {
         let threshold = production.histogram.and_then(|histogram| {
             histogram.otsu().map(|otsu| {
                 let base = histogram.background();
-                if otsu < base {
-                    let min = intensity.min();
-                    let max = intensity.max();
-                    image.invert(min, max);
+                let (low, high) = (intensity.min(), intensity.max());
+                let inverted = otsu < base;
+                let (oriented_otsu, oriented_p90) = if inverted {
+                    (low + high - otsu, low + high - histogram.quantile(0.10))
+                } else {
+                    (otsu, histogram.quantile(0.90))
+                };
+                let hazy = oriented_otsu > 0.0 && oriented_p90 > HAZE_RATIO * oriented_otsu;
+                if hazy {
+                    if inverted {
+                        image.invert(low, high);
+                    }
+                    if let Some(corrected) = flatten_haze(&mut image, intensity, budget.workers()) {
+                        return corrected;
+                    }
+                    if inverted {
+                        image.invert(low, high);
+                        return AutoThreshold { base, otsu };
+                    }
+                }
+                if inverted {
+                    image.invert(low, high);
                     AutoThreshold {
-                        base: min + max - base,
-                        otsu: min + max - otsu,
+                        base: low + high - base,
+                        otsu: low + high - otsu,
                     }
                 } else {
                     AutoThreshold { base, otsu }

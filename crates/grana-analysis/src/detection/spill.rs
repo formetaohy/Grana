@@ -26,15 +26,35 @@ impl Storage {
 
     pub(super) fn invert(&mut self, min: f32, max: f32, count: usize) {
         let flip = |value: &mut f32| *value = min + max - *value;
+        self.map_in_place(count, flip);
+    }
+
+    pub(super) fn subtract(&mut self, background: &[f32], count: usize) {
+        let mut index = 0usize;
+        self.map_in_place(count, |value| {
+            *value -= background[index];
+            index += 1;
+        });
+    }
+
+    pub(super) fn restore(&mut self, background: &[f32], count: usize) {
+        let mut index = 0usize;
+        self.map_in_place(count, |value| {
+            *value += background[index];
+            index += 1;
+        });
+    }
+
+    fn map_in_place(&mut self, count: usize, map: impl FnMut(&mut f32)) {
         match self {
-            Self::Memory(values) => values[..count].iter_mut().for_each(flip),
+            Self::Memory(values) => values[..count].iter_mut().for_each(map),
             Self::Spill(scratch) => {
                 let bytes = scratch
                     .bytes_mut()
                     .expect("the detection spill holds its bytes");
                 let values: &mut [f32] =
                     bytemuck::cast_slice_mut(&mut bytes[..count * size_of::<f32>()]);
-                values.iter_mut().for_each(flip);
+                values.iter_mut().for_each(map);
             }
         }
     }

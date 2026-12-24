@@ -166,6 +166,7 @@ impl Segmenter {
         let started = Instant::now();
         let normalised = normalize::stack(planes);
         let normalize_ms = millis(started);
+        let two_dimensional = depth == 1;
         let mut labels = vec![0u32; area * depth as usize];
         let mut offset = 0u32;
         for (index, plane) in normalised.iter().enumerate() {
@@ -182,6 +183,14 @@ impl Segmenter {
                 self.settings.density_threshold(),
                 self.settings.flow_threshold(),
             );
+            if two_dimensional {
+                postprocess::clean(
+                    &mut plane_labels,
+                    &prediction.channels[0],
+                    &prediction.channels[1],
+                    &prediction.channels[2],
+                );
+            }
             let label_ms = millis(labels_started);
             let local = plane_labels.iter().copied().max().unwrap_or(0);
             for value in &mut plane_labels {

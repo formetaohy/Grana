@@ -153,6 +153,64 @@ pub(crate) fn labels(
     labels
 }
 
+const CLEAN_AREA_FRACTION: f32 = 0.25;
+const CLEAN_FLOW: f64 = 5.5;
+const CLEAN_LOGIT: f64 = 2.0;
+
+pub(crate) fn clean(labels: &mut [u32], logit: &[f32], flow_x: &[f32], flow_y: &[f32]) {
+    let mut maximum = 0u32;
+    for label in labels.iter() {
+        maximum = maximum.max(*label);
+    }
+    if maximum == 0 {
+        return;
+    }
+    let n = maximum as usize + 1;
+    let mut count = vec![0u32; n];
+    let mut sum_logit = vec![0f64; n];
+    let mut sum_flow = vec![0f64; n];
+    for (index, label) in labels.iter().enumerate() {
+        if *label == 0 {
+            continue;
+        }
+        let l = *label as usize;
+        count[l] += 1;
+        sum_logit[l] += f64::from(logit[index]);
+        sum_flow[l] += f64::from(flow_x[index].abs() + flow_y[index].abs());
+    }
+    let mut areas = (1..n)
+        .filter(|l| count[*l] > 0)
+        .map(|l| count[l])
+        .collect::<Vec<_>>();
+    if areas.is_empty() {
+        return;
+    }
+    areas.sort_unstable();
+    let middle = areas.len() / 2;
+    let median = if areas.len().is_multiple_of(2) {
+        (areas[middle - 1] as f32 + areas[middle] as f32) / 2.0
+    } else {
+        areas[middle] as f32
+    };
+    let minimum = CLEAN_AREA_FRACTION * median;
+    let mut drop = vec![false; n];
+    for l in 1..n {
+        if count[l] == 0 {
+            continue;
+        }
+        let c = f64::from(count[l]);
+        let flow = sum_flow[l] / c;
+        let logit = sum_logit[l] / c;
+        drop[l] = (count[l] as f32) < minimum && (flow < CLEAN_FLOW || logit < CLEAN_LOGIT);
+    }
+    for label in labels.iter_mut() {
+        if *label > 0 && drop[*label as usize] {
+            *label = 0;
+        }
+    }
+    renumber(labels);
+}
+
 fn remove_bad_flow_masks(
     labels: &mut [u32],
     width: usize,
