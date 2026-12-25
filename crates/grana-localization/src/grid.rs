@@ -92,6 +92,38 @@ impl Grid {
         }
     }
 
+    pub(super) fn splat(&mut self, point: [f32; 2], weight: f32) {
+        assert!(
+            self.chroma.is_none(),
+            "a splatted localization field carries no tint"
+        );
+        let column = (point[0] - self.origin[0]) / self.pixel;
+        let row = (point[1] - self.origin[1]) / self.pixel;
+        let width = self.size[0] as usize;
+        let height = self.size[1] as usize;
+        if !(column >= 0.0 && row >= 0.0 && column < width as f32 && row < height as f32) {
+            return;
+        }
+        let left = column.floor();
+        let top = row.floor();
+        let fraction_x = column - left;
+        let fraction_y = row - top;
+        let left = left as usize;
+        let top = top as usize;
+        let base = left + width * top;
+        self.values[base] += weight * (1.0 - fraction_x) * (1.0 - fraction_y);
+        if left + 1 < width {
+            self.values[base + 1] += weight * fraction_x * (1.0 - fraction_y);
+        }
+        if top + 1 < height {
+            let below = base + width;
+            self.values[below] += weight * (1.0 - fraction_x) * fraction_y;
+            if left + 1 < width {
+                self.values[below + 1] += weight * fraction_x * fraction_y;
+            }
+        }
+    }
+
     pub(super) fn blur(&mut self, sigma: f32) {
         if !(sigma.is_finite() && sigma > 0.0) {
             return;

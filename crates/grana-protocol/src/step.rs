@@ -11,6 +11,11 @@ pub enum Step {
         reference: u32,
         warps: Vec<Warp>,
     },
+    AutoDrift {
+        channel: usize,
+        reference: u32,
+        localization: Option<ObjectSetId>,
+    },
     Register {
         reference: usize,
         warps: Vec<Warp>,
@@ -82,7 +87,7 @@ pub enum Step {
 impl Step {
     pub fn installs(&self) -> Option<ObjectSetId> {
         match self {
-            Self::Drift { .. } | Self::Register { .. } => None,
+            Self::Drift { .. } | Self::AutoDrift { .. } | Self::Register { .. } => None,
             Self::Detect { set, .. }
             | Self::Import { set }
             | Self::Filter { set, .. }
@@ -103,6 +108,7 @@ impl Step {
     pub fn kind_name(&self) -> &'static str {
         match self {
             Self::Drift { .. } => "drift",
+            Self::AutoDrift { .. } => "align",
             Self::Register { .. } => "register",
             Self::Detect { .. } => "detect",
             Self::Import { .. } => "import",
@@ -129,7 +135,11 @@ impl Step {
             }
         };
         match self {
-            Self::Drift { .. } | Self::Register { .. } | Self::Coloc { .. } | Self::Present => {}
+            Self::Drift { .. }
+            | Self::AutoDrift { .. }
+            | Self::Register { .. }
+            | Self::Coloc { .. }
+            | Self::Present => {}
             Self::Detect { set, mask, .. } => {
                 push(*set);
                 if let Some(mask) = mask {

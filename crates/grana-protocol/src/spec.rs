@@ -2386,6 +2386,7 @@ pub struct DriftSpec {
     pub(crate) reference: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) lattice: Option<LatticeSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) warps: Vec<WarpSpec>,
 }
 
@@ -2406,11 +2407,18 @@ impl DriftSpec {
         &self.warps
     }
 
+    pub fn automatic(&self) -> bool {
+        self.warps.is_empty()
+    }
+
     pub fn checked(&self) -> Result<(), ProtocolError> {
-        if self.warps.is_empty() {
-            return Err(ProtocolError::Invalid(
-                "the drift correction carries no frame warps".to_string(),
-            ));
+        if self.automatic() {
+            if self.lattice.is_some() {
+                return Err(ProtocolError::Invalid(
+                    "an automatic drift correction carries no displacement lattice".to_string(),
+                ));
+            }
+            return Ok(());
         }
         if self.reference as usize >= self.warps.len() {
             return Err(ProtocolError::Invalid(format!(
@@ -2492,6 +2500,9 @@ impl DriftSpec {
 
     pub fn built(&self) -> Result<Vec<Warp>, grana_base::fault::Fault> {
         let mut warps = Vec::with_capacity(self.warps.len());
+        if self.automatic() {
+            return Ok(warps);
+        }
         for (index, warp) in self.warps.iter().enumerate() {
             warps.push(match warp {
                 WarpSpec::Shift { offset } => Warp::shift(*offset),

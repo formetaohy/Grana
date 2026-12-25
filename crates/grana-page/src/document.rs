@@ -206,50 +206,177 @@ pub fn canvas(size: [u32; 2], marks: &[Mark]) -> Result<grana_graphics::vector::
 }
 
 pub fn push(page: &mut grana_graphics::vector::Page, marks: &[Mark]) -> Result<(), Fault> {
-    for mark in marks {
-        match *mark {
-            Mark::Rect {
-                rect,
-                corners,
-                color,
-                clip,
-            } => {
-                let shape = Shape::new(
-                    grana_graphics::vector::rounded_rect(to_rect(rect), to_radii(corners, rect)),
-                    Paint::Fill(to_rgba(color)),
-                )
-                .clipped(to_clip(clip));
+    let mut index = 0usize;
+    while index < marks.len() {
+        match &marks[index] {
+            Mark::Triangle { color, clip, .. } => {
+                let mut contours = Vec::new();
+                let mut next = index;
+                while let Some(Mark::Triangle {
+                    corners,
+                    color: other,
+                    clip: other_clip,
+                }) = marks.get(next)
+                {
+                    if other != color || other_clip != clip {
+                        break;
+                    }
+                    contours.push(triangle(corners));
+                    next += 1;
+                }
+                let shape =
+                    Shape::new(contours, Paint::Fill(to_rgba(*color))).clipped(to_clip(*clip));
                 page.push(shape);
+                index = next;
             }
-            Mark::Gradient {
-                rect,
-                corners,
-                top,
-                bottom,
-                clip,
-            } => {
-                let shape = Shape::new(
-                    grana_graphics::vector::rounded_rect(to_rect(rect), to_radii(corners, rect)),
-                    Paint::Gradient(to_rgba(top), to_rgba(bottom)),
-                )
-                .clipped(to_clip(clip));
-                page.push(shape);
-            }
-            Mark::Border {
-                rect,
-                corners,
+            Mark::Segment {
+                from,
+                to,
                 width,
-                color,
+                start,
+                end,
                 clip,
-            } => {
-                let inset = 0.5 * width;
-                let inner = rect.shrink(inset);
-                let mut radii = to_radii(corners, rect);
-                for value in &mut radii {
-                    *value = (*value - inset).max(0.0);
+            } if start == end => {
+                let mut contours = Vec::new();
+                let mut current: Option<Contour> = None;
+                let mut next = index;
+                while let Some(Mark::Segment {
+                    from: other_from,
+                    to: other_to,
+                    width: other_width,
+                    start: other_start,
+                    end: other_end,
+                    clip: other_clip,
+                }) = marks.get(next)
+                {
+                    if other_width != width
+                        || other_start != start
+                        || other_end != end
+                        || other_clip != clip
+                    {
+                        break;
+                    }
+                    if other_from != other_to {
+                        if current
+                            .as_ref()
+                            .is_some_and(|contour| contour.end() == *other_from)
+                        {
+                            current
+                                .as_mut()
+                                .expect("a continuing contour exists")
+                                .push(Curve::Line(*other_to));
+                        } else {
+                            if let Some(contour) = current.take() {
+                                contours.push(contour);
+                            }
+                            let mut contour = Contour::new(*other_from);
+                            contour.push(Curve::Line(*other_to));
+                            current = Some(contour);
+                        }
+                    }
+                    next += 1;
+                }
+                if let Some(contour) = current {
+                    contours.push(contour);
                 }
                 let shape = Shape::new(
-                    grana_graphics::vector::rounded_rect(to_rect(inner), radii),
+                    contours,
+                    Paint::Stroke {
+                        width: *width,
+                        color: to_rgba(*start),
+                        cap: grana_graphics::vector::Cap::Round,
+                    },
+                )
+                .clipped(to_clip(*clip));
+                page.push(shape);
+                index = next;
+            }
+            mark => {
+                push_one(page, mark)?;
+                index += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn push_one(page: &mut grana_graphics::vector::Page, mark: &Mark) -> Result<(), Fault> {
+    match *mark {
+        Mark::Rect {
+            rect,
+            corners,
+            color,
+            clip,
+        } => {
+            let shape = Shape::new(
+                grana_graphics::vector::rounded_rect(to_rect(rect), to_radii(corners, rect)),
+                Paint::Fill(to_rgba(color)),
+            )
+            .clipped(to_clip(clip));
+            page.push(shape);
+        }
+        Mark::Gradient {
+            rect,
+            corners,
+            top,
+            bottom,
+            clip,
+        } => {
+            let shape = Shape::new(
+                grana_graphics::vector::rounded_rect(to_rect(rect), to_radii(corners, rect)),
+                Paint::Gradient(to_rgba(top), to_rgba(bottom)),
+            )
+            .clipped(to_clip(clip));
+            page.push(shape);
+        }
+        Mark::Border {
+            rect,
+            corners,
+            width,
+            color,
+            clip,
+        } => {
+            let inset = 0.5 * width;
+            let inner = rect.shrink(inset);
+            let mut radii = to_radii(corners, rect);
+            for value in &mut radii {
+                *value = (*value - inset).max(0.0);
+            }
+            let shape = Shape::new(
+                grana_graphics::vector::rounded_rect(to_rect(inner), radii),
+                Paint::Stroke {
+                    width,
+                    color: to_rgba(color),
+                    cap: grana_graphics::vector::Cap::Round,
+                },
+            )
+            .clipped(to_clip(clip));
+            page.push(shape);
+        }
+        Mark::Triangle {
+            corners,
+            color,
+            clip,
+        } => {
+            let shape = Shape::new(vec![triangle(&corners)], Paint::Fill(to_rgba(color)))
+                .clipped(to_clip(clip));
+            page.push(shape);
+        }
+        Mark::Segment {
+            from,
+            to,
+            width,
+            start,
+            end,
+            clip,
+        } => {
+            let pieces = if start == end { 1 } else { 8 };
+            for index in 0..pieces {
+                let begin = interpolate(from, to, index as f32 / pieces as f32);
+                let finish = interpolate(from, to, (index + 1) as f32 / pieces as f32);
+                let color = start.lerp(end, (index as f32 + 0.5) / pieces as f32);
+                let shape = Shape::new(
+                    grana_graphics::vector::segment(begin, finish),
                     Paint::Stroke {
                         width,
                         color: to_rgba(color),
@@ -259,72 +386,38 @@ pub fn push(page: &mut grana_graphics::vector::Page, marks: &[Mark]) -> Result<(
                 .clipped(to_clip(clip));
                 page.push(shape);
             }
-            Mark::Triangle {
-                corners,
-                color,
-                clip,
-            } => {
-                let shape = Shape::new(vec![triangle(&corners)], Paint::Fill(to_rgba(color)))
-                    .clipped(to_clip(clip));
-                page.push(shape);
-            }
-            Mark::Segment {
-                from,
-                to,
-                width,
-                start,
-                end,
-                clip,
-            } => {
-                let pieces = if start == end { 1 } else { 8 };
-                for index in 0..pieces {
-                    let begin = interpolate(from, to, index as f32 / pieces as f32);
-                    let finish = interpolate(from, to, (index + 1) as f32 / pieces as f32);
-                    let color = start.lerp(end, (index as f32 + 0.5) / pieces as f32);
-                    let shape = Shape::new(
-                        grana_graphics::vector::segment(begin, finish),
-                        Paint::Stroke {
-                            width,
-                            color: to_rgba(color),
-                            cap: grana_graphics::vector::Cap::Round,
-                        },
-                    )
-                    .clipped(to_clip(clip));
-                    page.push(shape);
-                }
-            }
-            Mark::Arc {
-                center,
-                radius,
-                width,
-                start,
-                sweep,
-                color,
-                clip,
-            } => {
-                let shape = Shape::new(
-                    grana_graphics::vector::arc(center, radius, start, sweep),
-                    Paint::Stroke {
-                        width,
-                        color: to_rgba(color),
-                        cap: grana_graphics::vector::Cap::Butt,
-                    },
-                )
-                .clipped(to_clip(clip));
-                page.push(shape);
-            }
-            Mark::Outline {
-                ref contours,
-                color,
-                clip,
-            } => {
-                let shape = Shape::new(contours.clone(), Paint::Fill(to_rgba(color)))
-                    .clipped(to_clip(clip));
-                page.push(shape);
-            }
-            Mark::Bitmap { .. } => {
-                return Err(Fault::VectorRaster);
-            }
+        }
+        Mark::Arc {
+            center,
+            radius,
+            width,
+            start,
+            sweep,
+            color,
+            clip,
+        } => {
+            let shape = Shape::new(
+                grana_graphics::vector::arc(center, radius, start, sweep),
+                Paint::Stroke {
+                    width,
+                    color: to_rgba(color),
+                    cap: grana_graphics::vector::Cap::Butt,
+                },
+            )
+            .clipped(to_clip(clip));
+            page.push(shape);
+        }
+        Mark::Outline {
+            ref contours,
+            color,
+            clip,
+        } => {
+            let shape =
+                Shape::new(contours.clone(), Paint::Fill(to_rgba(color))).clipped(to_clip(clip));
+            page.push(shape);
+        }
+        Mark::Bitmap { .. } => {
+            return Err(Fault::VectorRaster);
         }
     }
     Ok(())

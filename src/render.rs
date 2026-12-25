@@ -389,7 +389,7 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
         let set = scene
             .objects
             .iter()
-            .find(|set| set.name() == name)
+            .find(|set| set.name() == name || set.key().as_str() == name)
             .ok_or_else(|| Fault::NoObjectSetNamed {
                 path: request.input.clone(),
                 set: name.clone(),

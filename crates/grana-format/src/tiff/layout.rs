@@ -34,16 +34,30 @@ pub(crate) enum Layout {
     },
 }
 
+pub(crate) struct Spec {
+    pub width: u32,
+    pub height: u32,
+    pub samples: u32,
+    pub planar: bool,
+    pub bits: u16,
+    pub uncompressed: bool,
+}
+
 impl Layout {
     pub(crate) fn new(
         directory: &Directory,
         store: &Store,
-        width: u32,
-        height: u32,
-        samples: u32,
-        planar: bool,
+        spec: Spec,
         path: &Path,
     ) -> Result<Self, Error> {
+        let Spec {
+            width,
+            height,
+            samples,
+            planar,
+            bits,
+            uncompressed,
+        } = spec;
         let tile_width = directory.integer(store, TAG_TILE_WIDTH, path)?;
         let tile_length = directory.integer(store, TAG_TILE_LENGTH, path)?;
         if tile_width.is_some() || tile_length.is_some() {
@@ -87,7 +101,21 @@ impl Layout {
             .unwrap_or(height);
         let per_plane = height.div_ceil(rows) as usize;
         let offsets = directory.integers(store, TAG_STRIP_OFFSETS, path)?;
-        let counts = directory.integers(store, TAG_STRIP_BYTE_COUNTS, path)?;
+        let mut counts = directory.integers(store, TAG_STRIP_BYTE_COUNTS, path)?;
+        let partial = height % rows;
+        if uncompressed && partial != 0 && per_plane > 0 {
+            let strip_samples = if planar { 1 } else { u64::from(samples) };
+            let row_bytes = u64::from(width)
+                .saturating_mul(strip_samples)
+                .saturating_mul(u64::from(bits))
+                .div_ceil(8);
+            let needed = row_bytes.saturating_mul(u64::from(partial));
+            let mut index = per_plane - 1;
+            while index < counts.len() {
+                counts[index] = counts[index].min(needed);
+                index += per_plane;
+            }
+        }
         check(
             path,
             "strip",

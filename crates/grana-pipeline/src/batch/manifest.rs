@@ -6,7 +6,7 @@ use grana_base::exec::Cancel;
 use grana_base::fault::Fault;
 use grana_core::Fingerprint;
 use grana_protocol::ProtocolDigest;
-use grana_report::{ComparisonReport, Quality, comparison_of};
+use grana_report::Quality;
 
 use super::discover::{DatasetEntry, WellKey};
 use super::resume;
@@ -95,14 +95,6 @@ impl Run {
 
     pub fn plate_report(&self) -> &super::PlateReportOptions {
         &self.plate_report
-    }
-
-    pub fn comparison(&self) -> ComparisonReport {
-        comparison_of(
-            self.datasets
-                .iter()
-                .flat_map(|dataset| dataset.quality.iter()),
-        )
     }
 }
 
@@ -256,7 +248,16 @@ pub(super) fn write(
                     protocol: digests.effective[index],
                     voxel: row.and_then(|row| row.voxel),
                     calibration: row.and_then(|row| row.calibration.clone()),
-                    quality: row.map_or_else(Vec::new, |row| row.quality.clone()),
+                    quality: row.map_or_else(Vec::new, |row| {
+                        row.quality
+                            .iter()
+                            .map(|quality| {
+                                let mut held = quality.clone();
+                                held.frames.clear();
+                                held
+                            })
+                            .collect()
+                    }),
                 }
             })
             .collect(),

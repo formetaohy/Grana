@@ -568,6 +568,8 @@ impl Decode for Source {
                     .map_err(|_| "the project names an impossible series")?,
                 group: Option::<String>::decode(reader)?,
                 selection: Vec::<String>::decode(reader)?,
+                spacing: decode_spacing(reader)?,
+                time_pages: reader.bool()?,
             }),
             2 => Ok(Self::Remote {
                 name: reader.string()?,
@@ -576,10 +578,25 @@ impl Decode for Source {
                     .map_err(|_| "the project names an impossible series")?,
                 group: Option::<String>::decode(reader)?,
                 selection: Vec::<String>::decode(reader)?,
+                spacing: decode_spacing(reader)?,
             }),
             _ => Err("the project names an unknown dataset source"),
         }
     }
+}
+
+fn decode_spacing(reader: &mut Reader<'_>) -> Result<Option<[f32; 3]>, &'static str> {
+    if !reader.bool()? {
+        return Ok(None);
+    }
+    let mut spacing = [0.0f32; 3];
+    for value in &mut spacing {
+        *value = positive(reader.f32()?)?;
+        if !Spacing::EDITABLE.contains(value) {
+            return Err(FAULT_VALUE);
+        }
+    }
+    Ok(Some(spacing))
 }
 
 impl Decode for ViewState {

@@ -320,6 +320,33 @@ impl<'a> Painter<'a> {
         });
     }
 
+    pub fn ribbon(&mut self, lower: &[Vec2], upper: &[Vec2], color: Color) {
+        assert_eq!(
+            lower.len(),
+            upper.len(),
+            "a ribbon pairs every lower and upper edge"
+        );
+        if lower.len() < 2 || color.alpha <= 0.0 {
+            return;
+        }
+        for index in 0..lower.len() - 1 {
+            self.draw_triangle(lower[index], upper[index], upper[index + 1], color, true);
+            self.draw_triangle(
+                lower[index],
+                upper[index + 1],
+                lower[index + 1],
+                color,
+                true,
+            );
+        }
+        if self.marks.is_some() {
+            let mut points = Vec::with_capacity(lower.len() * 2);
+            points.extend_from_slice(upper);
+            points.extend(lower.iter().rev().copied());
+            self.contour(&points, color);
+        }
+    }
+
     pub fn fill(&mut self, hub: Vec2, points: &[Vec2], color: Color) {
         if points.len() < 3 || color.alpha <= 0.0 {
             return;

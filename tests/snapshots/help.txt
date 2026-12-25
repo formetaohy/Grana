@@ -93,7 +93,7 @@ Options:
 Examples:
   grana query results/ --tables
   grana query results/ --table summary --where objects>10 --columns dataset,objects --limit 5
-  grana query results/ --table spots --csv spots.csv
+  grana query results/ --table molecules-objects --csv molecules.csv
 === grana render --help ===
 Render a dataset or project to an image, figure, movie or frame sequence
 
@@ -250,7 +250,7 @@ Usage: grana protocol <COMMAND>
 
 Commands:
   init     Write a starter protocol from a dataset and a preset
-  capture  Capture a protocol from a project or dataset
+  capture  Capture a protocol from a grana project
   schema   Print the protocol json schema or one named definition
   diff     Show the differences between two protocols
   sweep    Write protocol variants sweeping one parameter
@@ -497,12 +497,12 @@ Examples:
   grana protocol init data.ome.zarr --preset spots --output protocol.toml
   grana protocol init data.ome.zarr --preset colocalization --channel 0 --secondary 1
 === grana protocol capture --help ===
-Capture a protocol from a project or dataset
+Capture a protocol from a grana project
 
 Usage: grana protocol capture [OPTIONS] <INPUT>
 
 Arguments:
-  <INPUT>  Project file, dataset path or remote url
+  <INPUT>  Grana project file or .granashare package
 
 Options:
       --output <OUTPUT>  Destination protocol file; stdout when omitted
@@ -557,7 +557,7 @@ Options:
   -h, --help                   Print help
 
 Example:
-  grana protocol sweep protocol.toml --step set:spots --parameter threshold --values 0.1,0.2
+  grana protocol sweep protocol.toml --step set:surfaces --parameter threshold --values 0.1,0.2
   --output variants/
 === grana cache clear --help ===
 Delete derived pyramid and surface caches

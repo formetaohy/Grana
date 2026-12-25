@@ -656,7 +656,20 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel) {
         && manifest::verified(&plan.output, &run, &cancel)
     {
         let _ = evidence;
-        let _ = events.send(Event::Comparison(run.comparison()));
+        let qualities = run
+            .datasets()
+            .iter()
+            .flat_map(|dataset| {
+                let folder = plan.output.join(dataset.folder());
+                match DatasetResult::read(&folder) {
+                    Ok(Some(result)) => result.quality().to_vec(),
+                    _ => dataset.quality().to_vec(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let _ = events.send(Event::Comparison(grana_report::comparison_of(
+            qualities.iter(),
+        )));
         let _ = events.send(Event::Done {
             cancelled: cancel.cancelled(),
         });

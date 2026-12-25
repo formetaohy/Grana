@@ -253,7 +253,7 @@ impl PageLayout {
                 .unwrap_or(u64::from(height))
                 .min(u64::from(height)) as u32;
             let offsets = ifd.uints(tags::STRIP_OFFSETS).unwrap_or_default();
-            let byte_counts = ifd.uints(tags::STRIP_BYTE_COUNTS).unwrap_or_default();
+            let mut byte_counts = ifd.uints(tags::STRIP_BYTE_COUNTS).unwrap_or_default();
             let single = offsets.len() == 1 && byte_counts.len() == 1;
             let whole = u64::from(width)
                 .checked_mul(u64::from(height))
@@ -268,6 +268,24 @@ impl PageLayout {
                 }
                 _ => declared,
             };
+            let partial = height % rps;
+            if ifd.uint(tags::COMPRESSION).unwrap_or(1) == 1 && partial != 0 {
+                let planar = ifd.uint(tags::PLANAR_CONFIGURATION).unwrap_or(1);
+                let strip_samples = if planar == 2 { 1 } else { u64::from(spp) };
+                let row_bytes = u64::from(width)
+                    .saturating_mul(strip_samples)
+                    .saturating_mul(u64::from(bits_per_sample))
+                    .div_ceil(8);
+                let needed = row_bytes.saturating_mul(u64::from(partial));
+                let per_plane = usize::try_from(height.div_ceil(rps))
+                    .unwrap_or(usize::MAX)
+                    .max(1);
+                let mut index = per_plane - 1;
+                while index < byte_counts.len() {
+                    byte_counts[index] = byte_counts[index].min(needed);
+                    index = index.saturating_add(per_plane);
+                }
+            }
             (width, rps, offsets, byte_counts)
         };
         Ok(PageLayout {

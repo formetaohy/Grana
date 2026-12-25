@@ -466,48 +466,27 @@ pub fn paint(
         .bands
         .iter()
         .map(|band| {
-            band.points
+            let lower = band
+                .points
                 .iter()
-                .map(|point| {
-                    (
-                        chart.x.x(frame, point.x),
-                        chart.y.y(frame, point.lower),
-                        chart.y.y(frame, point.upper),
-                    )
-                })
-                .collect::<Vec<_>>()
+                .map(|point| Vec2::new(chart.x.x(frame, point.x), chart.y.y(frame, point.lower)))
+                .collect::<Vec<_>>();
+            let upper = band
+                .points
+                .iter()
+                .map(|point| Vec2::new(chart.x.x(frame, point.x), chart.y.y(frame, point.upper)))
+                .collect::<Vec<_>>();
+            (lower, upper)
         })
         .collect::<Vec<_>>();
-    for points in &projected_bands {
-        for pair in points.windows(2) {
-            let band = neutral.with_alpha(0.11);
-            painter.triangle(
-                Vec2::new(pair[0].0, pair[0].1),
-                Vec2::new(pair[1].0, pair[1].1),
-                Vec2::new(pair[1].0, pair[1].2),
-                band,
-            );
-            painter.triangle(
-                Vec2::new(pair[0].0, pair[0].1),
-                Vec2::new(pair[0].0, pair[0].2),
-                Vec2::new(pair[1].0, pair[1].2),
-                band,
-            );
-        }
+    for (lower, upper) in &projected_bands {
+        painter.ribbon(lower, upper, neutral.with_alpha(0.11));
         let edge = neutral.with_alpha(0.34);
-        for pair in points.windows(2) {
-            painter.segment(
-                Vec2::new(pair[0].0, pair[0].1),
-                Vec2::new(pair[1].0, pair[1].1),
-                0.6,
-                edge,
-            );
-            painter.segment(
-                Vec2::new(pair[0].0, pair[0].2),
-                Vec2::new(pair[1].0, pair[1].2),
-                0.6,
-                edge,
-            );
+        for pair in lower.windows(2) {
+            painter.segment(pair[0], pair[1], 0.6, edge);
+        }
+        for pair in upper.windows(2) {
+            painter.segment(pair[0], pair[1], 0.6, edge);
         }
     }
     let single = chart.curves.len() == 1;
@@ -545,21 +524,15 @@ pub fn paint(
         })
         .collect::<Vec<_>>();
     for (color, points, _) in &projected {
-        for pair in points.windows(2) {
-            let band = color.with_alpha(0.13);
-            painter.triangle(
-                Vec2::new(pair[0].0, pair[0].2),
-                Vec2::new(pair[1].0, pair[1].2),
-                Vec2::new(pair[1].0, pair[1].3),
-                band,
-            );
-            painter.triangle(
-                Vec2::new(pair[0].0, pair[0].2),
-                Vec2::new(pair[1].0, pair[1].3),
-                Vec2::new(pair[0].0, pair[0].3),
-                band,
-            );
-        }
+        let lower = points
+            .iter()
+            .map(|point| Vec2::new(point.0, point.2))
+            .collect::<Vec<_>>();
+        let upper = points
+            .iter()
+            .map(|point| Vec2::new(point.0, point.3))
+            .collect::<Vec<_>>();
+        painter.ribbon(&lower, &upper, color.with_alpha(0.13));
     }
     for (color, _, members) in &projected {
         let faint = color.with_alpha(0.20);

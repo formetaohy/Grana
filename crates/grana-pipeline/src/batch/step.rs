@@ -191,7 +191,9 @@ pub(super) fn capture(
             let step = replay.step_at(index);
             let mut snapshot = true;
             match step {
-                Step::Drift { .. } => patch.drifts = Some(scene.drifts().clone()),
+                Step::Drift { .. } | Step::AutoDrift { .. } => {
+                    patch.drifts = Some(scene.drifts().clone())
+                }
                 Step::Register { .. } => patch.registration = Some(scene.registration().clone()),
                 Step::Detect { .. } => {
                     patch.coloc = Some(scene.coloc.state());

@@ -248,7 +248,12 @@ fn sampled_channels(task: &Task<'_>) -> Option<Vec<String>> {
     }
 }
 
-fn project_source(dataset: &DatasetEntry, scene: &Scene) -> ProjectSource {
+fn project_source(
+    dataset: &DatasetEntry,
+    scene: &Scene,
+    spacing: Option<[f32; 3]>,
+    time_pages: bool,
+) -> ProjectSource {
     let project_name = scene.dataset.name().to_string();
     match dataset.image_path().to_str() {
         Some(location) if grana_image::is_remote(location) => ProjectSource::Remote {
@@ -257,6 +262,7 @@ fn project_source(dataset: &DatasetEntry, scene: &Scene) -> ProjectSource {
             series: dataset.image_scene(),
             group: dataset.image_group().map(str::to_string),
             selection: dataset.selection().paths(),
+            spacing,
         },
         _ => ProjectSource::File {
             name: project_name,
@@ -264,6 +270,8 @@ fn project_source(dataset: &DatasetEntry, scene: &Scene) -> ProjectSource {
             series: dataset.image_scene(),
             group: dataset.image_group().map(str::to_string),
             selection: dataset.selection().paths(),
+            spacing,
+            time_pages,
         },
     }
 }
@@ -521,8 +529,8 @@ fn run_segment(
                     }
                     RunEvent::Done => {}
                     other => match work.apply(&mut scene, other) {
-                        Ok(applied) => {
-                            if let Applied::Report { set, report, .. } = applied {
+                        Ok(applied) => match applied {
+                            Applied::Report { set, report, .. } => {
                                 let layer = report.stack().count() as u32 / 2;
                                 localization_records.push(LocalizationRecord::new(
                                     set.raw(),
@@ -530,7 +538,27 @@ fn run_segment(
                                     *report,
                                 ));
                             }
-                        }
+                            Applied::Drift { drift, .. } => {
+                                if let Err(fault) = scene.set_drift(drift)
+                                    && failure.is_none()
+                                {
+                                    failure = Some(fault);
+                                }
+                            }
+                            Applied::Registration { registration, .. } => {
+                                if let Err(fault) = scene.set_registration(registration)
+                                    && failure.is_none()
+                                {
+                                    failure = Some(fault);
+                                }
+                            }
+                            Applied::None
+                            | Applied::Progress { .. }
+                            | Applied::Stale
+                            | Applied::Clusters { .. }
+                            | Applied::Label { .. }
+                            | Applied::Calibration { .. } => {}
+                        },
                         Err(fault) => {
                             if failure.is_none() {
                                 failure = Some(fault);
@@ -581,7 +609,13 @@ fn run_segment(
     let project = Project::capture(
         &scene,
         &measure,
-        project_source(dataset, &scene),
+        project_source(
+            dataset,
+            &scene,
+            task.spacing
+                .map(|values| [values.x(), values.y(), values.z()]),
+            task.time_pages,
+        ),
         view_state(None, None, &scene)?,
         Vec::new(),
         Vec::new(),
@@ -1276,7 +1310,13 @@ fn export_stage(
         let project = Project::capture(
             scene,
             measure,
-            project_source(dataset, scene),
+            project_source(
+                dataset,
+                scene,
+                task.spacing
+                    .map(|values| [values.x(), values.y(), values.z()]),
+                task.time_pages,
+            ),
             main_view,
             views,
             Vec::new(),

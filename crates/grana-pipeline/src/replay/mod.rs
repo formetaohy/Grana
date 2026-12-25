@@ -5,8 +5,7 @@ use grana_analysis::localization::LocalizationReport;
 use grana_base::fault::Fault;
 use grana_measure::{ColocPair, ColocSettings};
 use grana_optics::MeasuredPsf;
-use grana_protocol::ColocThresholdSpec;
-use grana_protocol::{Protocol, Step};
+use grana_protocol::{ColocThresholdSpec, Protocol, SourceSpec, Step};
 use grana_scene::{Drift, Job, ObjectSetId, Registration, Revision, Scene};
 use grana_store::SpillStore;
 
@@ -127,6 +126,7 @@ enum Phase {
 
 pub struct Replay {
     sets: Vec<ObjectSetId>,
+    tracking: Vec<ObjectSetId>,
     pairs: Vec<ColocPair>,
     thresholds: Vec<ColocThresholdSpec>,
     steps: Vec<Step>,
@@ -183,8 +183,22 @@ impl Replay {
             !sets.is_empty(),
             "a protocol detects at least one object set"
         );
+        let tracking = protocol
+            .sets()
+            .iter()
+            .zip(&sets)
+            .filter(|(spec, _)| {
+                spec.track().is_some()
+                    || !matches!(
+                        spec.source(),
+                        SourceSpec::Localizations { .. } | SourceSpec::FrameLocalizations { .. }
+                    )
+            })
+            .map(|(_, set)| *set)
+            .collect();
         Ok(Self {
             sets,
+            tracking,
             pairs,
             thresholds,
             steps,
@@ -300,6 +314,7 @@ impl Replay {
             Step::Labels { set } => Some(Job::Label(*set)),
             Step::Edit { set, .. } => Some(Job::Edit(*set)),
             Step::Drift { .. }
+            | Step::AutoDrift { .. }
             | Step::Register { .. }
             | Step::Filter { .. }
             | Step::Boolean { .. }
@@ -327,7 +342,9 @@ impl Replay {
         loop {
             match self.phase {
                 Phase::Track(set) => {
-                    if let Some(work) = plan::track(scene, set)? {
+                    if self.tracking.contains(&set)
+                        && let Some(work) = plan::track(scene, set)?
+                    {
                         self.waiting = true;
                         return Ok(Next::Work(Arc::new(work)));
                     }
@@ -350,6 +367,18 @@ impl Replay {
                     scene.set_drift(Drift::new(channel, reference, warps))?;
                     self.advance();
                     return Ok(Next::Drift);
+                }
+                Step::AutoDrift {
+                    channel,
+                    reference,
+                    localization,
+                } => {
+                    let work = match localization {
+                        Some(set) => plan::localization_drift(scene, set, reference)?,
+                        None => plan::drift(scene, env, channel, reference)?,
+                    };
+                    self.waiting = true;
+                    return Ok(Next::Work(Arc::new(work)));
                 }
                 Step::Register { reference, warps } => {
                     scene.set_registration(Registration::new(reference, warps))?;

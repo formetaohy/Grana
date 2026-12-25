@@ -580,7 +580,11 @@ pub fn drift(
     )))
 }
 
-pub fn localization_drift(scene: &Scene, set: ObjectSetId) -> Result<Work, ReplayError> {
+pub fn localization_drift(
+    scene: &Scene,
+    set: ObjectSetId,
+    reference: u32,
+) -> Result<Work, ReplayError> {
     let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
     if object.kind() != ObjectKind::Spots {
         return Err(ReplayError::notice(
@@ -598,7 +602,9 @@ pub fn localization_drift(scene: &Scene, set: ObjectSetId) -> Result<Work, Repla
     let name = object.name().to_string();
     let channel = object.channel();
     let base = scene.drift(channel).cloned().unwrap_or_default();
-    let reference = base.reference();
+    if !base.is_empty() && base.reference() != reference {
+        return Err(ReplayError::notice(Notice::ProtocolAlignsFrameDatasetDoes));
+    }
     let request = run::LocalizationDriftRequest::new(object.source(), reference, channel, base);
     Ok(Work::Drift(DriftWork::localizations(name, request)))
 }

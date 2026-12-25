@@ -100,6 +100,8 @@ impl Workspace {
                 series,
                 group,
                 selection,
+                spacing,
+                time_pages,
                 ..
             } => {
                 let data = beside_project(path, data);
@@ -108,12 +110,17 @@ impl Workspace {
                 Source::file_series(data, *series)
                     .with_group(group.clone())
                     .with_selection(selection)
+                    .with_spacing(
+                        spacing.map(|values| Spacing::new(values[0], values[1], values[2])),
+                    )
+                    .with_time_pages(*time_pages)
             }
             ProjectSource::Remote {
                 url,
                 series,
                 group,
                 selection,
+                spacing,
                 ..
             } => {
                 if !grana_image::is_remote(url) {
@@ -126,6 +133,9 @@ impl Workspace {
                 Source::remote_series(url.clone(), *series)
                     .with_group(group.clone())
                     .with_selection(selection)
+                    .with_spacing(
+                        spacing.map(|values| Spacing::new(values[0], values[1], values[2])),
+                    )
             }
         };
         let resolved = grana_image::resolve_series(&source)
@@ -381,7 +391,15 @@ impl Workspace {
             None,
         )
         .map_err(|error| Fault::external(error.to_string()))?;
+        let time_pages = matches!(
+            &self.source,
+            Some(ProjectSource::File {
+                time_pages: true,
+                ..
+            })
+        );
         protocol
+            .with_time_pages(time_pages)
             .with_figure(self.figure.clone())
             .map_err(|error| Fault::external(error.to_string()))
     }
@@ -799,7 +817,8 @@ fn project_source(source: &Source, resolved: &Source, scene: &Scene) -> Option<P
             series,
             group,
             selection,
-            ..
+            spacing,
+            time_pages,
         } => {
             let _ = resolved;
             Some(ProjectSource::File {
@@ -808,6 +827,8 @@ fn project_source(source: &Source, resolved: &Source, scene: &Scene) -> Option<P
                 series: *series,
                 group: group.clone(),
                 selection: selection.paths(),
+                spacing: spacing.map(|values| [values.x(), values.y(), values.z()]),
+                time_pages: *time_pages,
             })
         }
         Source::Remote {
@@ -815,13 +836,14 @@ fn project_source(source: &Source, resolved: &Source, scene: &Scene) -> Option<P
             series,
             group,
             selection,
-            ..
+            spacing,
         } => Some(ProjectSource::Remote {
             name,
             url: url.clone(),
             series: *series,
             group: group.clone(),
             selection: selection.paths(),
+            spacing: spacing.map(|values| [values.x(), values.y(), values.z()]),
         }),
     }
 }

@@ -13,6 +13,10 @@ const NOTE_LIMIT: usize = 3;
 
 const MEMBER_LIMIT: usize = 24;
 
+const SERIES_BUCKETS: usize = 960;
+
+const MEMBER_BUCKETS: usize = 960;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Axis {
     #[default]
@@ -117,28 +121,35 @@ pub fn chart(request: Request<'_>) -> Option<Charted> {
             let curves = visible
                 .iter()
                 .map(|row| {
+                    let points = row
+                        .frames
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(time, frames)| {
+                            let frame = frames.get(index).copied().flatten()?;
+                            Some(CurvePoint {
+                                x: time as f32 + 1.0,
+                                value: frame.mean as f32,
+                                lower: frame.lower.unwrap_or(frame.mean) as f32,
+                                upper: frame.upper.unwrap_or(frame.mean) as f32,
+                            })
+                        })
+                        .collect::<Vec<_>>();
                     Curve::new(
                         category_label(row, group_count, set_count),
-                        row.frames
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(time, frames)| {
-                                let frame = frames.get(index).copied().flatten()?;
-                                Some(CurvePoint {
-                                    x: time as f32 + 1.0,
-                                    value: frame.mean as f32,
-                                    lower: frame.lower.unwrap_or(frame.mean) as f32,
-                                    upper: frame.upper.unwrap_or(frame.mean) as f32,
-                                })
-                            })
-                            .collect(),
+                        decimate(&points, SERIES_BUCKETS),
                     )
                     .with_members(members(row, index))
                 })
                 .collect::<Vec<_>>();
             let mut low = f32::INFINITY;
             let mut high = f32::NEG_INFINITY;
-            let mut frames = 2u32;
+            let mut frames = visible
+                .iter()
+                .map(|row| row.frames.len() as u32)
+                .max()
+                .unwrap_or(0)
+                .max(2);
             for curve in &curves {
                 frames = frames.max(
                     curve
@@ -299,7 +310,7 @@ fn members(row: &Comparison, metric: usize) -> Vec<Vec<CurvePoint>> {
         .iter()
         .step_by(stride)
         .map(|sample| {
-            sample
+            let points = sample
                 .frames
                 .iter()
                 .filter_map(|(time, values)| {
@@ -311,10 +322,45 @@ fn members(row: &Comparison, metric: usize) -> Vec<Vec<CurvePoint>> {
                         upper: value.mean as f32,
                     })
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            decimate(&points, MEMBER_BUCKETS)
         })
         .filter(|points| points.len() > 1)
         .collect()
+}
+
+fn decimate(points: &[CurvePoint], buckets: usize) -> Vec<CurvePoint> {
+    if points.len() <= buckets {
+        return points.to_vec();
+    }
+    let mut indices = vec![0, points.len() - 1];
+    for bucket in 0..buckets {
+        let start = bucket * points.len() / buckets;
+        let end = (bucket + 1) * points.len() / buckets;
+        if start >= end {
+            continue;
+        }
+        let mut chosen = [start; 4];
+        for index in start + 1..end {
+            let point = points[index];
+            if point.value < points[chosen[0]].value {
+                chosen[0] = index;
+            }
+            if point.value > points[chosen[1]].value {
+                chosen[1] = index;
+            }
+            if point.lower < points[chosen[2]].lower {
+                chosen[2] = index;
+            }
+            if point.upper > points[chosen[3]].upper {
+                chosen[3] = index;
+            }
+        }
+        indices.extend(chosen);
+    }
+    indices.sort_unstable();
+    indices.dedup();
+    indices.into_iter().map(|index| points[index]).collect()
 }
 
 fn comparison_notes(

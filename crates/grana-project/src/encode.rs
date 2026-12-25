@@ -330,6 +330,8 @@ impl Encode for Source {
                 series,
                 group,
                 selection,
+                spacing,
+                time_pages,
             } => {
                 writer.u8(1);
                 writer.string(name);
@@ -337,6 +339,8 @@ impl Encode for Source {
                 writer.u32(u32::try_from(*series).expect("a series index fits a project"));
                 group.encode(writer);
                 selection.encode(writer);
+                encode_spacing(*spacing, writer);
+                writer.bool(*time_pages);
             }
             Self::Remote {
                 name,
@@ -344,6 +348,7 @@ impl Encode for Source {
                 series,
                 group,
                 selection,
+                spacing,
             } => {
                 writer.u8(2);
                 writer.string(name);
@@ -351,8 +356,21 @@ impl Encode for Source {
                 writer.u32(u32::try_from(*series).expect("a series index fits a project"));
                 group.encode(writer);
                 selection.encode(writer);
+                encode_spacing(*spacing, writer);
             }
         }
+    }
+}
+
+fn encode_spacing(spacing: Option<[f32; 3]>, writer: &mut Encoder<'_>) {
+    match spacing {
+        Some(values) => {
+            writer.bool(true);
+            for value in values {
+                writer.f32(value);
+            }
+        }
+        None => writer.bool(false),
     }
 }
 

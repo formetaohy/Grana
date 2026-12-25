@@ -105,7 +105,7 @@ pub struct Quality {
     pub metrics: Vec<Metric>,
     #[serde(with = "crate::slot")]
     pub values: Vec<Option<Summary>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "crate::frames")]
     pub frames: Vec<QualityFrame>,
 }
 

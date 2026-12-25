@@ -310,7 +310,19 @@ impl Page {
             .bytes(store, TAG_JPEG_TABLES, path)?
             .map(|bytes| crate::tiff::codec::tables(&bytes, path))
             .transpose()?;
-        let layout = Layout::new(directory, store, width, height, samples, planar, path)?;
+        let layout = Layout::new(
+            directory,
+            store,
+            crate::tiff::layout::Spec {
+                width,
+                height,
+                samples,
+                planar,
+                bits: sample_type.bits,
+                uncompressed: compression == Compression::None,
+            },
+            path,
+        )?;
         let tiled = layout.tiled();
         Ok(Self {
             width,

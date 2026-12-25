@@ -46,7 +46,7 @@ pub(crate) enum Command {
     Inspect(InspectArgs),
     #[command(
         about = "Query rows or list tables in a csv, result folder or batch output",
-        after_help = "Examples:\n  grana query results/ --tables\n  grana query results/ --table summary --where objects>10 --columns dataset,objects --limit 5\n  grana query results/ --table spots --csv spots.csv"
+        after_help = "Examples:\n  grana query results/ --tables\n  grana query results/ --table summary --where objects>10 --columns dataset,objects --limit 5\n  grana query results/ --table molecules-objects --csv molecules.csv"
     )]
     Query(QueryArgs),
     #[command(
@@ -457,7 +457,7 @@ pub(crate) enum ProtocolCommand {
     )]
     Init(ProtocolInitArgs),
     #[command(
-        about = "Capture a protocol from a project or dataset",
+        about = "Capture a protocol from a grana project",
         after_help = "Example:\n  grana protocol capture project.grana --output protocol.toml"
     )]
     Capture(ProtocolCaptureArgs),
@@ -473,7 +473,7 @@ pub(crate) enum ProtocolCommand {
     Diff(ProtocolDiffArgs),
     #[command(
         about = "Write protocol variants sweeping one parameter",
-        after_help = "Example:\n  grana protocol sweep protocol.toml --step set:spots --parameter threshold --values 0.1,0.2 --output variants/"
+        after_help = "Example:\n  grana protocol sweep protocol.toml --step set:surfaces --parameter threshold --values 0.1,0.2 --output variants/"
     )]
     Sweep(ProtocolSweepArgs),
 }
@@ -549,7 +549,7 @@ pub(crate) struct ProtocolInitArgs {
 
 #[derive(Args)]
 pub(crate) struct ProtocolCaptureArgs {
-    #[arg(help = "Project file, dataset path or remote url")]
+    #[arg(help = "Grana project file or .granashare package")]
     pub input: String,
     #[arg(long, help = "Destination protocol file; stdout when omitted")]
     pub output: Option<PathBuf>,

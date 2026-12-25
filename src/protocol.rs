@@ -168,6 +168,13 @@ fn capture(arguments: ProtocolCaptureArgs) -> Result<String, Error> {
                 &fault,
             ))
     })?;
+    if workspace.project().is_none() {
+        return Err(Error::failed("protocol capture reads a grana project")
+            .coded(Code::Input)
+            .with_hint(Some(
+                "pass a .grana project or run grana protocol init on a dataset",
+            )));
+    }
     let protocol = workspace
         .capture_current_protocol()
         .map_err(|fault| Error::failed(fault.to_string()).coded(Code::Input))?;

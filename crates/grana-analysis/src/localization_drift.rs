@@ -1,24 +1,16 @@
 use grana_base::fault::Fault;
+use rustfft::num_complex::Complex32 as Complex;
 
-use crate::hash::Map;
+use crate::drift::{Cube, correlation, signed_index};
 
-const SEGMENT_LIMIT: usize = 2048;
-const MINIMUM_SEGMENT_FRAMES: usize = 25;
-const SEARCH_REACH: f32 = 4.0;
-const LATERAL_MINIMUM: f32 = 1.5e-2;
-const LATERAL_MAXIMUM: f32 = 1.5e-1;
-const AXIAL_MINIMUM: f32 = 3.0e-2;
-const AXIAL_MAXIMUM: f32 = 3.0e-1;
-const WIDEN_LIMIT: u32 = 4;
-const ITERATIONS: usize = 8;
-const CONVERGED: f32 = 1.0e-4;
-const STALL: f32 = 1.5;
+const SEGMENT_POINTS: usize = 12_000;
+const SEGMENT_LIMIT: usize = 32;
+const GRID: usize = 256;
+const AXIAL_GRID: usize = 256;
 const MINIMUM_POINTS: usize = 100;
-const MINIMUM_PAIRS: usize = 24;
-const PAIR_SHARE: usize = 100;
 const MINIMUM_SPAN: f32 = 1.0e-3;
-const SAMPLE: usize = 65_536;
-const RESAMPLE: usize = 1 << 20;
+const WEIGHT_FLOOR: f64 = 1.0e-3;
+const PEAK_EPSILON: f32 = 1.0e-12;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LocalizationPoint {
@@ -107,86 +99,179 @@ pub fn localization_drift(
             reference,
         });
     }
-    let total = frames.total()?;
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    let mut total = 0usize;
+    for time in 0..count {
+        let points = frames.points(time as u32)?;
+        total += points.len();
+        for point in &points {
+            let center = point.center();
+            for axis in 0..3 {
+                low[axis] = low[axis].min(center[axis]);
+                high[axis] = high[axis].max(center[axis]);
+            }
+        }
+    }
     if total < MINIMUM_POINTS {
         return Err(Fault::DriftPoints { points: total });
     }
-    let reach = Reach::measure(frames, total)?;
-    let segmentation = Segmentation::new(count, reference);
-    let Some(reference_cloud) = segmentation.centers(frames, segmentation.reference)? else {
+    let layout = Segmentation::new(count, reference, total);
+    let lateral_span = (high[0] - low[0]).max(high[1] - low[1]);
+    let lateral_bin = lateral_span.max(MINIMUM_SPAN) / GRID as f32;
+    let axial_measured = high[2] - low[2] >= MINIMUM_SPAN;
+    let axial_bin = ((high[2] - low[2]) / AXIAL_GRID as f32).max(MINIMUM_SPAN / AXIAL_GRID as f32);
+    let mut segments = (0..layout.len())
+        .map(|_| None::<Segment>)
+        .collect::<Vec<_>>();
+    for time in 0..count {
+        let slot = &mut segments[layout.segment(time)];
+        let points = frames.points(time as u32)?;
+        if points.is_empty() {
+            continue;
+        }
+        let target = slot.get_or_insert_with(|| Segment {
+            center: layout.center(layout.segment(time)),
+            lateral: vec![0.0f32; GRID * GRID],
+            axial: if axial_measured {
+                vec![0.0f32; AXIAL_GRID]
+            } else {
+                Vec::new()
+            },
+        });
+        for point in &points {
+            let center = point.center();
+            let column = (((center[0] - low[0]) / lateral_bin).floor() as isize)
+                .clamp(0, GRID as isize - 1) as usize;
+            let row = (((center[1] - low[1]) / lateral_bin).floor() as isize)
+                .clamp(0, GRID as isize - 1) as usize;
+            target.lateral[column + GRID * row] += 1.0;
+            if axial_measured {
+                let layer = (((center[2] - low[2]) / axial_bin).floor() as isize)
+                    .clamp(0, AXIAL_GRID as isize - 1) as usize;
+                target.axial[layer] += 1.0;
+            }
+        }
+    }
+    if segments[layout.reference].is_none() {
         return Err(Fault::DriftReferenceEmpty);
-    };
-    let cloud = Cloud::new(&reference_cloud, reach);
-    let segments = segmentation.len();
-    let total_steps = 2 * segments + 2;
-    let mut drift = vec![None; segments];
-    drift[segmentation.reference] = Some([0.0; 3]);
-    let mut done = 0usize;
-    for distance in 1..segments {
-        for segment in segmentation.ring(distance) {
-            let Some(points) = segmentation.centers(frames, segment)? else {
-                done += 1;
-                continue;
-            };
-            if points.len() < MINIMUM_PAIRS {
-                done += 1;
-                continue;
-            }
-            let start = extrapolate(&drift, &segmentation, segment);
-            if let Some(shift) = cloud.estimate(&points, reach, start, None) {
-                drift[segment] = Some(shift);
-            }
-            done += 1;
-        }
-        if !report(done, total_steps) {
-            return Ok(None);
-        }
     }
-    let first = offsets(&drift, &segmentation, count);
-    let Some((resampled, sampled)) = segmentation.resampled(frames, &first, total)? else {
-        return Err(Fault::DriftPoints { points: total });
-    };
-    let cloud = Cloud::resampled(&resampled, sampled, reach);
-    done += 1;
-    if !report(done, total_steps) {
-        return Ok(None);
-    }
-    let mut fallback = 0usize;
-    for segment in 0..segments {
-        let Some(points) = segmentation.centers(frames, segment)? else {
-            done += 1;
-            continue;
-        };
-        if points.len() < MINIMUM_PAIRS {
-            done += 1;
-            continue;
-        }
-        let start = first[segmentation.center_frame(segment)];
-        let excluded = {
-            let [low, high] = segmentation.bounds(segment);
-            [low as u32, (high - 1) as u32]
-        };
-        if let Some(shift) = cloud.estimate(&points, reach, start, Some(excluded))
-            && (0..3).all(|axis| (shift[axis] - start[axis]).abs() <= reach.spacing()[axis])
-        {
-            if drift[segment].is_none() {
-                fallback += 1;
-            }
-            drift[segment] = Some(shift);
-        }
-        done += 1;
-        if !report(done, total_steps) {
-            return Ok(None);
-        }
-    }
-    let solved = drift.iter().flatten().count();
-    let Some(offsets) = interpolate(&drift, &segmentation, count) else {
+    let active = segments.into_iter().flatten().collect::<Vec<_>>();
+    if active.len() < 2 {
         return Err(Fault::DriftUnresolved {
-            solved,
-            segments,
+            solved: active.len(),
+            segments: layout.len(),
             frames: count,
         });
+    }
+    let lateral_spectra = active
+        .iter()
+        .map(|segment| spectrum(&segment.lateral, [GRID, GRID, 1]))
+        .collect::<Vec<_>>();
+    let axial_spectra = axial_measured.then(|| {
+        active
+            .iter()
+            .map(|segment| spectrum(&segment.axial, [1, 1, AXIAL_GRID]))
+            .collect::<Vec<_>>()
+    });
+    let pairs = active.len() * (active.len() - 1) / 2;
+    let total_steps = pairs + 1;
+    let mut workspace_lateral = Cube::new([GRID, GRID, 1]);
+    let mut workspace_axial = axial_measured.then(|| Cube::new([1, 1, AXIAL_GRID]));
+    let mut measurements = Vec::with_capacity(pairs);
+    let mut axial_coherence = false;
+    let mut done = 0usize;
+    for first in 1..active.len() {
+        for second in 0..first {
+            let lateral_correlation = correlation(&active[second].lateral, &active[first].lateral);
+            let lateral_weight = f64::from(lateral_correlation.max(0.0)) + WEIGHT_FLOOR;
+            let lateral_shift = correlate(
+                &lateral_spectra[second],
+                &lateral_spectra[first],
+                &mut workspace_lateral,
+            );
+            let (axial, axial_weight) = match (&axial_spectra, &mut workspace_axial) {
+                (Some(spectra), Some(workspace)) => {
+                    let held = correlation(&active[second].axial, &active[first].axial);
+                    if held > 0.0 {
+                        axial_coherence = true;
+                    }
+                    let shift = correlate(&spectra[second], &spectra[first], workspace);
+                    (
+                        f64::from(shift[2]) * f64::from(axial_bin),
+                        f64::from(held.max(0.0)) + WEIGHT_FLOOR,
+                    )
+                }
+                _ => (0.0, WEIGHT_FLOOR),
+            };
+            measurements.push(Measurement {
+                first,
+                second,
+                lateral: [
+                    f64::from(lateral_shift[0]) * f64::from(lateral_bin),
+                    f64::from(lateral_shift[1]) * f64::from(lateral_bin),
+                ],
+                axial,
+                lateral_weight,
+                axial_weight,
+            });
+            done += 1;
+            if !report(done, total_steps) {
+                return Ok(None);
+            }
+        }
+    }
+    if measurements
+        .iter()
+        .all(|measurement| measurement.lateral_weight <= WEIGHT_FLOOR)
+    {
+        return Err(Fault::DriftUnresolved {
+            solved: 0,
+            segments: layout.len(),
+            frames: count,
+        });
+    }
+    let lateral = solve(
+        &measurements,
+        active.len(),
+        |measurement| measurement.lateral_weight,
+        |measurement| measurement.lateral,
+    )
+    .ok_or(Fault::DriftUnresolved {
+        solved: 0,
+        segments: layout.len(),
+        frames: count,
+    })?;
+    let solve_axial = axial_measured && axial_coherence;
+    let axial = if solve_axial {
+        solve(
+            &measurements,
+            active.len(),
+            |measurement| measurement.axial_weight,
+            |measurement| [measurement.axial],
+        )
+        .ok_or(Fault::DriftUnresolved {
+            solved: 0,
+            segments: layout.len(),
+            frames: count,
+        })?
+    } else {
+        vec![[0.0]; active.len()]
     };
+    let centers = active
+        .iter()
+        .map(|segment| segment.center)
+        .collect::<Vec<_>>();
+    let shifts = (0..active.len())
+        .map(|index| {
+            [
+                lateral[index][0] as f32,
+                lateral[index][1] as f32,
+                axial[index][0] as f32,
+            ]
+        })
+        .collect::<Vec<_>>();
+    let offsets = interpolate(&centers, &shifts, count);
     if !report(total_steps, total_steps) {
         return Ok(None);
     }
@@ -199,7 +284,7 @@ pub fn localization_drift(
             .into_iter()
             .map(|offset| {
                 [0, 1, 2].map(|axis| {
-                    if axis == 2 && !reach.axial_measured {
+                    if axis == 2 && !solve_axial {
                         0.0
                     } else {
                         offset[axis] - anchor[axis]
@@ -207,79 +292,10 @@ pub fn localization_drift(
                 })
             })
             .collect(),
-        segments,
-        fallback,
+        segments: layout.len(),
+        fallback: 0,
     }))
 }
-
-fn offsets(
-    drift: &[Option<[f32; 3]>],
-    segmentation: &Segmentation,
-    frames: usize,
-) -> Vec<[f32; 3]> {
-    let solved = drift.iter().flatten().count();
-    if solved >= 2
-        && let Some(offsets) = interpolate(drift, segmentation, frames)
-    {
-        return offsets;
-    }
-    let anchor = drift[segmentation.reference].unwrap_or([0.0; 3]);
-    vec![anchor; frames]
-}
-
-#[derive(Clone, Copy)]
-struct Reach {
-    lateral: f32,
-    axial: f32,
-    axial_measured: bool,
-}
-
-impl Reach {
-    fn measure(frames: &dyn LocalizationFrames, total: usize) -> Result<Self, Fault> {
-        let stride = (total / SAMPLE).max(1);
-        let mut lateral = Vec::with_capacity(total.div_ceil(stride).min(SAMPLE) + 1);
-        let mut axial = Vec::with_capacity(total.div_ceil(stride).min(SAMPLE) + 1);
-        let mut low = f32::INFINITY;
-        let mut high = f32::NEG_INFINITY;
-        let mut seen = 0usize;
-        for time in 0..frames.frames() {
-            let points = frames.points(time as u32)?;
-            for point in &points {
-                if seen.is_multiple_of(stride) {
-                    let precision = point.precision();
-                    lateral.push((precision[0] * precision[1]).sqrt());
-                    axial.push(precision[2]);
-                    low = low.min(point.center[2]);
-                    high = high.max(point.center[2]);
-                }
-                seen += 1;
-            }
-        }
-        lateral.sort_by(f32::total_cmp);
-        axial.sort_by(f32::total_cmp);
-        let median = |values: &[f32]| values.get(values.len() / 2).copied().unwrap_or(0.0);
-        Ok(Self {
-            lateral: (SEARCH_REACH * median(&lateral)).clamp(LATERAL_MINIMUM, LATERAL_MAXIMUM),
-            axial: (SEARCH_REACH * median(&axial)).clamp(AXIAL_MINIMUM, AXIAL_MAXIMUM),
-            axial_measured: high - low >= MINIMUM_SPAN,
-        })
-    }
-
-    fn scaled(&self, widen: u32) -> Self {
-        let scale = widen as f32;
-        Self {
-            lateral: self.lateral * scale,
-            axial: self.axial * scale,
-            axial_measured: self.axial_measured,
-        }
-    }
-
-    fn spacing(&self) -> [f32; 3] {
-        [self.lateral, self.lateral, self.axial]
-    }
-}
-
-type ResampledPoints = (Vec<[f32; 3]>, Vec<u32>);
 
 struct Segmentation {
     frames: usize,
@@ -288,15 +304,17 @@ struct Segmentation {
 }
 
 impl Segmentation {
-    fn new(frames: usize, reference: u32) -> Self {
-        let shortest = (frames / 2).clamp(1, MINIMUM_SEGMENT_FRAMES);
-        let length = frames.div_ceil(SEGMENT_LIMIT).max(shortest).min(frames);
-        let segments = frames.div_ceil(length);
-        let reference = (reference as usize / length).min(segments - 1);
+    fn new(frames: usize, reference: u32, total: usize) -> Self {
+        let segments = total
+            .div_ceil(SEGMENT_POINTS)
+            .clamp(2, SEGMENT_LIMIT)
+            .min(frames);
+        let length = frames.div_ceil(segments);
+        let count = frames.div_ceil(length);
         Self {
             frames,
             length,
-            reference,
+            reference: (reference as usize / length).min(count - 1),
         }
     }
 
@@ -304,301 +322,204 @@ impl Segmentation {
         self.frames.div_ceil(self.length)
     }
 
-    fn bounds(&self, segment: usize) -> [usize; 2] {
-        [
-            segment * self.length,
-            ((segment + 1) * self.length).min(self.frames),
-        ]
-    }
-
     fn center(&self, segment: usize) -> f32 {
-        let [start, end] = self.bounds(segment);
+        let start = segment * self.length;
+        let end = ((segment + 1) * self.length).min(self.frames);
         start as f32 + (end - start - 1) as f32 * 0.5
     }
 
-    fn center_frame(&self, segment: usize) -> usize {
-        let [start, end] = self.bounds(segment);
-        start + (end - start - 1) / 2
+    fn segment(&self, time: usize) -> usize {
+        time / self.length
     }
+}
 
-    fn ring(&self, distance: usize) -> impl Iterator<Item = usize> {
-        let below = self.reference.checked_sub(distance);
-        let above = {
-            let segment = self.reference + distance;
-            (segment < self.len()).then_some(segment)
-        };
-        below.into_iter().chain(above)
+struct Segment {
+    center: f32,
+    lateral: Vec<f32>,
+    axial: Vec<f32>,
+}
+
+struct Measurement {
+    first: usize,
+    second: usize,
+    lateral: [f64; 2],
+    axial: f64,
+    lateral_weight: f64,
+    axial_weight: f64,
+}
+
+fn spectrum(values: &[f32], dims: [usize; 3]) -> Cube {
+    let mean = values.iter().map(|value| f64::from(*value)).sum::<f64>() / values.len() as f64;
+    let mut cube = Cube::new(dims);
+    for (slot, value) in cube.values.iter_mut().zip(values) {
+        *slot = Complex::new(*value - mean as f32, 0.0);
     }
+    cube.transform(false);
+    cube
+}
 
-    fn centers(
-        &self,
-        frames: &dyn LocalizationFrames,
-        segment: usize,
-    ) -> Result<Option<Vec<[f32; 3]>>, Fault> {
-        let [start, end] = self.bounds(segment);
-        let mut points = Vec::new();
-        for time in start..end {
-            points.extend(
-                frames
-                    .points(time as u32)?
-                    .iter()
-                    .map(LocalizationPoint::center),
-            );
-        }
-        Ok((!points.is_empty()).then_some(points))
+fn correlate(reference: &Cube, moving: &Cube, workspace: &mut Cube) -> [f32; 3] {
+    assert_eq!(
+        reference.values.len(),
+        moving.values.len(),
+        "a correlation pairs spectra of one grid"
+    );
+    assert_eq!(
+        reference.values.len(),
+        workspace.values.len(),
+        "a correlation workspace matches its spectra"
+    );
+    for (slot, (left, right)) in workspace
+        .values
+        .iter_mut()
+        .zip(reference.values.iter().zip(&moving.values))
+    {
+        *slot = left * right.conj();
     }
-
-    fn resampled(
-        &self,
-        frames: &dyn LocalizationFrames,
-        offsets: &[[f32; 3]],
-        total: usize,
-    ) -> Result<Option<ResampledPoints>, Fault> {
-        let stride = total.div_ceil(RESAMPLE).max(1);
-        let mut points = Vec::with_capacity(total.div_ceil(stride).min(RESAMPLE) + 1);
-        let mut sampled = Vec::with_capacity(total.div_ceil(stride).min(RESAMPLE) + 1);
-        let mut seen = 0usize;
-        for (time, offset) in offsets.iter().enumerate() {
-            let frame = frames.points(time as u32)?;
-            for point in &frame {
-                if seen.is_multiple_of(stride) {
-                    let center = point.center();
-                    points.push([0, 1, 2].map(|axis| center[axis] - offset[axis]));
-                    sampled.push(time as u32);
+    workspace.transform(true);
+    let dims = workspace.dims;
+    let mut best = [0usize; 3];
+    let mut peak = f32::NEG_INFINITY;
+    for z in 0..dims[2] {
+        for y in 0..dims[1] {
+            for x in 0..dims[0] {
+                let at = [x, y, z];
+                let value = workspace.values[workspace.index(at)].re;
+                if value > peak {
+                    peak = value;
+                    best = at;
                 }
-                seen += 1;
             }
         }
-        Ok((!points.is_empty()).then_some((points, sampled)))
     }
+    [0, 1, 2].map(|axis| {
+        if dims[axis] < 2 {
+            return 0.0;
+        }
+        let mut before = best;
+        before[axis] = (best[axis] + dims[axis] - 1) % dims[axis];
+        let mut after = best;
+        after[axis] = (best[axis] + 1) % dims[axis];
+        let low = workspace.values[workspace.index(before)].re;
+        let high = workspace.values[workspace.index(after)].re;
+        let curvature = low - 2.0 * peak + high;
+        let offset = if curvature.abs() > PEAK_EPSILON {
+            (0.5 * (low - high) / curvature).clamp(-0.5, 0.5)
+        } else {
+            0.0
+        };
+        let signed = signed_index(best[axis], dims[axis]) as f32 + offset;
+        -signed
+    })
 }
 
-fn extrapolate(
-    drift: &[Option<[f32; 3]>],
-    segmentation: &Segmentation,
-    segment: usize,
-) -> [f32; 3] {
-    let direction: i64 = if segment > segmentation.reference {
-        -1
-    } else {
-        1
-    };
-    let mut near = None;
-    let mut far = None;
-    let mut at = segment as i64 + direction;
-    while at >= 0 && at < segmentation.len() as i64 {
-        if let Some(offset) = drift[at as usize] {
-            if near.is_none() {
-                near = Some((at as usize, offset));
-            } else {
-                far = Some((at as usize, offset));
-                break;
+fn solve<const AXES: usize>(
+    measurements: &[Measurement],
+    count: usize,
+    weight: impl Fn(&Measurement) -> f64,
+    delta: impl Fn(&Measurement) -> [f64; AXES],
+) -> Option<Vec<[f64; AXES]>> {
+    let size = count - 1;
+    let mut matrix = vec![vec![0.0f64; size]; size];
+    let mut right = vec![[0.0f64; AXES]; size];
+    for measurement in measurements {
+        let held = weight(measurement);
+        let shift = delta(measurement);
+        let first = measurement.first;
+        let second = measurement.second;
+        matrix[first - 1][first - 1] += held;
+        for axis in 0..AXES {
+            right[first - 1][axis] += held * shift[axis];
+        }
+        if second > 0 {
+            matrix[second - 1][second - 1] += held;
+            matrix[first - 1][second - 1] -= held;
+            matrix[second - 1][first - 1] -= held;
+            for axis in 0..AXES {
+                right[second - 1][axis] -= held * shift[axis];
             }
         }
-        at += direction;
     }
-    let Some((near, near_offset)) = near else {
-        return [0.0; 3];
-    };
-    let Some((far, far_offset)) = far else {
-        return near_offset;
-    };
-    let near_center = segmentation.center(near);
-    let far_center = segmentation.center(far);
-    let span = near_center - far_center;
-    if !(span.is_finite() && span.abs() > 0.0) {
-        return near_offset;
-    }
-    let slope = [0, 1, 2].map(|axis| (near_offset[axis] - far_offset[axis]) / span);
-    let ahead = segmentation.center(segment) - near_center;
-    [0, 1, 2].map(|axis| near_offset[axis] + slope[axis] * ahead)
+    let shifts = eliminate(&matrix, &right)?;
+    let mut solved = vec![[0.0f64; AXES]; count];
+    solved[1..].copy_from_slice(&shifts);
+    Some(solved)
 }
 
-fn interpolate(
-    drift: &[Option<[f32; 3]>],
-    segmentation: &Segmentation,
-    frames: usize,
-) -> Option<Vec<[f32; 3]>> {
-    let solved = (0..segmentation.len())
-        .filter_map(|segment| drift[segment].map(|offset| (segmentation.center(segment), offset)))
-        .collect::<Vec<_>>();
-    if solved.len() < 2 {
-        return None;
+fn eliminate<const AXES: usize>(
+    matrix: &[Vec<f64>],
+    right: &[[f64; AXES]],
+) -> Option<Vec<[f64; AXES]>> {
+    let size = matrix.len();
+    let mut rows = matrix.to_vec();
+    let mut values = right.to_vec();
+    for column in 0..size {
+        let pivot = (column..size).max_by(|&left, &right| {
+            rows[left][column]
+                .abs()
+                .total_cmp(&rows[right][column].abs())
+        })?;
+        if rows[pivot][column].abs() <= f64::EPSILON {
+            return None;
+        }
+        rows.swap(column, pivot);
+        values.swap(column, pivot);
+        for row in column + 1..size {
+            let factor = rows[row][column] / rows[column][column];
+            if factor == 0.0 {
+                continue;
+            }
+            let pivot = rows[column].clone();
+            for (slot, value) in rows[row].iter_mut().enumerate().skip(column) {
+                *value -= factor * pivot[slot];
+            }
+            for axis in 0..AXES {
+                values[row][axis] -= factor * values[column][axis];
+            }
+        }
     }
+    let mut solution = vec![[0.0f64; AXES]; size];
+    for row in (0..size).rev() {
+        for axis in 0..AXES {
+            let mut sum = values[row][axis];
+            for column in row + 1..size {
+                sum -= rows[row][column] * solution[column][axis];
+            }
+            solution[row][axis] = sum / rows[row][row];
+        }
+    }
+    solution
+        .iter()
+        .all(|value| value.iter().all(|entry| entry.is_finite()))
+        .then_some(solution)
+}
+
+fn interpolate(centers: &[f32], shifts: &[[f32; 3]], frames: usize) -> Vec<[f32; 3]> {
     let mut offsets = Vec::with_capacity(frames);
     for time in 0..frames {
         let time = time as f32;
-        let first = solved[0];
-        let last = solved[solved.len() - 1];
-        let sample = if time <= first.0 {
-            first.1
-        } else if time >= last.0 {
-            last.1
+        let first = centers[0];
+        let last = centers[centers.len() - 1];
+        let sample = if time <= first {
+            shifts[0]
+        } else if time >= last {
+            shifts[shifts.len() - 1]
         } else {
             let mut at = 0usize;
-            while at + 1 < solved.len() && solved[at + 1].0 <= time {
+            while centers[at + 1] <= time {
                 at += 1;
             }
-            let (left, left_offset) = solved[at];
-            let (right, right_offset) = solved[at + 1];
+            let left = centers[at];
+            let right = centers[at + 1];
             let weight = if right > left {
                 ((time - left) / (right - left)).clamp(0.0, 1.0)
             } else {
                 0.0
             };
             [0, 1, 2]
-                .map(|axis| left_offset[axis] + weight * (right_offset[axis] - left_offset[axis]))
+                .map(|axis| shifts[at][axis] + weight * (shifts[at + 1][axis] - shifts[at][axis]))
         };
         offsets.push(sample);
     }
-    Some(offsets)
-}
-
-struct Cloud {
-    reach: [f32; 3],
-    cells: Map<[i64; 3], Vec<u32>>,
-    centers: Vec<[f32; 3]>,
-    frames: Vec<u32>,
-}
-
-impl Cloud {
-    fn new(points: &[[f32; 3]], reach: Reach) -> Self {
-        Self::collected(points, Vec::new(), reach)
-    }
-
-    fn resampled(points: &[[f32; 3]], frames: Vec<u32>, reach: Reach) -> Self {
-        Self::collected(points, frames, reach)
-    }
-
-    fn collected(points: &[[f32; 3]], frames: Vec<u32>, reach: Reach) -> Self {
-        let spacing = reach.spacing();
-        let mut cells = Map::<[i64; 3], Vec<u32>>::default();
-        for (index, center) in points.iter().enumerate() {
-            cells
-                .entry(cell(*center, spacing))
-                .or_default()
-                .push(index as u32);
-        }
-        Self {
-            reach: spacing,
-            cells,
-            centers: points.to_vec(),
-            frames,
-        }
-    }
-
-    fn scaled(&self, reach: Reach) -> Self {
-        Self::collected(&self.centers, self.frames.clone(), reach)
-    }
-
-    fn estimate(
-        &self,
-        points: &[[f32; 3]],
-        reach: Reach,
-        start: [f32; 3],
-        excluded: Option<[u32; 2]>,
-    ) -> Option<[f32; 3]> {
-        let minimum = (points.len() / PAIR_SHARE)
-            .max(MINIMUM_PAIRS)
-            .min(points.len());
-        let mut shift = start;
-        let mut widen = 1u32;
-        while widen <= WIDEN_LIMIT {
-            let held;
-            let cloud = if widen == 1 {
-                self
-            } else {
-                held = self.scaled(reach.scaled(widen));
-                &held
-            };
-            if cloud.refine(points, &mut shift, minimum, excluded) {
-                if widen > 1 {
-                    self.refine(points, &mut shift, minimum, excluded);
-                }
-                return shift.iter().all(|value| value.is_finite()).then_some(shift);
-            }
-            widen *= 2;
-        }
-        None
-    }
-
-    fn refine(
-        &self,
-        points: &[[f32; 3]],
-        shift: &mut [f32; 3],
-        minimum: usize,
-        excluded: Option<[u32; 2]>,
-    ) -> bool {
-        let mut previous = f32::INFINITY;
-        for _ in 0..ITERATIONS {
-            let mut sum = [0.0f64; 3];
-            let mut pairs = 0usize;
-            for point in points {
-                let moved = [0, 1, 2].map(|axis| point[axis] - shift[axis]);
-                let Some(found) = self.nearest(moved, excluded) else {
-                    continue;
-                };
-                for axis in 0..3 {
-                    sum[axis] += f64::from(moved[axis] - found[axis]);
-                }
-                pairs += 1;
-            }
-            if pairs < minimum {
-                return false;
-            }
-            let mean = [0, 1, 2].map(|axis| (sum[axis] / pairs as f64) as f32);
-            let norm = mean.iter().map(|value| value * value).sum::<f32>().sqrt();
-            if norm > previous * STALL {
-                return true;
-            }
-            for axis in 0..3 {
-                shift[axis] += mean[axis];
-            }
-            if norm < CONVERGED {
-                return true;
-            }
-            previous = norm;
-        }
-        true
-    }
-
-    fn nearest(&self, point: [f32; 3], excluded: Option<[u32; 2]>) -> Option<[f32; 3]> {
-        let at = cell(point, self.reach);
-        let mut best = None;
-        let mut nearest = f32::INFINITY;
-        for dz in -1..=1 {
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    let Some(held) = self.cells.get(&[at[0] + dx, at[1] + dy, at[2] + dz]) else {
-                        continue;
-                    };
-                    for index in held {
-                        let held = *index as usize;
-                        if excluded.is_some_and(|[low, high]| {
-                            self.frames
-                                .get(held)
-                                .is_some_and(|frame| (low..=high).contains(frame))
-                        }) {
-                            continue;
-                        }
-                        let center = self.centers[held];
-                        let mut distance = 0.0f32;
-                        for axis in 0..3 {
-                            let delta = (center[axis] - point[axis]) / self.reach[axis];
-                            distance += delta * delta;
-                        }
-                        if distance <= 1.0 && distance < nearest {
-                            nearest = distance;
-                            best = Some(center);
-                        }
-                    }
-                }
-            }
-        }
-        best
-    }
-}
-
-fn cell(point: [f32; 3], spacing: [f32; 3]) -> [i64; 3] {
-    [0, 1, 2].map(|axis| (point[axis] / spacing[axis]).floor() as i64)
+    offsets
 }

@@ -216,6 +216,9 @@ impl FormatReader for TiffReader {
     }
 
     fn sniff(&self, head: &[u8], path: &Path) -> Option<Detection> {
+        if crate::vsi::tiff::looks_like_vsi(head) {
+            return None;
+        }
         if looks_like_tiff(head) {
             return Some(Detection {
                 format_id: FORMAT_ID,

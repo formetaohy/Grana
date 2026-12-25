@@ -410,9 +410,9 @@ fn measure_frc(
             kept += 1;
             let value = weight.of(spot);
             if split(index) {
-                first.add([center[0], center[1]], value, None);
+                first.splat([center[0], center[1]], value);
             } else {
-                second.add([center[0], center[1]], value, None);
+                second.splat([center[0], center[1]], value);
             }
             index += 1;
         }

@@ -1,6 +1,7 @@
 mod chart;
 mod comparison;
 pub mod copy;
+mod frames;
 mod interaction;
 mod plate;
 mod quality;

@@ -51,6 +51,7 @@ struct Builder<'a> {
     ids: HashMap<String, ObjectSetId>,
     steps: Vec<Step>,
     mask_radius: f32,
+    auto_drifts: HashMap<usize, u32>,
 }
 
 impl Protocol {
@@ -95,6 +96,32 @@ impl Protocol {
                     "the drift correction aligns to frame {}, which the dataset does not hold",
                     drift.reference()
                 )));
+            }
+            if drift.automatic() {
+                if scene.frame_count() < 2 {
+                    return Err(ProtocolError::Invalid(
+                        "an automatic drift correction needs at least two frames".to_string(),
+                    ));
+                }
+                let matching = self
+                    .sets
+                    .iter()
+                    .filter(|set| {
+                        matches!(
+                            &set.source,
+                            SourceSpec::Localizations { channel, .. }
+                                | SourceSpec::FrameLocalizations { channel, .. }
+                                if channel == drift.channel()
+                        )
+                    })
+                    .count();
+                if matching > 1 {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the automatic drift of channel {} matches {matching} localization sets",
+                        drift.channel()
+                    )));
+                }
+                continue;
             }
             if drift.warps().len() != scene.frame_count() as usize {
                 return Err(ProtocolError::Invalid(format!(
@@ -503,12 +530,34 @@ impl Protocol {
             None => Region::full(-0.5 * world, 0.5 * world),
         });
         scene.set_mask_radius(self.mask_radius);
+        let auto_drifts = self
+            .drifts
+            .iter()
+            .filter(|drift| drift.automatic())
+            .map(|drift| Ok((channel(&names, drift.channel())?, drift.reference())))
+            .collect::<Result<Vec<_>, ProtocolError>>()?;
+        let localized = self
+            .sets
+            .iter()
+            .filter_map(|set| match &set.source {
+                SourceSpec::Localizations { channel: name, .. }
+                | SourceSpec::FrameLocalizations { channel: name, .. } => {
+                    channel(&names, name).ok()
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
         let mut builder = Builder {
             scene,
             names: &names,
             ids: HashMap::new(),
             steps: Vec::new(),
             mask_radius: self.mask_radius,
+            auto_drifts: auto_drifts
+                .iter()
+                .copied()
+                .filter(|(channel, _)| localized.contains(channel))
+                .collect(),
         };
         builder
             .scene
@@ -525,7 +574,19 @@ impl Protocol {
             let reference = channel(&names, registration.reference())?;
             builder.steps.push(Step::Register { reference, warps });
         }
+        for &(channel, reference) in &auto_drifts {
+            if !localized.contains(&channel) {
+                builder.steps.push(Step::AutoDrift {
+                    channel,
+                    reference,
+                    localization: None,
+                });
+            }
+        }
         for drift in &self.drifts {
+            if drift.automatic() {
+                continue;
+            }
             let warps = drift
                 .built()
                 .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
@@ -1269,6 +1330,13 @@ impl Builder<'_> {
         self.rename(id, name, named)?;
         self.apply_track(id, track);
         self.steps.push(Step::Import { set: id });
+        if let Some(reference) = self.auto_drifts.remove(&channel) {
+            self.steps.push(Step::AutoDrift {
+                channel,
+                reference,
+                localization: Some(id),
+            });
+        }
         self.steps.push(Step::Localize {
             set: id,
             molecules: *molecules,
@@ -1290,6 +1358,13 @@ impl Builder<'_> {
         self.rename(id, name, named)?;
         self.apply_track(id, track);
         self.steps.push(Step::Import { set: id });
+        if let Some(reference) = self.auto_drifts.remove(&channel) {
+            self.steps.push(Step::AutoDrift {
+                channel,
+                reference,
+                localization: Some(id),
+            });
+        }
         self.steps.push(Step::Localize {
             set: id,
             molecules: *molecules,
@@ -1460,7 +1535,17 @@ fn ordered_steps(steps: Vec<Step>, scene: &Scene) -> Result<Vec<Step>, ProtocolE
     let mut merges = HashMap::<ObjectSetId, usize>::new();
     for (index, step) in steps.iter().enumerate() {
         match step {
-            Step::Drift { .. } | Step::Register { .. } => {}
+            Step::Drift { .. }
+            | Step::Register { .. }
+            | Step::AutoDrift {
+                localization: None, ..
+            } => {}
+            Step::AutoDrift {
+                localization: Some(set),
+                ..
+            } => {
+                dependencies[index].push(settled(&ready, *set)?);
+            }
             Step::Import { .. } => {
                 dependencies[index].extend(drifts.iter().copied());
                 dependencies[index].extend(registration);
@@ -1512,7 +1597,14 @@ fn ordered_steps(steps: Vec<Step>, scene: &Scene) -> Result<Vec<Step>, ProtocolE
                 dependencies[index].push(settled(&ready, *left)?);
                 dependencies[index].push(settled(&ready, *right)?);
             }
-            Step::Localize { set, .. } => dependencies[index].push(settled(&ready, *set)?),
+            Step::Localize { set, .. } => {
+                dependencies[index].push(settled(&ready, *set)?);
+                if let Some(drift) = steps.iter().position(
+                    |step| matches!(step, Step::AutoDrift { localization: Some(target), .. } if target == set),
+                ) {
+                    dependencies[index].push(drift);
+                }
+            }
             Step::Edit { source, .. } => {
                 if let Some(produced) = ready.get(source) {
                     dependencies[index].push(*produced);

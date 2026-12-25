@@ -15,24 +15,24 @@ const UPSAMPLE: usize = 6;
 const UPSAMPLED: usize = 9;
 const EPSILON: f32 = 1.0e-12;
 
-struct Cube {
-    dims: [usize; 3],
-    values: Vec<Complex>,
+pub(crate) struct Cube {
+    pub(crate) dims: [usize; 3],
+    pub(crate) values: Vec<Complex>,
 }
 
 impl Cube {
-    fn new(dims: [usize; 3]) -> Self {
+    pub(crate) fn new(dims: [usize; 3]) -> Self {
         Self {
             dims,
             values: vec![Complex::default(); dims[0] * dims[1] * dims[2]],
         }
     }
 
-    fn index(&self, at: [usize; 3]) -> usize {
+    pub(crate) fn index(&self, at: [usize; 3]) -> usize {
         at[0] + self.dims[0] * (at[1] + self.dims[1] * at[2])
     }
 
-    fn transform(&mut self, inverse: bool) {
+    pub(crate) fn transform(&mut self, inverse: bool) {
         let mut planner = FftPlanner::<f32>::new();
         for axis in 0..3 {
             let length = self.dims[axis];
@@ -450,7 +450,7 @@ fn taper(index: usize, length: usize) -> f32 {
     1.0
 }
 
-fn signed_index(index: usize, length: usize) -> isize {
+pub(crate) fn signed_index(index: usize, length: usize) -> isize {
     let index = index as isize;
     if index > length as isize / 2 {
         index - length as isize
