@@ -157,12 +157,102 @@ pub fn is_directory(path: &Path) -> bool {
     if !path.is_dir() {
         return false;
     }
+    if dicomdir_path(path).is_some() {
+        return true;
+    }
     let Ok(entries) = std::fs::read_dir(path) else {
         return false;
     };
     entries.flatten().any(|entry| {
         entry.file_type().is_ok_and(|kind| kind.is_file()) && extension_dicom(&entry.path())
     })
+}
+
+fn dicomdir_path(path: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(path).ok()?.flatten().find_map(|entry| {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            return None;
+        }
+        let name = entry.file_name();
+        let name = name.to_str()?;
+        name.eq_ignore_ascii_case("DICOMDIR").then(|| entry.path())
+    })
+}
+
+fn dicomdir_files(path: &Path) -> Result<Vec<PathBuf>, Error> {
+    let reference = dicomdir_path(path).expect("a DICOMDIR folder holds its directory file");
+    let source = Source::open(&reference)?;
+    let parsed = parse::parse(&source)?;
+    let records = parse::find(&parsed.elements, 0x0004, 0x1220).ok_or_else(|| {
+        Error::metadata(
+            Format::Dicom,
+            &reference,
+            "the DICOMDIR holds no directory record sequence",
+        )
+    })?;
+    let parse::Value::Sequence(records) = &records.value else {
+        return Err(Error::metadata(
+            Format::Dicom,
+            &reference,
+            "the DICOMDIR directory record sequence is malformed",
+        ));
+    };
+    let mut files = Vec::new();
+    for record in records {
+        let kind = parse::find(record, 0x0004, 0x1430).and_then(parse::text);
+        if !kind
+            .as_deref()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("IMAGE"))
+        {
+            continue;
+        }
+        let referenced = parse::find(record, 0x0004, 0x1500).ok_or_else(|| {
+            Error::metadata(
+                Format::Dicom,
+                &reference,
+                "a DICOMDIR image record carries no referenced file",
+            )
+        })?;
+        let parts = parse::texts(referenced)
+            .into_iter()
+            .map(|part| part.trim().to_string())
+            .collect::<Vec<_>>();
+        if parts.is_empty()
+            || parts.iter().any(|part| {
+                part.is_empty()
+                    || part == "."
+                    || part == ".."
+                    || part.contains(['/', '\\', ':', '\0'])
+            })
+        {
+            return Err(Error::metadata(
+                Format::Dicom,
+                &reference,
+                "a DICOMDIR referenced file path is not a safe relative path",
+            ));
+        }
+        let file = parts
+            .iter()
+            .fold(path.to_path_buf(), |held, part| held.join(part));
+        if !file.is_file() {
+            return Err(Error::open(
+                Format::Dicom,
+                &file,
+                "the DICOMDIR references a file that does not exist",
+            ));
+        }
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
+    if files.is_empty() {
+        return Err(Error::unsupported(
+            Format::Dicom,
+            path,
+            "the DICOMDIR references no image files",
+        ));
+    }
+    Ok(files)
 }
 
 fn extension_dicom(path: &Path) -> bool {
@@ -207,7 +297,10 @@ pub fn scene_count(path: &Path) -> Result<usize, Error> {
 
 fn scene_of(header: &Header) -> Result<Scene, Error> {
     let (extent, frames) = match &header.matrix {
-        Some(matrix) => (Extent::checked(matrix.columns, matrix.rows, 1), 1),
+        Some(matrix) => (
+            Extent::checked(matrix.columns, matrix.rows, matrix.focal_planes),
+            1,
+        ),
         None => (
             Extent::checked(header.columns, header.rows, header.depths),
             header.times,
@@ -244,35 +337,42 @@ fn load_file(path: &Path) -> Result<(Arc<Source>, Arc<Header>), Error> {
 }
 
 fn directory_groups(path: &Path) -> Result<Vec<Vec<MemberFile>>, Error> {
-    let entries = std::fs::read_dir(path).map_err(|error| {
-        Error::open(
-            Format::Dicom,
-            path,
-            format!("the directory cannot be read: {error}"),
-        )
-    })?;
-    let mut files = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            Error::open(
-                Format::Dicom,
-                path,
-                format!("the directory cannot be read: {error}"),
-            )
-        })?;
-        let candidate = entry.path();
-        if entry.file_type().is_ok_and(|kind| kind.is_file()) && extension_dicom(&candidate) {
-            files.push(candidate);
+    let files = match dicomdir_path(path) {
+        Some(_) => dicomdir_files(path)?,
+        None => {
+            let entries = std::fs::read_dir(path).map_err(|error| {
+                Error::open(
+                    Format::Dicom,
+                    path,
+                    format!("the directory cannot be read: {error}"),
+                )
+            })?;
+            let mut files = Vec::new();
+            for entry in entries {
+                let entry = entry.map_err(|error| {
+                    Error::open(
+                        Format::Dicom,
+                        path,
+                        format!("the directory cannot be read: {error}"),
+                    )
+                })?;
+                let candidate = entry.path();
+                if entry.file_type().is_ok_and(|kind| kind.is_file()) && extension_dicom(&candidate)
+                {
+                    files.push(candidate);
+                }
+            }
+            files.sort();
+            if files.is_empty() {
+                return Err(Error::unsupported(
+                    Format::Dicom,
+                    path,
+                    "the folder holds no DICOM file",
+                ));
+            }
+            files
         }
-    }
-    files.sort();
-    if files.is_empty() {
-        return Err(Error::unsupported(
-            Format::Dicom,
-            path,
-            "the folder holds no DICOM file",
-        ));
-    }
+    };
     let mut groups: Vec<(Option<String>, Vec<MemberFile>)> = Vec::new();
     for file in files {
         let (source, header) = load_file(&file)?;
@@ -839,13 +939,25 @@ fn prepare_slide(location: &Path, members: Vec<MemberFile>) -> Result<Prepared, 
                 "the DICOM WSI pyramid levels disagree on their pixel format",
             ));
         }
-        let extent = Extent::checked(matrix.columns, matrix.rows, 1).ok_or_else(|| {
-            Error::metadata(
+        let planes = first
+            .matrix
+            .as_ref()
+            .expect("the primary WSI instance declares its pixel matrix");
+        if matrix.focal_planes != planes.focal_planes {
+            return Err(Error::metadata(
                 Format::Dicom,
                 location,
-                "the DICOM WSI extent is outside the supported range",
-            )
-        })?;
+                "the DICOM WSI pyramid levels disagree on their focal plane count",
+            ));
+        }
+        let extent =
+            Extent::checked(matrix.columns, matrix.rows, matrix.focal_planes).ok_or_else(|| {
+                Error::metadata(
+                    Format::Dicom,
+                    location,
+                    "the DICOM WSI extent is outside the supported range",
+                )
+            })?;
         levels.push(SlideLevel {
             member: index,
             extent,
@@ -882,13 +994,14 @@ impl Image {
         let (source, header) = load_file(path)?;
         let (frame_map, levels) = match &header.matrix {
             Some(matrix) => {
-                let extent = Extent::checked(matrix.columns, matrix.rows, 1).ok_or_else(|| {
-                    Error::metadata(
-                        Format::Dicom,
-                        path,
-                        "the DICOM WSI extent is outside the supported range",
-                    )
-                })?;
+                let extent = Extent::checked(matrix.columns, matrix.rows, matrix.focal_planes)
+                    .ok_or_else(|| {
+                        Error::metadata(
+                            Format::Dicom,
+                            path,
+                            "the DICOM WSI extent is outside the supported range",
+                        )
+                    })?;
                 (
                     Vec::new(),
                     vec![SlideLevel {
@@ -1312,15 +1425,15 @@ impl SlideReader<'_> {
         let out_slice = out_row * height;
         let limit_x = slide.extent.x();
         let limit_y = slide.extent.y();
+        let cells = slide.across.checked_mul(slide.down).ok_or_else(|| {
+            Error::metadata(
+                Format::Dicom,
+                self.location,
+                "the DICOM WSI tile count overflows",
+            )
+        })?;
         for depth_index in 0..depth {
             let z = ranges[2].start + depth_index as u32;
-            if z != 0 {
-                return Err(Error::region(
-                    Format::Dicom,
-                    self.location,
-                    "a slide region selects the single focal plane",
-                ));
-            }
             for tile_y in first_tile_y..=last_tile_y {
                 let tile_top = tile_y * tile_rows;
                 let copy_y0 = tile_top.max(y_start);
@@ -1345,9 +1458,25 @@ impl SlideReader<'_> {
                                 "the DICOM WSI tile index overflows",
                             )
                         })?;
+                    let plane = z
+                        .checked_mul(cells)
+                        .and_then(|offset| offset.checked_add(cell))
+                        .ok_or_else(|| {
+                            Error::metadata(
+                                Format::Dicom,
+                                self.location,
+                                "the DICOM WSI frame index overflows",
+                            )
+                        })?;
                     let frame_index = match &slide.tiles {
-                        Some(tiles) => tiles[cell as usize],
-                        None => cell,
+                        Some(tiles) => *tiles.get(plane as usize).ok_or_else(|| {
+                            Error::metadata(
+                                Format::Dicom,
+                                self.location,
+                                "the DICOM WSI tile grid is incomplete",
+                            )
+                        })?,
+                        None => plane,
                     };
                     if frame_index == u32::MAX {
                         continue;
@@ -1435,6 +1564,10 @@ mod tests {
 
     fn number(group: u16, tag: u16, value: u16) -> Vec<u8> {
         element(group, tag, *b"US", &value.to_le_bytes())
+    }
+
+    fn long_number(group: u16, tag: u16, value: u32) -> Vec<u8> {
+        element(group, tag, *b"UL", &value.to_le_bytes())
     }
 
     fn sequence(group: u16, tag: u16, items: Vec<Vec<u8>>) -> Vec<u8> {
@@ -1732,6 +1865,70 @@ mod tests {
         )
         .unwrap();
         assert!(Image::open(&folder, 0).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn dicom_multifocal_slide_reads_every_focal_plane() {
+        let folder = root("focal");
+        let path = folder.join("slide.dcm");
+        let mut pixels = Vec::new();
+        for frame in 1..=4u8 {
+            pixels.extend([frame; 4]);
+        }
+        let mut bytes = Vec::new();
+        bytes.extend(number(0x0028, 0x0010, 2));
+        bytes.extend(number(0x0028, 0x0011, 2));
+        bytes.extend(number(0x0028, 0x0002, 1));
+        bytes.extend(text(0x0028, 0x0004, *b"CS", "MONOCHROME2"));
+        bytes.extend(number(0x0028, 0x0100, 8));
+        bytes.extend(number(0x0028, 0x0101, 8));
+        bytes.extend(number(0x0028, 0x0102, 7));
+        bytes.extend(number(0x0028, 0x0103, 0));
+        bytes.extend(text(0x0028, 0x0008, *b"IS", "4"));
+        bytes.extend(long_number(0x0048, 0x0006, 4));
+        bytes.extend(long_number(0x0048, 0x0007, 2));
+        bytes.extend(number(0x0048, 0x0303, 2));
+        bytes.extend(text(0x0020, 0x9311, *b"CS", "TILED_FULL"));
+        bytes.extend(text(0x0028, 0x0030, *b"DS", "0.001\\0.001"));
+        bytes.extend(element(0x0048, 0x0014, *b"FL", &2.5f32.to_le_bytes()));
+        bytes.extend(element(0x7FE0, 0x0010, *b"OB", &pixels));
+        std::fs::write(&path, bytes).unwrap();
+        let image = Image::open(&path, 0).unwrap();
+        assert_eq!(image.pyramid().level(0).extent(), Extent::new(4, 2, 2));
+        assert!((image.pyramid().level(0).spacing().z() - 2.5).abs() < 1.0e-4);
+        let data = image.read_region(0, 0, 0, 0..4, 0..2, 0..2).unwrap();
+        let values = (0..16)
+            .map(|index| data.wide_value(index))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            values,
+            vec![
+                1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 3.0, 3.0, 4.0, 4.0
+            ]
+        );
+        let report = check(&path, crate::validate::Depth::Full);
+        assert!(report.ok, "{:?}", report.findings);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn dicomdir_index_resolves_nested_image_files() {
+        let folder = root("dicomdir");
+        let images = folder.join("IMAGES");
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::write(images.join("IMG0"), dicom(4, 5, 1, None, None)).unwrap();
+        let mut record = text(0x0004, 0x1430, *b"CS", "IMAGE");
+        record.extend(text(0x0004, 0x1500, *b"CS", "IMAGES\\IMG0"));
+        let records = vec![text(0x0004, 0x1430, *b"CS", "PATIENT"), record];
+        std::fs::write(folder.join("DICOMDIR"), sequence(0x0004, 0x1220, records)).unwrap();
+        assert!(is_directory(&folder));
+        let image = Image::open(&folder, 0).unwrap();
+        assert_eq!(image.pyramid().level(0).extent(), Extent::new(5, 4, 1));
+        let data = image.read_region(0, 0, 0, 0..5, 0..4, 0..1).unwrap();
+        assert_eq!(data.wide_value(0), 7.0);
+        let report = check(&folder, crate::validate::Depth::HeadersOnly);
+        assert!(report.ok, "{:?}", report.findings);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

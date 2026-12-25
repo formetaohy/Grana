@@ -636,7 +636,8 @@ fn implicit_vr(group: u16, element: u16) -> [u8; 2] {
 fn known_sequence(group: u16, element: u16) -> bool {
     matches!(
         (group, element),
-        (0x0008, 0x1110)
+        (0x0004, 0x1220)
+            | (0x0008, 0x1110)
             | (0x0008, 0x1115)
             | (0x0008, 0x1140)
             | (0x0020, 0x9111)

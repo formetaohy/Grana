@@ -366,15 +366,34 @@ impl GroupImage {
             Footprint::Source => &metadata.source.datasets,
         };
         let readable: Arc<dyn ReadableStorageTraits> = root.readable();
+        let paths = datasets
+            .iter()
+            .map(|dataset| crate::zarr::hcs::join(group, &dataset.path))
+            .collect::<Vec<_>>();
+        let arrays = match root.is_remote() && paths.len() > 1 {
+            true => {
+                use rayon::prelude::*;
+
+                root.parallel(paths.len(), || {
+                    paths
+                        .par_iter()
+                        .map(|path| open_array(readable.clone(), path))
+                        .collect::<Result<Vec<_>, Error>>()
+                })?
+            }
+            false => paths
+                .iter()
+                .map(|path| open_array(readable.clone(), path))
+                .collect::<Result<Vec<_>, Error>>()?,
+        };
         let mut levels = Vec::with_capacity(datasets.len());
         let mut channel_count = None;
         let mut frames = None;
         let mut interval = None;
         let mut element = None;
         let mut no_data = None;
-        for dataset in datasets {
-            let array_path = crate::zarr::hcs::join(group, &dataset.path);
-            let array = Arc::new(open_array(readable.clone(), &array_path)?);
+        for ((dataset, array_path), array) in datasets.iter().zip(paths).zip(arrays) {
+            let array = Arc::new(array);
             if metadata.label_image {
                 crate::zarr::element::label_type(&array_path, array.data_type())?;
             }
@@ -953,6 +972,7 @@ fn levels_ordered(levels: &[LevelArray]) -> bool {
 }
 
 const MANIFEST_LIMIT: u64 = 256;
+const REMOTE_MANIFEST_LIMIT: u64 = 16;
 
 fn dataset_digest(root: &Root, levels: &[LevelArray]) -> Result<Option<u64>, Error> {
     let metadata = levels
@@ -989,7 +1009,10 @@ fn dataset_digest(root: &Root, levels: &[LevelArray]) -> Result<Option<u64>, Err
         hash = crate::zarr::witness::mix(hash, &listing.to_le_bytes());
         return Ok(Some(hash));
     }
-    let mut budget = MANIFEST_LIMIT;
+    let mut budget = match root.is_remote() {
+        true => REMOTE_MANIFEST_LIMIT,
+        false => MANIFEST_LIMIT,
+    };
     for (index, level) in levels.iter().enumerate() {
         let remaining = (levels.len() - index) as u64;
         let quota = budget.div_ceil(remaining).max(1);

@@ -48,6 +48,7 @@ pub(crate) enum Layout {
 pub(crate) struct Matrix {
     pub(crate) columns: u32,
     pub(crate) rows: u32,
+    pub(crate) focal_planes: u32,
     pub(crate) across: u32,
     pub(crate) down: u32,
     pub(crate) tiles: Option<Vec<u32>>,
@@ -315,7 +316,22 @@ pub(crate) fn parse(
     let slice_spacing = z_mm
         .map(|value| (value * 1000.0) as f32)
         .filter(|value| value.is_finite() && *value > 0.0);
-    let (spacing, calibration) = spacing_of(&pixel_spacing, z_mm, depths);
+    let (mut spacing, mut calibration) = spacing_of(&pixel_spacing, z_mm, depths);
+    if let Some(matrix) = &matrix
+        && matrix.focal_planes > 1
+    {
+        let focal =
+            focal_distance(elements, big_endian).filter(|value| value.is_finite() && *value > 0.0);
+        spacing = Spacing::new(
+            spacing.x(),
+            spacing.y(),
+            focal.map_or(spacing.x(), |value| value as f32),
+        );
+        calibration = match focal {
+            Some(_) => Calibration::Recorded,
+            None => Calibration::Assumed,
+        };
+    }
     let frame_interval = if times > 1 {
         let milliseconds = if frame_vector.len() >= frames as usize && !frame_vector.is_empty() {
             frame_vector.iter().sum::<f64>() / frame_vector.len() as f64
@@ -386,6 +402,21 @@ pub(crate) fn parse(
     })
 }
 
+fn focal_distance(elements: &[Element], big_endian: bool) -> Option<f64> {
+    let element = find(elements, 0x0048, 0x0014)?;
+    if element.vr == *b"FL"
+        && let Value::Bytes(bytes) = &element.value
+        && let Some(bytes) = bytes.first_chunk::<4>()
+    {
+        let value = match big_endian {
+            true => f32::from_be_bytes(*bytes),
+            false => f32::from_le_bytes(*bytes),
+        };
+        return Some(f64::from(value));
+    }
+    float(element)
+}
+
 fn slide_matrix(
     source: &Source,
     elements: &[Element],
@@ -413,12 +444,8 @@ fn slide_matrix(
     let focal_planes = find(elements, 0x0048, 0x0303)
         .and_then(|e| number(e, big_endian))
         .unwrap_or(1);
-    if focal_planes > 1 {
-        return Err(Error::unsupported(
-            crate::error::Format::Dicom,
-            source.path(),
-            format!("the DICOM WSI holds {focal_planes} focal planes; grana reads one"),
-        ));
+    if focal_planes == 0 {
+        return Err(source.fault("the DICOM WSI declares zero focal planes"));
     }
     let across = total_columns.div_ceil(columns);
     let down = total_rows.div_ceil(rows);
@@ -428,6 +455,7 @@ fn slide_matrix(
     let mut matrix = Matrix {
         columns: total_columns,
         rows: total_rows,
+        focal_planes,
         across,
         down,
         tiles: None,
@@ -441,10 +469,15 @@ fn slide_matrix(
             &matrix,
             frames,
         )?);
-    } else if cells != frames {
-        return Err(source.fault(&format!(
-            "the DICOM WSI tile grid {across}x{down} needs {cells} frames where NumberOfFrames is {frames}"
-        )));
+    } else {
+        let expected = cells
+            .checked_mul(focal_planes)
+            .ok_or_else(|| source.fault("the DICOM WSI frame grid holds too many frames"))?;
+        if expected != frames {
+            return Err(source.fault(&format!(
+                "the DICOM WSI tile grid {across}x{down} with {focal_planes} focal planes needs {expected} frames where NumberOfFrames is {frames}"
+            )));
+        }
     }
     Ok(Some(matrix))
 }
@@ -457,7 +490,7 @@ fn sparse_tiles(
     matrix: &Matrix,
     frames: u32,
 ) -> Result<Vec<u32>, Error> {
-    let (across, down) = (matrix.across, matrix.down);
+    let (across, down, focal_planes) = (matrix.across, matrix.down, matrix.focal_planes);
     let sequence = find(elements, 0x5200, 0x9230)
         .ok_or_else(|| source.fault("the sparse DICOM WSI holds no per-frame functional groups"))?;
     let Value::Sequence(items) = &sequence.value else {
@@ -469,8 +502,9 @@ fn sparse_tiles(
             items.len()
         )));
     }
-    let mut tiles = vec![u32::MAX; across as usize * down as usize];
-    for (index, item) in items.iter().enumerate() {
+    let mut positions = Vec::with_capacity(items.len());
+    let mut offsets = Vec::new();
+    for item in items {
         let planes = find(item, 0x0048, 0x021A)
             .ok_or_else(|| source.fault("a sparse DICOM WSI frame carries no slide position"))?;
         let Value::Sequence(planes) = &planes.value else {
@@ -499,7 +533,45 @@ fn sparse_tiles(
         if across_at >= across || down_at >= down {
             return Err(source.fault("a sparse DICOM WSI tile lies outside the total pixel matrix"));
         }
-        let slot = &mut tiles[(down_at * across + across_at) as usize];
+        let offset = if focal_planes > 1 {
+            let offset = find(plane, 0x0040, 0x074A)
+                .and_then(float)
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| {
+                    source.fault("a sparse DICOM WSI frame carries no focal plane position")
+                })?;
+            offsets.push(offset);
+            Some(offset)
+        } else {
+            None
+        };
+        positions.push((across_at, down_at, offset));
+    }
+    let order = if focal_planes > 1 {
+        offsets.sort_by(f64::total_cmp);
+        offsets.dedup_by(|left, right| left.total_cmp(right).is_eq());
+        if offsets.len() != focal_planes as usize {
+            return Err(source.fault(&format!(
+                "the sparse DICOM WSI places {} focal planes where TotalPixelMatrixFocalPlanes is {focal_planes}",
+                offsets.len()
+            )));
+        }
+        offsets
+    } else {
+        vec![0.0]
+    };
+    let mut tiles = vec![u32::MAX; across as usize * down as usize * focal_planes as usize];
+    for (index, (across_at, down_at, offset)) in positions.into_iter().enumerate() {
+        let plane = match offset {
+            Some(offset) => order
+                .iter()
+                .position(|value| value.total_cmp(&offset).is_eq())
+                .ok_or_else(|| source.fault("a sparse DICOM WSI focal plane is unresolvable"))?,
+            None => 0,
+        };
+        let slot_at =
+            ((plane * down as usize + down_at as usize) * across as usize) + across_at as usize;
+        let slot = &mut tiles[slot_at];
         if *slot != u32::MAX {
             return Err(source.fault("two sparse DICOM WSI frames share one tile position"));
         }

@@ -60,10 +60,22 @@ impl Scene {
             })?;
         let endpoints = endpoints(&tag, group, transforms)?;
         let groups = groups_of(&endpoints);
-        let mut images = Vec::with_capacity(groups.len());
-        for member in &groups {
-            images.push(GroupImage::open_member(&root, member, measured)?);
-        }
+        let images = match root.is_remote() && groups.len() > 1 {
+            true => {
+                use rayon::prelude::*;
+
+                root.parallel(groups.len(), || {
+                    groups
+                        .par_iter()
+                        .map(|member| GroupImage::open_member(&root, member, measured))
+                        .collect::<Result<Vec<_>, Error>>()
+                })?
+            }
+            false => groups
+                .iter()
+                .map(|member| GroupImage::open_member(&root, member, measured))
+                .collect::<Result<Vec<_>, Error>>()?,
+        };
         let nodes = nodes(&systems, &groups, &images);
         let matrices = crate::zarr::matrix::Source::new(&root, group);
         let mut resolved = links(&tag, transforms, &endpoints, &nodes, &matrices)?;
