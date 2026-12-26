@@ -10,6 +10,7 @@ Commands:
   project     Build a grana project from a dataset and a recipe script
   analyze     Run an analysis protocol across datasets
   evaluate    Evaluate label masks or CTC tracking against ground truth
+  flow        Estimate optical flow and kymograph
   morph       Quantify neuron morphology from SWC reconstructions
   validate    Validate a protocol, store, project, raw microscopy file or artifact
   protocol    Create, capture, inspect and compare analysis protocols
@@ -211,6 +212,36 @@ Options:
 Examples:
   grana evaluate pred.tif truth.tif --iou 0.5
   grana evaluate cells-ctc/ 01_GT/ --csv ctc.csv
+=== grana flow --help ===
+Estimate optical flow and kymograph
+
+Usage: grana flow [OPTIONS] --roi <ROI> <INPUT> <OUTPUT>
+
+Arguments:
+  <INPUT>   Time-lapse dataset path or remote url
+  <OUTPUT>  Output folder for velocity fields and kymograph
+
+Options:
+      --roi <ROI>           Binary ROI mask marking the cell region
+      --window <PX>         Optical flow window in pixels [default: 25]
+      --patch <UM>          Spatial bin width from the wound edge in um [default: 15]
+      --distance <PX>       Maximum distance from the edge in pixels [default: 300]
+      --smooth <FRAMES>     Temporal moving average width of the kymograph in frames (odd) [default:
+                            1]
+      --background <PX>     Background box radius subtracted before flow estimation; 0 disables
+                            [default: 16]
+      --spacing <XYZ>       Voxel spacing in um
+      --interval <SECONDS>  Frame interval in seconds
+      --channel <CHANNEL>   Channel the flow tracks
+      --group <GROUP>       Explicit zarr group path such as images/dapi
+      --select <PATH>       Explicit element, table key or column path for an unlistable store;
+                            repeatable
+      --time-pages          Read TIFF pages or sequences as time frames
+  -h, --help                Print help
+
+Examples:
+  grana flow stack.tif flow-out --roi roi.tif
+  grana flow stack.ome.tif flow-out --roi roi.tif --smooth 5
 === grana morph --help ===
 Quantify neuron morphology from SWC reconstructions
 

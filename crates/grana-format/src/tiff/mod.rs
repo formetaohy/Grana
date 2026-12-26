@@ -6,6 +6,7 @@ mod directory;
 mod error;
 pub mod family;
 mod fileset;
+mod float;
 mod image;
 mod imagej;
 mod label;
@@ -19,5 +20,6 @@ mod tag;
 
 pub use archive::write_archive;
 pub use error::Error;
+pub use float::write_float_page;
 pub use image::{Image, Series, dataset_name, series_count, series_names};
 pub use label::write_label_pages;

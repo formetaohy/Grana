@@ -149,6 +149,7 @@ impl ImageJ {
         let mut declared_unit = None;
         let mut interval = None;
         let mut rate = None;
+        let mut time_unit = None;
         for line in rest.split('\n').skip(VERSION) {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
@@ -171,6 +172,16 @@ impl ImageJ {
                 "unit" => declared_unit = unit(value)?,
                 "finterval" => interval = Some(positive(value, "finterval")?),
                 "fps" => rate = Some(positive(value, "fps")?),
+                "tunit" => {
+                    let value = value.trim().to_ascii_lowercase();
+                    let value = match value.as_str() {
+                        "sec" => "s",
+                        "msec" => "ms",
+                        other => other,
+                    };
+                    let factor = crate::tiff::family::ome::time_to_s(Some(value)).unwrap_or(1.0);
+                    time_unit = Some(factor as f32);
+                }
                 _ => {}
             }
         }
@@ -179,7 +190,9 @@ impl ImageJ {
             .map(|(spacing, unit)| spacing * unit)
             .filter(|micrometres| *micrometres > 0.0);
         held.unit = declared_unit;
-        held.interval = interval.or(rate.map(|rate| 1.0 / rate));
+        held.interval = interval
+            .map(|interval| interval * time_unit.unwrap_or(1.0))
+            .or(rate.map(|rate| 1.0 / rate));
         Ok(Some(held))
     }
 
@@ -315,5 +328,18 @@ mod tests {
                 (Some(2), Some(3), Some(1.5))
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod interval_tests {
+    use super::*;
+
+    #[test]
+    fn imagej_time_unit_converts_finterval_to_seconds() {
+        let text =
+            "ImageJ=1.11a\nimages=5\nframes=5\nhyperstack=true\nunit=um\nfinterval=14.5\ntunit=min";
+        let info = ImageJ::parse(text).unwrap().unwrap();
+        assert_eq!(info.interval(), Some(870.0));
     }
 }

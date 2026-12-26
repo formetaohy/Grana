@@ -3821,6 +3821,7 @@ dependencies = [
  "grana-evaluate",
  "grana-figure",
  "grana-file",
+ "grana-flow",
  "grana-format",
  "grana-gpu",
  "grana-graphics",
@@ -3984,6 +3985,13 @@ dependencies = [
  "rayon",
  "sha2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "grana-flow"
+version = "0.3.0"
+dependencies = [
+ "rayon",
 ]
 
 [[package]]

@@ -70,6 +70,11 @@ pub(crate) enum Command {
     )]
     Evaluate(EvaluateArgs),
     #[command(
+        about = "Estimate optical flow and kymograph",
+        after_help = "Examples:\n  grana flow stack.tif flow-out --roi roi.tif\n  grana flow stack.ome.tif flow-out --roi roi.tif --smooth 5"
+    )]
+    Flow(FlowArgs),
+    #[command(
         about = "Quantify neuron morphology from SWC reconstructions",
         after_help = "Examples:\n  grana morph neuron.swc\n  grana morph traces/ --csv morph.csv"
     )]
@@ -424,6 +429,59 @@ pub(crate) struct EvaluateArgs {
         help = "Ignore extra detections in DET (CTC)"
     )]
     pub no_penalize_extra: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct FlowArgs {
+    #[arg(help = "Time-lapse dataset path or remote url")]
+    pub input: String,
+    #[arg(help = "Output folder for velocity fields and kymograph")]
+    pub output: PathBuf,
+    #[arg(long, help = "Binary ROI mask marking the cell region")]
+    pub roi: PathBuf,
+    #[arg(
+        long,
+        value_name = "PX",
+        default_value_t = 25,
+        help = "Optical flow window in pixels"
+    )]
+    pub window: usize,
+    #[arg(
+        long,
+        value_name = "UM",
+        default_value_t = 15.0,
+        help = "Spatial bin width from the wound edge in um"
+    )]
+    pub patch: f32,
+    #[arg(
+        long,
+        value_name = "PX",
+        default_value_t = 300,
+        help = "Maximum distance from the edge in pixels"
+    )]
+    pub distance: usize,
+    #[arg(
+        long,
+        value_name = "FRAMES",
+        default_value_t = 1,
+        help = "Temporal moving average width of the kymograph in frames (odd)"
+    )]
+    pub smooth: usize,
+    #[arg(
+        long,
+        value_name = "PX",
+        default_value_t = 16,
+        help = "Background box radius subtracted before flow estimation; 0 disables"
+    )]
+    pub background: usize,
+    #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
+    pub spacing: Option<String>,
+    #[arg(long, value_name = "SECONDS", help = "Frame interval in seconds")]
+    pub interval: Option<f32>,
+    #[arg(long, help = "Channel the flow tracks")]
+    pub channel: Option<String>,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
 }
 
 #[derive(Args)]

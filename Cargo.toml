@@ -96,6 +96,7 @@ grana-display = { version = "0.3.0", path = "crates/grana-display" }
 grana-evaluate = { version = "0.3.0", path = "crates/grana-evaluate" }
 grana-figure = { version = "0.3.0", path = "crates/grana-figure" }
 grana-file = { version = "0.3.0", path = "crates/grana-file" }
+grana-flow = { version = "0.3.0", path = "crates/grana-flow" }
 grana-format = { version = "0.3.0", path = "crates/grana-format" }
 grana-geometry = { version = "0.3.0", path = "crates/grana-geometry" }
 grana-gpu = { version = "0.3.0", path = "crates/grana-gpu" }
@@ -156,6 +157,7 @@ grana-display = { workspace = true }
 grana-evaluate = { workspace = true }
 grana-figure = { workspace = true }
 grana-file = { workspace = true }
+grana-flow = { workspace = true }
 grana-format = { workspace = true }
 grana-gpu = { workspace = true }
 grana-graphics = { workspace = true }
