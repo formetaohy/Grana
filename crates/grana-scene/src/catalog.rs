@@ -133,6 +133,7 @@ fn object_catalog(meta: &Meta<'_>) -> Vec<Column> {
             .external
             .iter()
             .any(|held| held.key() == column && held.is_categorical()),
+        Grouping::Rules(_) => true,
     };
     if grouped {
         columns.push(meta.grouping.column());

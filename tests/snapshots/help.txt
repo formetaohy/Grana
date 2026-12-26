@@ -480,8 +480,8 @@ Arguments:
 Options:
       --series <SERIES>        Zero-based series index
       --preset <PRESET>        Analysis preset; cells and cell-tracking-model use Cellpose-SAM
-                               [default: spots] [possible values: spots, surfaces, cells, filaments,
-                               neurons, tracking, cell-tracking, cell-tracking-model,
+                               [default: spots] [possible values: spots, surfaces, histology, cells,
+                               filaments, neurons, tracking, cell-tracking, cell-tracking-model,
                                colocalization, localizations]
       --channel <CHANNEL>      Channel the preset detects on
       --secondary <SECONDARY>  Second channel of a colocalization pair

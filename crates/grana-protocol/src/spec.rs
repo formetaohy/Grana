@@ -1466,6 +1466,7 @@ pub enum DerivedSpec {
     Ratio(RatioSpec),
     Bleach(BleachSpec),
     Linear(LinearSpec),
+    Stain(StainSpec),
     Boolean(BooleanSpec),
     Plugin(PluginSpec),
     PixelClassifier(PixelClassifierSpec),
@@ -1486,6 +1487,7 @@ impl DerivedSpec {
             Self::Ratio(spec) => &spec.name,
             Self::Bleach(spec) => &spec.name,
             Self::Linear(spec) => &spec.name,
+            Self::Stain(spec) => &spec.name,
             Self::Boolean(spec) => &spec.name,
             Self::Plugin(spec) => &spec.name,
             Self::PixelClassifier(spec) => &spec.name,
@@ -1506,6 +1508,7 @@ impl DerivedSpec {
             Self::Ratio(spec) => &spec.channel,
             Self::Bleach(spec) => &spec.channel,
             Self::Linear(spec) => spec.terms.first().map_or("", |term| term.channel.as_str()),
+            Self::Stain(spec) => &spec.channels[0],
             Self::Boolean(spec) => spec.channels.first().map_or("", String::as_str),
             Self::Plugin(spec) => &spec.channel,
             Self::PixelClassifier(spec) => spec.channels.first().map_or("", String::as_str),
@@ -1521,6 +1524,7 @@ impl DerivedSpec {
                 .iter()
                 .map(|term| term.channel.as_str())
                 .collect(),
+            Self::Stain(spec) => spec.channels[1..].iter().map(String::as_str).collect(),
             Self::Boolean(spec) => spec.channels.iter().map(String::as_str).collect(),
             Self::PixelClassifier(spec) => spec.channels.iter().map(String::as_str).collect(),
             Self::Mask(_)
@@ -1550,6 +1554,7 @@ impl DerivedSpec {
             Self::Ratio(spec) => spec.checked(),
             Self::Bleach(spec) => spec.checked(),
             Self::Linear(spec) => spec.checked(),
+            Self::Stain(spec) => spec.checked(),
             Self::Boolean(spec) => spec.checked(),
             Self::Plugin(spec) => spec.checked(),
             Self::PixelClassifier(spec) => spec.checked(),
@@ -1884,6 +1889,74 @@ impl BackgroundSpec {
         if !(self.radius.is_finite() && self.radius > 0.0) {
             return Err(ProtocolError::Invalid(format!(
                 "the background channel {} measures a positive radius",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StainKind {
+    Hematoxylin,
+    Eosin,
+    Residual,
+}
+
+impl StainKind {
+    pub fn of(kind: grana_scene::StainKind) -> Self {
+        match kind {
+            grana_scene::StainKind::Hematoxylin => Self::Hematoxylin,
+            grana_scene::StainKind::Eosin => Self::Eosin,
+            grana_scene::StainKind::Residual => Self::Residual,
+        }
+    }
+
+    pub fn kind(self) -> grana_scene::StainKind {
+        match self {
+            Self::Hematoxylin => grana_scene::StainKind::Hematoxylin,
+            Self::Eosin => grana_scene::StainKind::Eosin,
+            Self::Residual => grana_scene::StainKind::Residual,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StainSpec {
+    pub(crate) channels: [String; 3],
+    pub(crate) stain: StainKind,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
+}
+
+impl StainSpec {
+    fn checked(&self) -> Result<(), ProtocolError> {
+        derived_common(
+            &self.channels[0],
+            &self.name,
+            self.tint,
+            self.intensity,
+            "stain",
+        )?;
+        if self
+            .channels
+            .iter()
+            .any(|channel| channel.trim().is_empty())
+        {
+            return Err(ProtocolError::Invalid(format!(
+                "the stain channel {} names an empty input channel",
+                self.name
+            )));
+        }
+        if self.channels[0] == self.channels[1]
+            || self.channels[0] == self.channels[2]
+            || self.channels[1] == self.channels[2]
+        {
+            return Err(ProtocolError::Invalid(format!(
+                "the stain channel {} reads three distinct channels",
                 self.name
             )));
         }
@@ -3197,9 +3270,44 @@ pub struct ClassifierCorrectionSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum GroupSpec {
-    Threshold { threshold: f32 },
-    Quantile { column: String, classes: u32 },
-    Category { column: String },
+    Threshold {
+        threshold: f32,
+    },
+    Quantile {
+        column: String,
+        classes: u32,
+    },
+    Category {
+        column: String,
+    },
+    Rules {
+        classes: Vec<RuleSpec>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fallback: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RuleSpec {
+    pub(crate) name: String,
+    pub(crate) when: String,
+}
+
+impl RuleSpec {
+    pub fn new(name: impl Into<String>, when: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            when: when.into(),
+        }
+    }
+
+    pub fn of(rule: &grana_measure::Rule) -> Self {
+        Self {
+            name: rule.name().to_string(),
+            when: rule.condition().expression().to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -4401,6 +4509,10 @@ impl GroupSpec {
             Grouping::Category { column } => Self::Category {
                 column: column.clone(),
             },
+            Grouping::Rules(rules) => Self::Rules {
+                classes: rules.classes().iter().map(RuleSpec::of).collect(),
+                fallback: rules.fallback().map(str::to_string),
+            },
         })
     }
 
@@ -4439,6 +4551,47 @@ impl GroupSpec {
                     column: held.key().to_string(),
                 }
             }
+            Self::Rules { classes, fallback } => {
+                let mut columns = set
+                    .measurements()
+                    .into_iter()
+                    .map(|measurement| measurement.key(keys))
+                    .collect::<Vec<_>>();
+                columns.extend(
+                    set.external_columns()
+                        .iter()
+                        .map(|column| column.key().to_string()),
+                );
+                columns.extend(
+                    set.formula_columns()
+                        .iter()
+                        .map(|column| column.key().to_string()),
+                );
+                let mut rules = Vec::with_capacity(classes.len());
+                for class in classes {
+                    let condition =
+                        grana_measure::Formula::parse(&class.when).map_err(|error| {
+                            invalid(format!(
+                                "rule {} carries an invalid condition: {error}",
+                                class.name
+                            ))
+                        })?;
+                    if let Some(key) = condition.keys().iter().find(|key| !columns.contains(key)) {
+                        return Err(invalid(format!(
+                            "rule {} reads the missing column {key}",
+                            class.name
+                        )));
+                    }
+                    rules.push(
+                        grana_measure::Rule::new(class.name.clone(), condition)
+                            .ok_or_else(|| invalid("names an empty class".to_string()))?,
+                    );
+                }
+                Grouping::Rules(
+                    grana_measure::Rules::new(rules, fallback.clone())
+                        .ok_or_else(|| invalid("has no distinct class names".to_string()))?,
+                )
+            }
         })
     }
 
@@ -4465,6 +4618,38 @@ impl GroupSpec {
             Self::Category { column } => {
                 if column.trim().is_empty() {
                     return invalid("groups by an unnamed column".to_string());
+                }
+            }
+            Self::Rules { classes, fallback } => {
+                if classes.is_empty() && fallback.is_none() {
+                    return invalid("names no classification rule".to_string());
+                }
+                let mut names = Vec::with_capacity(classes.len() + 1);
+                for class in classes {
+                    if class.name.trim().is_empty() {
+                        return invalid("names an empty class".to_string());
+                    }
+                    grana_measure::Formula::parse(&class.when).map_err(|error| {
+                        ProtocolError::Invalid(format!(
+                            "the grouping of {what} has an invalid rule: {error}"
+                        ))
+                    })?;
+                    if names.contains(&class.name) {
+                        return invalid(format!("names the class {} twice", class.name));
+                    }
+                    names.push(class.name.clone());
+                }
+                if let Some(fallback) = fallback {
+                    if fallback.trim().is_empty() {
+                        return invalid("names an empty fallback class".to_string());
+                    }
+                    if names.contains(fallback) {
+                        return invalid(format!("names the class {fallback} twice"));
+                    }
+                    names.push(fallback.clone());
+                }
+                if names.len() > CLASS_MAXIMUM as usize {
+                    return invalid(format!("names {} classes", names.len()));
                 }
             }
         }

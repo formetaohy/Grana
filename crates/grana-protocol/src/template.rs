@@ -5,14 +5,16 @@ use grana_object::{FilamentParams, SpotParams, SurfaceFilter, SurfaceParams, Thr
 use grana_scene::{ObjectKind, ObjectParams};
 
 use crate::{
-    ChannelSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, MoleculesSpec, Protocol,
-    ProtocolError, SetSpec, SourceSpec, TrackExportSpec, TrackSpec, WindowSpec,
+    ChannelSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, DerivedSpec, MoleculesSpec, Protocol,
+    ProtocolError, SetSpec, SourceSpec, StainKind, StainSpec, TrackExportSpec, TrackSpec,
+    WindowSpec,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProtocolPreset {
     Spots,
     Surfaces,
+    Histology,
     Cells,
     Filaments,
     Neurons,
@@ -24,9 +26,10 @@ pub enum ProtocolPreset {
 }
 
 impl ProtocolPreset {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Spots,
         Self::Surfaces,
+        Self::Histology,
         Self::Cells,
         Self::Filaments,
         Self::Neurons,
@@ -41,6 +44,7 @@ impl ProtocolPreset {
         match name {
             "spots" => Some(Self::Spots),
             "surfaces" => Some(Self::Surfaces),
+            "histology" => Some(Self::Histology),
             "cells" => Some(Self::Cells),
             "filaments" => Some(Self::Filaments),
             "neurons" => Some(Self::Neurons),
@@ -57,6 +61,7 @@ impl ProtocolPreset {
         match self {
             Self::Spots => "spots",
             Self::Surfaces => "surfaces",
+            Self::Histology => "histology",
             Self::Cells => "cells",
             Self::Filaments => "filaments",
             Self::Neurons => "neurons",
@@ -142,7 +147,45 @@ impl Protocol {
                 }
             }
         };
-        let primary = resolve(primary, "the preset")?;
+        let stain = if preset == ProtocolPreset::Histology {
+            let rgb = rgb_channels(channels).ok_or_else(|| {
+                ProtocolError::Invalid(
+                    "the histology preset needs a colour dataset with red, green and blue channels"
+                        .to_string(),
+                )
+            })?;
+            Some(StainSpec {
+                channels: rgb,
+                stain: StainKind::Hematoxylin,
+                name: "Hematoxylin".to_string(),
+                tint: [0.45, 0.35, 0.95],
+                intensity: [0.0, 2.0],
+            })
+        } else {
+            None
+        };
+        let mut channel_specs = channel_specs;
+        if let Some(stain) = &stain {
+            channel_specs.push(ChannelSpec {
+                name: stain.name.clone(),
+                enabled: false,
+                opacity: 1.0,
+                window: WindowSpec {
+                    low: stain.intensity[0],
+                    high: stain.intensity[1],
+                },
+                projection: None,
+                gamma: 1.0,
+                equalized: false,
+                transfer: None,
+                tint: Some(stain.tint),
+            });
+        }
+        let primary = if preset == ProtocolPreset::Histology {
+            "Hematoxylin".to_string()
+        } else {
+            resolve(primary, "the preset")?
+        };
         let voxel_volume = if level.extent().z() > 1 {
             spacing.x() * spacing.y() * spacing.z()
         } else {
@@ -284,7 +327,7 @@ impl Protocol {
                 ProtocolPreset::Spots
                 | ProtocolPreset::Tracking
                 | ProtocolPreset::Colocalization => ObjectKind::Spots,
-                ProtocolPreset::Surfaces => ObjectKind::Surfaces,
+                ProtocolPreset::Surfaces | ProtocolPreset::Histology => ObjectKind::Surfaces,
                 ProtocolPreset::Filaments | ProtocolPreset::Neurons => ObjectKind::Filaments,
                 ProtocolPreset::Cells
                 | ProtocolPreset::CellTracking
@@ -329,6 +372,16 @@ impl Protocol {
                     };
                     ObjectParams::Surfaces(params.with_polarity(polarity))
                 }
+                (ProtocolPreset::Histology, ObjectParams::Surfaces(mut params)) => {
+                    assert!(
+                        params.set_field(0, 0.42)
+                            && params.set_field(1, 1.5)
+                            && params.set_field(4, 0.3)
+                            && params.set_field(5, minimum_volume),
+                        "the starter histology surface parameters are valid fields"
+                    );
+                    ObjectParams::Surfaces(params.with_polarity(grana_object::Polarity::Bright))
+                }
                 (ProtocolPreset::Filaments, ObjectParams::Filaments(params)) => {
                     let polarity = match field_dark(primary_channel) {
                         true => grana_object::Polarity::Dark,
@@ -351,7 +404,9 @@ impl Protocol {
                 ProtocolPreset::Spots
                 | ProtocolPreset::Tracking
                 | ProtocolPreset::Colocalization => [1.0, 0.45, 0.1],
-                ProtocolPreset::Surfaces | ProtocolPreset::CellTracking => [0.2, 0.7, 1.0],
+                ProtocolPreset::Surfaces
+                | ProtocolPreset::Histology
+                | ProtocolPreset::CellTracking => [0.2, 0.7, 1.0],
                 ProtocolPreset::Filaments | ProtocolPreset::Neurons => [0.4, 1.0, 0.5],
                 ProtocolPreset::Cells
                 | ProtocolPreset::CellTrackingModel
@@ -411,7 +466,7 @@ impl Protocol {
             render: None,
             time_pages: false,
             channels: channel_specs,
-            derived: Vec::new(),
+            derived: stain.map(DerivedSpec::Stain).into_iter().collect(),
             drifts: Vec::new(),
             registration: None,
             mask_radius: 0.0,
@@ -435,6 +490,31 @@ impl Protocol {
         }
         .checked()
     }
+}
+
+fn rgb_channels(channels: &[ChannelInfo]) -> Option<[String; 3]> {
+    let find = |prefix: &str| {
+        channels
+            .iter()
+            .find(|channel| {
+                let name = channel.name().to_ascii_lowercase();
+                name == prefix || name.starts_with(prefix)
+            })
+            .map(|channel| channel.name().to_string())
+    };
+    if let (Some(red), Some(green), Some(blue)) = (find("red"), find("green"), find("blue"))
+        && red != green
+        && red != blue
+        && green != blue
+    {
+        return Some([red, green, blue]);
+    }
+    let color = channels
+        .iter()
+        .filter(|channel| channel.is_color())
+        .map(|channel| channel.name().to_string())
+        .collect::<Vec<_>>();
+    (color.len() == 3).then(|| [color[0].clone(), color[1].clone(), color[2].clone()])
 }
 
 fn histogram_mean(channel: &ChannelInfo) -> Option<f32> {

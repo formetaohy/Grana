@@ -756,6 +756,7 @@ impl ObjectSet {
                 .external
                 .iter()
                 .any(|held| held.key() == column && held.is_categorical()),
+            Grouping::Rules(_) => true,
         }
     }
 

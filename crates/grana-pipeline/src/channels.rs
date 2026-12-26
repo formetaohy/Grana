@@ -197,6 +197,12 @@ fn spec_digest<'a>(specs: impl IntoIterator<Item = &'a DerivedSpec>) -> u64 {
                 }
                 linear.offset().to_bits().hash(&mut hasher);
             }
+            Operation::Stain(stain) => {
+                stain.kind().code().hash(&mut hasher);
+                for channel in stain.channels() {
+                    channel.hash(&mut hasher);
+                }
+            }
             Operation::Boolean(boolean) => {
                 boolean.operator().code().hash(&mut hasher);
                 for channel in boolean.channels() {
@@ -1030,6 +1036,7 @@ impl Channels {
                     | Operation::Background(_)
                     | Operation::Ratio(_)
                     | Operation::Linear(_)
+                    | Operation::Stain(_)
                     | Operation::Boolean(_)
                     | Operation::PixelClassifier(_) => Kind::Operator,
                     Operation::Distance(distance) => {

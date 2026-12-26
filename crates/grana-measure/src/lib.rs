@@ -50,7 +50,7 @@ pub use filter::{Filter, FilterRule};
 pub use format::{count, number, optional, scientific, significant, with_unit};
 pub use formula::{Formula, FormulaError};
 pub use frame::{Frame, FrameSource, Kind};
-pub use grouping::{CLASS_MAXIMUM, CLASS_MINIMUM, Grouping, Quantile, Threshold};
+pub use grouping::{CLASS_MAXIMUM, CLASS_MINIMUM, Grouping, Quantile, Rule, Rules, Threshold};
 pub use lasso::Lasso;
 pub use logistic::{
     LogisticRegression, SoftmaxRegression, sigmoid, softmax, softmax_into, train_logistic,

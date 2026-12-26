@@ -16,8 +16,8 @@ use crate::{
     OriginSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec, PixelOutputSpec,
     PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol, ProtocolError, RatioSpec, RegionSpec,
     RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec,
-    SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, ThresholdSpec, TrackSpec, TransferSpec,
-    ViewSpec, WarpSpec, WindowSpec,
+    SortSpec, SourceSpec, StainKind, StainSpec, SurfaceEditSpec, TermSpec, ThresholdSpec,
+    TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 
 impl Protocol {
@@ -207,6 +207,36 @@ impl Protocol {
                         DerivedSpec::Linear(LinearSpec {
                             terms,
                             offset: linear.offset(),
+                            name: spec.name().to_string(),
+                            tint: spec.tint(),
+                            intensity: [intensity.min(), intensity.max()],
+                        })
+                    }
+                    grana_scene::Operation::Stain(stain) => {
+                        let channels = stain
+                            .channels()
+                            .iter()
+                            .map(|operand| {
+                                scene
+                                    .dataset
+                                    .channels()
+                                    .get(*operand)
+                                    .ok_or_else(|| {
+                                        ProtocolError::Invalid(format!(
+                                            "the stain channel {} reads a channel of the dataset that left the scene",
+                                            spec.name()
+                                        ))
+                                    })
+                                    .map(|channel| channel.name().to_string())
+                            })
+                            .collect::<Result<Vec<String>, ProtocolError>>()?;
+                        DerivedSpec::Stain(StainSpec {
+                            channels: [
+                                channels[0].clone(),
+                                channels[1].clone(),
+                                channels[2].clone(),
+                            ],
+                            stain: StainKind::of(stain.kind()),
                             name: spec.name().to_string(),
                             tint: spec.tint(),
                             intensity: [intensity.min(), intensity.max()],

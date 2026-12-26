@@ -37,10 +37,10 @@ pub use spec::{
     OverrideSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec, PixelOutputSpec,
     PixelStrokeSpec, PluginSpec, PolaritySpec, PresentationSpec, ProfileSampleSpec, ProfileSpec,
     ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
-    ResolvedMeasure, RestoreSpec, SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec,
-    SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec,
-    SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec, TrackExportSpec, TrackSpec,
-    TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    ResolvedMeasure, RestoreSpec, RuleSpec, SetOperator, SetSpec, ShadingSpec, SliceSpec,
+    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StainKind,
+    StainSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec,
+    TrackExportSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -1066,6 +1066,57 @@ mod tests {
         ));
         assert!(protocol.sets()[0].track.is_some());
         assert_eq!(protocol.sets()[0].track_exports, vec![TrackExportSpec::Ctc]);
+    }
+
+    #[test]
+    fn histology_preset_deconvolves_hematoxylin_and_rules_round_trip() {
+        let channels = ["Red", "Green", "Blue"].map(|name| {
+            ChannelInfo::new(
+                name,
+                [1.0, 1.0, 1.0],
+                Statistics::of(Intensity::new(0.0, 255.0), 2),
+                VoxelFormat::U8,
+            )
+        });
+        let level = Level::new(Extent::new(16, 16, 1), Spacing::new(0.275, 0.275, 0.275));
+        let mut protocol = Protocol::starter(
+            &channels,
+            level,
+            1,
+            ProtocolPreset::Histology,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            &protocol.derived()[0],
+            DerivedSpec::Stain(stain)
+                if stain.channels == ["Red", "Green", "Blue"]
+                    && stain.stain == StainKind::Hematoxylin
+        ));
+        assert_eq!(protocol.channels().len(), 4);
+        assert!(matches!(
+            &protocol.sets()[0].source,
+            SourceSpec::Surfaces { channel, polarity, .. }
+                if channel == "Hematoxylin" && *polarity == PolaritySpec::Bright
+        ));
+        protocol.sets[0].formulas = vec![FormulaSpec {
+            label: "Circularity".to_string(),
+            key: "circularity".to_string(),
+            expression: "4 * 3.14159 * area_um2 / max(perimeter_um * perimeter_um, 0.001)"
+                .to_string(),
+        }];
+        protocol.sets[0].grouping = Some(GroupSpec::Rules {
+            classes: vec![RuleSpec::new(
+                "round",
+                "and(circularity >= 0.85, area_um2 > 0)",
+            )],
+            fallback: Some("other".to_string()),
+        });
+        let text = protocol.to_toml().unwrap();
+        let parsed = Protocol::from_toml(&text).unwrap();
+        assert_eq!(parsed, protocol);
     }
 
     #[test]

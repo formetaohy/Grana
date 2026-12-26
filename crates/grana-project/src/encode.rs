@@ -233,6 +233,13 @@ impl Encode for DerivedSpec {
                 }
                 writer.f32(linear.offset());
             }
+            grana_scene::Operation::Stain(stain) => {
+                writer.u8(15);
+                writer.u8(stain.kind().code());
+                for channel in stain.channels() {
+                    writer.u32(channel as u32);
+                }
+            }
             grana_scene::Operation::Boolean(boolean) => {
                 writer.u8(7);
                 writer.u8(boolean.operator().code());
@@ -1715,6 +1722,21 @@ impl Encode for Grouping {
             Self::Category { column } => {
                 writer.u8(2);
                 writer.string(column);
+            }
+            Self::Rules(rules) => {
+                writer.u8(3);
+                writer.u32(rules.classes().len() as u32);
+                for rule in rules.classes() {
+                    writer.string(rule.name());
+                    writer.string(rule.condition().expression());
+                }
+                match rules.fallback() {
+                    Some(fallback) => {
+                        writer.bool(true);
+                        writer.string(fallback);
+                    }
+                    None => writer.bool(false),
+                }
             }
         }
     }

@@ -312,6 +312,22 @@ impl Decode for DerivedSpec {
                 }
                 Operation::Linear(LinearSpec::new(terms, offset))
             }
+            15 => {
+                let kind = grana_scene::StainKind::from_code(reader.u8()?).ok_or(FAULT_TAG)?;
+                let channels = [
+                    reader.u32()? as usize,
+                    reader.u32()? as usize,
+                    reader.u32()? as usize,
+                ];
+                if channels[0] != source
+                    || channels[0] == channels[1]
+                    || channels[0] == channels[2]
+                    || channels[1] == channels[2]
+                {
+                    return Err(FAULT_VALUE);
+                }
+                Operation::Stain(grana_scene::StainSpec::new(kind, channels))
+            }
             7 => {
                 let operator =
                     grana_scene::BooleanOperator::from_code(reader.u8()?).ok_or(FAULT_TAG)?;
@@ -2726,6 +2742,25 @@ impl Decode for Grouping {
                     return Err(FAULT_VALUE);
                 }
                 Ok(Self::Category { column })
+            }
+            3 => {
+                let count = reader.count(4)?;
+                let mut classes = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    let name = reader.string()?;
+                    let expression = reader.string()?;
+                    let condition =
+                        grana_measure::Formula::parse(&expression).map_err(|_| FAULT_VALUE)?;
+                    classes.push(grana_measure::Rule::new(name, condition).ok_or(FAULT_VALUE)?);
+                }
+                let fallback = if reader.bool()? {
+                    Some(reader.string()?)
+                } else {
+                    None
+                };
+                Ok(Self::Rules(
+                    grana_measure::Rules::new(classes, fallback).ok_or(FAULT_VALUE)?,
+                ))
             }
             _ => Err(FAULT_SHAPE),
         }

@@ -369,9 +369,14 @@ impl Plan<'_> {
     }
 }
 
+struct Fragmentation {
+    covered: f64,
+    components: usize,
+    fragment: f64,
+}
+
 fn dense_dark_foreground(image: &DetectionImage, threshold: f32) -> bool {
     const SIDE: usize = 1024;
-    const MINIMUM_AREA: usize = 16;
     const MINIMUM_COMPONENTS: usize = 4;
     const MINIMUM_FRAGMENT: f64 = 0.08;
     let width = image.dims[0];
@@ -382,21 +387,62 @@ fn dense_dark_foreground(image: &DetectionImage, threshold: f32) -> bool {
     let start_x = (width - span_x) / 2;
     let start_y = (height - span_y) / 2;
     let base = (image.dims[2] / 2) * plane;
+    let crop = Crop {
+        base,
+        span_x,
+        span_y,
+        start_x,
+        start_y,
+        total: (span_x * span_y) as f64,
+    };
+    let dark = fragmentation(image, threshold, true, crop);
+    if dark.covered < 0.5 * crop.total
+        || dark.components < MINIMUM_COMPONENTS
+        || dark.fragment < MINIMUM_FRAGMENT
+    {
+        return false;
+    }
+    let bright = fragmentation(image, threshold, false, crop);
+    dark.fragment > bright.fragment
+}
+
+#[derive(Clone, Copy)]
+struct Crop {
+    base: usize,
+    span_x: usize,
+    span_y: usize,
+    start_x: usize,
+    start_y: usize,
+    total: f64,
+}
+
+fn fragmentation(image: &DetectionImage, threshold: f32, dark: bool, crop: Crop) -> Fragmentation {
+    const MINIMUM_AREA: usize = 16;
+    let width = image.dims[0];
+    let Crop {
+        base,
+        span_x,
+        span_y,
+        start_x,
+        start_y,
+        total,
+    } = crop;
     let mut mask = vec![false; span_x * span_y];
     let mut covered = 0usize;
     for y in 0..span_y {
         let row = base + (start_y + y) * width + start_x;
         let values = image.storage.floats(row, span_x);
         for (x, value) in values.iter().enumerate() {
-            if *value < threshold {
+            let member = if dark {
+                *value < threshold
+            } else {
+                *value >= threshold && value.is_finite()
+            };
+            if member {
                 mask[y * span_x + x] = true;
                 covered += 1;
             }
         }
-    }
-    let total = (span_x * span_y) as f64;
-    if (covered as f64) < 0.5 * total {
-        return false;
     }
     let mut largest = 0usize;
     let mut components = 0usize;
@@ -435,7 +481,11 @@ fn dense_dark_foreground(image: &DetectionImage, threshold: f32) -> bool {
             components += 1;
         }
     }
-    components >= MINIMUM_COMPONENTS && ((covered - largest) as f64) / total >= MINIMUM_FRAGMENT
+    Fragmentation {
+        covered: covered as f64,
+        components,
+        fragment: (covered - largest) as f64 / total,
+    }
 }
 
 fn accumulate(histogram: Option<&mut Histogram>, values: &[f32]) {

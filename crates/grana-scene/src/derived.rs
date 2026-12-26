@@ -22,6 +22,56 @@ pub const MORPHOLOGY_HALO_LIMIT: u32 = 8;
 pub const ENHANCE_HALO_LIMIT: u32 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StainKind {
+    Hematoxylin,
+    Eosin,
+    Residual,
+}
+
+impl StainKind {
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Hematoxylin => 0,
+            Self::Eosin => 1,
+            Self::Residual => 2,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Hematoxylin),
+            1 => Some(Self::Eosin),
+            2 => Some(Self::Residual),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StainSpec {
+    channels: [usize; 3],
+    kind: StainKind,
+}
+
+impl StainSpec {
+    pub fn new(kind: StainKind, channels: [usize; 3]) -> Self {
+        assert!(
+            channels[0] != channels[1] && channels[0] != channels[2] && channels[1] != channels[2],
+            "stain deconvolution reads three distinct channels"
+        );
+        Self { channels, kind }
+    }
+
+    pub fn kind(self) -> StainKind {
+        self.kind
+    }
+
+    pub fn channels(self) -> [usize; 3] {
+        self.channels
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnhanceKind {
     Gradient,
     Tubeness,
@@ -1194,6 +1244,7 @@ pub enum Operation {
     Ratio(RatioSpec),
     Bleach,
     Linear(LinearSpec),
+    Stain(StainSpec),
     Boolean(BooleanSpec),
     Plugin(PluginSpec),
     PixelClassifier(PixelClassifierSpec),
@@ -1214,6 +1265,7 @@ impl Operation {
             | Self::Ratio(_)
             | Self::Bleach
             | Self::Linear(_)
+            | Self::Stain(_)
             | Self::Boolean(_)
             | Self::Plugin(_)
             | Self::PixelClassifier(_)
@@ -1249,6 +1301,7 @@ impl Operation {
             | Self::Ratio(_)
             | Self::Bleach
             | Self::Linear(_)
+            | Self::Stain(_)
             | Self::Boolean(_)
             | Self::Plugin(_)
             | Self::PixelClassifier(_)
@@ -1312,6 +1365,13 @@ impl Operation {
         }
     }
 
+    pub fn stain(&self) -> Option<StainSpec> {
+        match self {
+            Self::Stain(spec) => Some(*spec),
+            _ => None,
+        }
+    }
+
     pub fn boolean(&self) -> Option<&BooleanSpec> {
         match self {
             Self::Boolean(spec) => Some(spec),
@@ -1337,6 +1397,7 @@ impl Operation {
         match self {
             Self::Ratio(spec) => vec![spec.denominator()],
             Self::Linear(spec) => spec.terms().iter().map(|term| term.channel()).collect(),
+            Self::Stain(spec) => spec.channels().into_iter().skip(1).collect(),
             Self::Boolean(spec) => spec.channels().to_vec(),
             Self::PixelClassifier(spec) => spec.channels().to_vec(),
             Self::Mask { .. }
@@ -1379,6 +1440,7 @@ impl Operation {
             | Self::Ratio(_)
             | Self::Bleach
             | Self::Linear(_)
+            | Self::Stain(_)
             | Self::Boolean(_)
             | Self::Plugin(_) => self.clone(),
         }
@@ -1399,6 +1461,7 @@ impl Operation {
             | Self::Ratio(_)
             | Self::Bleach
             | Self::Linear(_)
+            | Self::Stain(_)
             | Self::Boolean(_)
             | Self::Plugin(_)
             | Self::PixelClassifier(_) => Some(0.0),
@@ -1620,6 +1683,23 @@ impl DerivedSpec {
         )
     }
 
+    pub fn stained(
+        kind: StainKind,
+        channels: [usize; 3],
+        name: impl Into<String>,
+        tint: [f32; 3],
+        intensity: Intensity,
+    ) -> Self {
+        let source = channels[0];
+        Self::new(
+            source,
+            name,
+            tint,
+            intensity,
+            Operation::Stain(StainSpec::new(kind, channels)),
+        )
+    }
+
     pub fn processed(
         source: usize,
         name: impl Into<String>,
@@ -1738,6 +1818,7 @@ impl DerivedSpec {
                 .copied()
                 .expect("a linear combination carries the channels it sums")
                 .channel(),
+            Operation::Stain(spec) => spec.channels()[0],
             Operation::Boolean(spec) => spec
                 .channels()
                 .first()
@@ -1764,6 +1845,17 @@ impl DerivedSpec {
                     .collect::<Option<Vec<Term>>>()?,
                 spec.offset(),
             )),
+            Operation::Stain(spec) => {
+                let [first, second, third] = spec.channels();
+                Operation::Stain(StainSpec::new(
+                    spec.kind(),
+                    [
+                        rebased(first, removed)?,
+                        rebased(second, removed)?,
+                        rebased(third, removed)?,
+                    ],
+                ))
+            }
             Operation::Boolean(spec) => Operation::Boolean(BooleanSpec::new(
                 spec.operator(),
                 spec.channels()
@@ -1803,6 +1895,7 @@ impl DerivedSpec {
         };
         let source = match &operation {
             Operation::PixelClassifier(spec) => spec.channels()[0],
+            Operation::Stain(spec) => spec.channels()[0],
             _ => rebased(self.source, removed)?,
         };
         Some(Self {
@@ -1903,7 +1996,7 @@ impl DerivedSpec {
             )
             .with_no_data(NoData::F32(f32::NAN))
             .with_illumination(source.illumination()),
-            Operation::Ratio(_) | Operation::Linear(_) => ChannelInfo::new(
+            Operation::Ratio(_) | Operation::Linear(_) | Operation::Stain(_) => ChannelInfo::new(
                 self.name.clone(),
                 self.tint,
                 Statistics::declared(self.intensity, VoxelSemantics::Scalar),

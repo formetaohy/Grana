@@ -368,6 +368,7 @@ fn derived_detail(spec: &DerivedSpec) -> String {
         DerivedSpec::Ratio(_) => "ratio",
         DerivedSpec::Bleach(_) => "bleach",
         DerivedSpec::Linear(_) => "linear",
+        DerivedSpec::Stain(_) => "stain",
         DerivedSpec::Boolean(_) => "boolean",
         DerivedSpec::Plugin(_) => "plugin",
         DerivedSpec::PixelClassifier(_) => "pixel classifier",
@@ -388,6 +389,7 @@ fn derived_parameters(spec: &DerivedSpec) -> Vec<WorkflowParameter> {
         DerivedSpec::Mask(_)
         | DerivedSpec::Ratio(_)
         | DerivedSpec::Bleach(_)
+        | DerivedSpec::Stain(_)
         | DerivedSpec::Boolean(_) => Vec::new(),
         DerivedSpec::Restore(spec) => {
             let mut parameters = vec![parameter("iterations", f64::from(spec.iterations), true)];
@@ -463,6 +465,7 @@ fn set_derived_parameter(
         DerivedSpec::Mask(_)
         | DerivedSpec::Ratio(_)
         | DerivedSpec::Bleach(_)
+        | DerivedSpec::Stain(_)
         | DerivedSpec::Boolean(_) => Ok(false),
         DerivedSpec::Restore(spec) => match parameter {
             "iterations" => {

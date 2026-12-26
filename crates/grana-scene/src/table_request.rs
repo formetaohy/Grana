@@ -543,11 +543,6 @@ impl MeasureColumns<'_> {
                 values,
             );
         }
-        if group == Group::Object
-            && let Some((column, classes)) = self.grouping.apply(&table, self.keys)
-        {
-            table = table.with_column(column, classes);
-        }
         for formula in self.formulas {
             let key = formula.key();
             if table.column(key).is_some() {
@@ -594,6 +589,11 @@ impl MeasureColumns<'_> {
                 Column::new(formula.label(), key, Unit::Count, 3).prominent(),
                 values,
             );
+        }
+        if group == Group::Object
+            && let Some((column, classes)) = self.grouping.apply(&table, self.keys)
+        {
+            table = table.with_column(column, classes);
         }
         Ok(table)
     }

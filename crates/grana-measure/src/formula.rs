@@ -40,6 +40,12 @@ enum Binary {
     Divide,
     Remainder,
     Power,
+    Greater,
+    GreaterEqual,
+    Less,
+    LessEqual,
+    Equal,
+    NotEqual,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +62,9 @@ enum Function {
     Max,
     Pow,
     Clamp,
+    And,
+    Or,
+    Not,
 }
 
 impl Function {
@@ -73,6 +82,9 @@ impl Function {
             "max" => Some((Self::Max, 2)),
             "pow" => Some((Self::Pow, 2)),
             "clamp" => Some((Self::Clamp, 3)),
+            "and" => Some((Self::And, 2)),
+            "or" => Some((Self::Or, 2)),
+            "not" => Some((Self::Not, 1)),
             _ => None,
         }
     }
@@ -98,7 +110,7 @@ impl Formula {
         if parser.done() {
             return Err(FormulaError::new("the expression is empty"));
         }
-        let root = parser.parse_sum()?;
+        let root = parser.parse_comparison()?;
         parser.skip_space();
         if !parser.done() {
             return Err(FormulaError::new(format!(
@@ -156,6 +168,12 @@ fn evaluate(node: &Node, values: &[Option<f64>]) -> Option<f64> {
                     left % right
                 }
                 Binary::Power => left.powf(right),
+                Binary::Greater => f64::from(left > right),
+                Binary::GreaterEqual => f64::from(left >= right),
+                Binary::Less => f64::from(left < right),
+                Binary::LessEqual => f64::from(left <= right),
+                Binary::Equal => f64::from(left == right),
+                Binary::NotEqual => f64::from(left != right),
             }
         }
         Node::Call(function, arguments) => {
@@ -196,6 +214,9 @@ fn evaluate(node: &Node, values: &[Option<f64>]) -> Option<f64> {
                     }
                     held[0].clamp(held[1], held[2])
                 }
+                Function::And => f64::from(held[0] != 0.0 && held[1] != 0.0),
+                Function::Or => f64::from(held[0] != 0.0 || held[1] != 0.0),
+                Function::Not => f64::from(held[0] == 0.0),
             }
         }
     };
@@ -240,6 +261,33 @@ impl Parser<'_> {
             };
             self.bump();
             let right = self.parse_product()?;
+            left = Node::Binary(binary, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_comparison(&mut self) -> Result<Node, FormulaError> {
+        let mut left = self.parse_sum()?;
+        loop {
+            self.skip_space();
+            let rest = &self.text[self.position..];
+            let (binary, width) = if rest.starts_with(">=") {
+                (Binary::GreaterEqual, 2)
+            } else if rest.starts_with("<=") {
+                (Binary::LessEqual, 2)
+            } else if rest.starts_with("==") {
+                (Binary::Equal, 2)
+            } else if rest.starts_with("!=") {
+                (Binary::NotEqual, 2)
+            } else if rest.starts_with('>') {
+                (Binary::Greater, 1)
+            } else if rest.starts_with('<') {
+                (Binary::Less, 1)
+            } else {
+                break;
+            };
+            self.position += width;
+            let right = self.parse_sum()?;
             left = Node::Binary(binary, Box::new(left), Box::new(right));
         }
         Ok(left)
@@ -297,7 +345,7 @@ impl Parser<'_> {
         match self.peek() {
             Some('(') => {
                 self.bump();
-                let inner = self.parse_sum()?;
+                let inner = self.parse_comparison()?;
                 self.skip_space();
                 if self.bump() != Some(')') {
                     return Err(FormulaError::new(
@@ -390,7 +438,7 @@ impl Parser<'_> {
                 )));
             }
             loop {
-                arguments.push(self.parse_sum()?);
+                arguments.push(self.parse_comparison()?);
                 self.skip_space();
                 match self.peek() {
                     Some(',') => {
@@ -450,6 +498,16 @@ mod tests {
             Some(2.5)
         );
         assert_eq!(value("round(ln(exp(2.4)))", &[]), Some(2.0));
+        assert_eq!(value("2 >= 1 + 1", &[]), Some(1.0));
+        assert_eq!(value("3 < 2", &[]), Some(0.0));
+        assert_eq!(
+            value("min(a > 2, b != 1)", &[Some(4.0), Some(1.0)]),
+            Some(0.0)
+        );
+        assert_eq!(
+            value("and(a >= 2, not(b == 1))", &[Some(2.0), Some(0.0)]),
+            Some(1.0)
+        );
     }
 
     #[test]

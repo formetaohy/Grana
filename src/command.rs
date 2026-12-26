@@ -482,6 +482,7 @@ pub(crate) enum ProtocolCommand {
 pub(crate) enum PresetArg {
     Spots,
     Surfaces,
+    Histology,
     Cells,
     Filaments,
     Neurons,
@@ -497,6 +498,7 @@ impl PresetArg {
         match self {
             Self::Spots => grana_protocol::ProtocolPreset::Spots,
             Self::Surfaces => grana_protocol::ProtocolPreset::Surfaces,
+            Self::Histology => grana_protocol::ProtocolPreset::Histology,
             Self::Cells => grana_protocol::ProtocolPreset::Cells,
             Self::Filaments => grana_protocol::ProtocolPreset::Filaments,
             Self::Neurons => grana_protocol::ProtocolPreset::Neurons,

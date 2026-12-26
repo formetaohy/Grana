@@ -3,11 +3,11 @@ use std::ops::Range;
 
 use rayon::prelude::*;
 
-use grana_core::{ChannelInfo, Extent, Level, Spacing, VoxelData};
+use grana_core::{ChannelInfo, Extent, Level, Spacing, VoxelData, VoxelFormat};
 use grana_scene::{
     BooleanOperator, BooleanSpec, DerivedSpec, EnhanceKind, EnhanceSpec, GAUSSIAN_REACH,
-    LinearSpec, MorphologyKind, Operation, PixelClassifierSpec, enhancement_halo, median_halo,
-    morphology_halo,
+    LinearSpec, MorphologyKind, Operation, PixelClassifierSpec, StainKind, enhancement_halo,
+    median_halo, morphology_halo,
 };
 
 use super::ChannelsError;
@@ -71,6 +71,7 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
         | Operation::Restore(_)
         | Operation::Bleach
         | Operation::Linear(_)
+        | Operation::Stain(_)
         | Operation::Boolean(_)
         | Operation::Plugin(_)
         | Operation::Distance(_) => [0; 3],
@@ -129,6 +130,14 @@ pub(super) fn read(
             ratio_channel(spec, reader, ranges, channels, ratio.denominator())
         }
         Operation::Linear(linear) => linear_channel(spec, reader, ranges, channels, linear),
+        Operation::Stain(stain) => stain_channel(
+            spec,
+            reader,
+            ranges,
+            channels,
+            stain.kind(),
+            stain.channels(),
+        ),
         Operation::Boolean(boolean) => boolean_channel(spec, reader, ranges, channels, boolean),
         Operation::PixelClassifier(classifier) => {
             pixel_classifier_channel(spec, reader, ranges, info, channels, classifier)
@@ -886,6 +895,75 @@ fn linear_channel(
         }
     }
     Ok(VoxelData::F32(values))
+}
+
+fn stain_channel(
+    spec: &DerivedSpec,
+    reader: &dyn RegionSource,
+    ranges: &[Range<u32>; 3],
+    channels: &[ChannelInfo],
+    kind: StainKind,
+    inputs: [usize; 3],
+) -> Result<VoxelData, ChannelsError> {
+    const INVERSE: [[f64; 3]; 3] = [
+        [
+            1.8800025934987228,
+            -0.07359820427011482,
+            -0.5952187095666136,
+        ],
+        [
+            -1.0153665530277993,
+            1.1331677653926262,
+            -0.48168478100817863,
+        ],
+        [-0.5549697873085468, -0.1264159742068192, 1.5724727538187278],
+    ];
+    let reference = match kind {
+        StainKind::Hematoxylin => &INVERSE[0],
+        StainKind::Eosin => &INVERSE[1],
+        StainKind::Residual => &INVERSE[2],
+    };
+    let dims = dims(ranges);
+    let count = dims[0] * dims[1] * dims[2];
+    let mut output = vec![0.0f32; count];
+    let mut present = vec![true; count];
+    let mut values = vec![0.0f32; count];
+    for (slot, input) in inputs.into_iter().enumerate() {
+        let info = channel_info(channels, spec, input)?;
+        let data = reader.read(input, ranges)?;
+        data.write_values_absent_as_nan(info.no_data(), &mut values);
+        let (scale, floor) = match info.format() {
+            VoxelFormat::F32 | VoxelFormat::F64 => {
+                let scale = info.intensity().max();
+                let scale = if scale.is_finite() && scale > 0.0 {
+                    scale
+                } else {
+                    1.0
+                };
+                (scale, f32::EPSILON)
+            }
+            format => {
+                let scale = format.display_maximum().max(1.0);
+                (scale, 1.0 / (scale + 1.0))
+            }
+        };
+        let coefficient = reference[slot];
+        for ((output, present), value) in output.iter_mut().zip(&mut present).zip(&values) {
+            if value.is_finite() && *present {
+                let transmission = (*value / scale).clamp(floor, 1.0);
+                let density = -f64::from(transmission).log10();
+                *output += (coefficient * density) as f32;
+            } else {
+                *present = false;
+            }
+        }
+    }
+    for (output, present) in output.iter_mut().zip(&present) {
+        if !present {
+            *output = f32::NAN;
+        }
+    }
+    Ok(VoxelData::F32(output))
 }
 
 fn boolean_channel(

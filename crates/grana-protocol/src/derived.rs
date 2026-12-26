@@ -91,6 +91,9 @@ impl Protocol {
                 DerivedSpec::Linear(linear) => {
                     operator_info(&linear.name, linear.tint, linear.intensity)
                 }
+                DerivedSpec::Stain(stain) => {
+                    operator_info(&stain.name, stain.tint, stain.intensity)
+                }
                 DerivedSpec::Boolean(boolean) => presence_info(&boolean.name, boolean.tint),
                 DerivedSpec::Plugin(plugin) => {
                     operator_info(&plugin.name, plugin.tint, plugin.intensity)
@@ -246,6 +249,17 @@ impl Protocol {
                         linear.name.clone(),
                         linear.tint,
                         Intensity::new(linear.intensity[0], linear.intensity[1]),
+                    ),
+                    DerivedSpec::Stain(stain) => SceneDerivedSpec::stained(
+                        stain.stain.kind(),
+                        [
+                            operand(&stain.channels[0])?,
+                            operand(&stain.channels[1])?,
+                            operand(&stain.channels[2])?,
+                        ],
+                        stain.name.clone(),
+                        stain.tint,
+                        Intensity::new(stain.intensity[0], stain.intensity[1]),
                     ),
                     DerivedSpec::Boolean(boolean) => SceneDerivedSpec::boolean(
                         operator(boolean.operator),

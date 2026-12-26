@@ -975,6 +975,12 @@ impl Scene {
                     }
                     hash = mix(hash, u64::from(linear.offset().to_bits()));
                 }
+                Operation::Stain(stain) => {
+                    hash = mix(hash, u64::from(stain.kind().code()));
+                    for channel in stain.channels() {
+                        hash = mix(hash, channel as u64);
+                    }
+                }
                 Operation::Boolean(boolean) => {
                     hash = mix(hash, u64::from(boolean.operator().code()));
                     for channel in boolean.channels() {

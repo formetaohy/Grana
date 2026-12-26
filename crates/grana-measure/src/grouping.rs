@@ -1,5 +1,6 @@
 use crate::classifier::PROBABILITY_KEY;
 use crate::column::{Column, Unit};
+use crate::formula::Formula;
 use crate::measured::Measured;
 use crate::metric::Measurement;
 use crate::sample::Sample;
@@ -19,6 +20,75 @@ pub enum Grouping {
     Threshold(Threshold),
     Quantile(Quantile),
     Category { column: String },
+    Rules(Rules),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rule {
+    name: String,
+    condition: Formula,
+}
+
+impl Rule {
+    pub fn new(name: impl Into<String>, condition: Formula) -> Option<Self> {
+        let name = name.into();
+        (!name.trim().is_empty()).then_some(Self { name, condition })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn condition(&self) -> &Formula {
+        &self.condition
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rules {
+    classes: Vec<Rule>,
+    fallback: Option<String>,
+}
+
+impl Rules {
+    pub fn new(classes: Vec<Rule>, fallback: Option<String>) -> Option<Self> {
+        if classes.is_empty() && fallback.is_none() {
+            return None;
+        }
+        let mut names = classes
+            .iter()
+            .map(|rule| rule.name().to_string())
+            .collect::<Vec<_>>();
+        if let Some(fallback) = &fallback {
+            names.push(fallback.clone());
+        }
+        if names.iter().any(|name| name.trim().is_empty())
+            || names
+                .iter()
+                .enumerate()
+                .any(|(index, name)| names[..index].contains(name))
+            || names.len() > CLASS_MAXIMUM as usize
+        {
+            return None;
+        }
+        Some(Self { classes, fallback })
+    }
+
+    pub fn classes(&self) -> &[Rule] {
+        &self.classes
+    }
+
+    pub fn fallback(&self) -> Option<&str> {
+        self.fallback.as_deref()
+    }
+
+    fn categories(&self) -> Vec<String> {
+        self.classes
+            .iter()
+            .map(|rule| rule.name().to_string())
+            .chain(self.fallback.clone())
+            .collect()
+    }
 }
 
 impl Default for Grouping {
@@ -47,6 +117,45 @@ impl Grouping {
                     values.as_ref().clone(),
                 ))
             }
+            Self::Rules(rules) => {
+                let categories = rules.categories();
+                let mut sources = Vec::with_capacity(rules.classes.len());
+                for rule in &rules.classes {
+                    let mut columns = Vec::with_capacity(rule.condition().keys().len());
+                    for key in rule.condition().keys() {
+                        let column = table.column(key)?;
+                        columns.push(table.materialize(column));
+                    }
+                    sources.push(columns);
+                }
+                let fallback = rules.fallback.as_ref().map(|_| rules.classes.len());
+                let mut values = Vec::with_capacity(table.rows());
+                for row in 0..table.rows() {
+                    let mut code = None;
+                    for (slot, rule) in rules.classes.iter().enumerate() {
+                        let inputs = sources[slot]
+                            .iter()
+                            .map(|column| column.get(row).and_then(|value| value.present()))
+                            .collect::<Vec<_>>();
+                        if inputs.iter().all(Option::is_some)
+                            && rule
+                                .condition()
+                                .evaluate(&inputs)
+                                .is_some_and(|value| value != 0.0)
+                        {
+                            code = Some(slot);
+                            break;
+                        }
+                    }
+                    let code = code.or(fallback);
+                    values
+                        .push(code.map_or(Measured::ABSENT, |code| Measured::new(code as f64, 1)));
+                }
+                Some((
+                    Column::categorical(CLASS_LABEL, CLASS_KEY, categories),
+                    values,
+                ))
+            }
         }
     }
 
@@ -70,7 +179,7 @@ impl Grouping {
                 let values = table.materialize(table.column(&quantile.measurement.key(keys))?);
                 quantile.codes(&values)?
             }
-            Self::Category { .. } => return None,
+            Self::Category { .. } | Self::Rules(_) => return None,
         };
         Some(values)
     }
