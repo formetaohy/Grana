@@ -1,7 +1,14 @@
 use std::collections::HashMap;
 
+use foldhash::fast::RandomState;
+
 use crate::error::Error;
-use crate::mask::Mask;
+use crate::mask::{Mask, MaskSource};
+
+const BLOCK_VOXELS: u64 = 8 * 1024 * 1024;
+const TILE_WIDTH: u32 = 2048;
+
+type FastMap<K, V> = HashMap<K, V, RandomState>;
 
 #[derive(Clone, Debug)]
 pub struct MaskMetrics {
@@ -43,11 +50,7 @@ pub fn evaluate_masks(
     truth: &[Mask],
     iou_threshold: f32,
 ) -> Result<MaskEvaluation, Error> {
-    if !(iou_threshold.is_finite() && (0.0..=1.0).contains(&iou_threshold)) {
-        return Err(Error::Invalid {
-            detail: "the IoU threshold is a finite number between 0 and 1".to_string(),
-        });
-    }
+    check_threshold(iou_threshold)?;
     if prediction.len() != truth.len() {
         return Err(Error::Invalid {
             detail: format!(
@@ -74,15 +77,106 @@ pub fn evaluate_masks(
                 ),
             });
         }
-        let score = frame_metrics(predicted, expected, f64::from(iou_threshold));
+        let stats = FrameStats::from_pair(expected.labels(), predicted.labels());
+        let score = frame_metrics(stats, Some(index as u32), f64::from(iou_threshold));
         total.add(&score);
-        frames.push(MaskMetrics {
-            frame: Some(index as u32),
-            ..score
-        });
+        frames.push(score);
     }
     let summary = total.finish(None);
     Ok(MaskEvaluation { frames, summary })
+}
+
+pub fn evaluate_sources(
+    prediction: &mut MaskSource,
+    truth: &mut MaskSource,
+    iou_threshold: f32,
+) -> Result<MaskEvaluation, Error> {
+    check_threshold(iou_threshold)?;
+    if prediction.frames() != truth.frames() {
+        return Err(Error::Invalid {
+            detail: format!(
+                "the prediction holds {} frames and the truth holds {}",
+                prediction.frames(),
+                truth.frames()
+            ),
+        });
+    }
+    if truth.frames() == 0 {
+        return Err(Error::Invalid {
+            detail: "the evaluation holds no frame".to_string(),
+        });
+    }
+    let truth_extent = truth.extent();
+    let prediction_extent = prediction.extent();
+    if prediction_extent != truth_extent {
+        return Err(Error::Invalid {
+            detail: format!(
+                "frame 0 has extent {prediction_extent:?} in the prediction and {truth_extent:?} in the truth"
+            ),
+        });
+    }
+    let layout = blocks(truth_extent);
+    let threshold = f64::from(iou_threshold);
+    let mut frames = Vec::with_capacity(truth.frames() as usize);
+    let mut total = Accumulator::default();
+    for frame in 0..truth.frames() {
+        let mut stats = FrameStats::default();
+        for &(origin, size) in &layout {
+            let expected = truth.read_block(frame, origin, size)?;
+            let predicted = prediction.read_block(frame, origin, size)?;
+            stats.add_block(&expected, &predicted);
+        }
+        let score = frame_metrics(stats, Some(frame), threshold);
+        total.add(&score);
+        frames.push(score);
+    }
+    let summary = total.finish(None);
+    Ok(MaskEvaluation { frames, summary })
+}
+
+fn check_threshold(iou_threshold: f32) -> Result<(), Error> {
+    if iou_threshold.is_finite() && (0.0..=1.0).contains(&iou_threshold) {
+        Ok(())
+    } else {
+        Err(Error::Invalid {
+            detail: "the IoU threshold is a finite number between 0 and 1".to_string(),
+        })
+    }
+}
+
+pub(crate) fn blocks(extent: [u32; 3]) -> Vec<([u32; 3], [u32; 3])> {
+    let [width, height, depth] = extent;
+    if width == 0 || height == 0 || depth == 0 {
+        return Vec::new();
+    }
+    let plane = u64::from(width) * u64::from(height);
+    let mut out = Vec::new();
+    if plane <= BLOCK_VOXELS {
+        let step = (BLOCK_VOXELS / plane).max(1).min(u64::from(depth)) as u32;
+        let mut z = 0;
+        while z < depth {
+            let span = step.min(depth - z);
+            out.push(([0, 0, z], [width, height, span]));
+            z += span;
+        }
+    } else {
+        let tile_width = TILE_WIDTH.min(width);
+        let tile_height = ((BLOCK_VOXELS / u64::from(tile_width)).max(1) as u32).min(height);
+        for z in 0..depth {
+            let mut y = 0;
+            while y < height {
+                let span_y = tile_height.min(height - y);
+                let mut x = 0;
+                while x < width {
+                    let span_x = tile_width.min(width - x);
+                    out.push(([x, y, z], [span_x, span_y, 1]));
+                    x += span_x;
+                }
+                y += span_y;
+            }
+        }
+    }
+    out
 }
 
 fn safe_ratio(numerator: f64, denominator: f64) -> f64 {
@@ -92,27 +186,57 @@ fn safe_ratio(numerator: f64, denominator: f64) -> f64 {
     }
 }
 
-fn frame_metrics(predicted: &Mask, expected: &Mask, threshold: f64) -> MaskMetrics {
-    let truth_areas = expected.areas();
-    let predicted_areas = predicted.areas();
-    let truth_objects = truth_areas.len() as u64;
-    let predicted_objects = predicted_areas.len() as u64;
-    let mut truth_pixels = 0u64;
-    let mut predicted_pixels = 0u64;
-    let mut intersection_pixels = 0u64;
-    let mut overlap: HashMap<(u32, u32), u64> = HashMap::new();
-    for (&truth, &prediction) in expected.labels().iter().zip(predicted.labels()) {
-        if truth != 0 {
-            truth_pixels += 1;
-        }
-        if prediction != 0 {
-            predicted_pixels += 1;
-        }
-        if truth != 0 && prediction != 0 {
-            intersection_pixels += 1;
-            *overlap.entry((truth, prediction)).or_insert(0) += 1;
+#[derive(Default)]
+struct FrameStats {
+    truth_areas: FastMap<u32, u64>,
+    predicted_areas: FastMap<u32, u64>,
+    overlap: FastMap<(u32, u32), u64>,
+    truth_pixels: u64,
+    predicted_pixels: u64,
+    intersection_pixels: u64,
+}
+
+impl FrameStats {
+    fn from_pair(truth: &[u32], prediction: &[u32]) -> Self {
+        let mut stats = Self::default();
+        stats.add_block(truth, prediction);
+        stats
+    }
+
+    fn add_block(&mut self, truth: &[u32], prediction: &[u32]) {
+        assert_eq!(
+            truth.len(),
+            prediction.len(),
+            "a mask block pair holds the same voxels"
+        );
+        for (&expected, &predicted) in truth.iter().zip(prediction) {
+            if expected != 0 {
+                self.truth_pixels += 1;
+                *self.truth_areas.entry(expected).or_insert(0) += 1;
+            }
+            if predicted != 0 {
+                self.predicted_pixels += 1;
+                *self.predicted_areas.entry(predicted).or_insert(0) += 1;
+            }
+            if expected != 0 && predicted != 0 {
+                self.intersection_pixels += 1;
+                *self.overlap.entry((expected, predicted)).or_insert(0) += 1;
+            }
         }
     }
+}
+
+fn frame_metrics(stats: FrameStats, frame: Option<u32>, threshold: f64) -> MaskMetrics {
+    let FrameStats {
+        truth_areas,
+        predicted_areas,
+        overlap,
+        truth_pixels,
+        predicted_pixels,
+        intersection_pixels,
+    } = stats;
+    let truth_objects = truth_areas.len() as u64;
+    let predicted_objects = predicted_areas.len() as u64;
     let dice = match truth_pixels + predicted_pixels {
         0 => 1.0,
         total => 2.0 * intersection_pixels as f64 / total as f64,
@@ -122,7 +246,7 @@ fn frame_metrics(predicted: &Mask, expected: &Mask, threshold: f64) -> MaskMetri
         union => intersection_pixels as f64 / union as f64,
     };
 
-    let mut seg_contributions: HashMap<u32, f64> = HashMap::new();
+    let mut seg_contributions: FastMap<u32, f64> = FastMap::with_hasher(RandomState::default());
     for (&(truth_label, prediction_label), &intersection) in &overlap {
         let truth_area = truth_areas[&truth_label] as f64;
         let predicted_area = predicted_areas[&prediction_label] as f64;
@@ -159,8 +283,8 @@ fn frame_metrics(predicted: &Mask, expected: &Mask, threshold: f64) -> MaskMetri
             .then_with(|| left.0.cmp(&right.0))
             .then_with(|| left.1.cmp(&right.1))
     });
-    let mut truth_matched = HashMap::new();
-    let mut predicted_matched = HashMap::new();
+    let mut truth_matched = FastMap::with_hasher(RandomState::default());
+    let mut predicted_matched = FastMap::with_hasher(RandomState::default());
     let mut matched_iou_sum = 0.0;
     let mut matched_dice_sum = 0.0;
     for (truth_label, prediction_label, score, intersection) in candidates {
@@ -194,7 +318,7 @@ fn frame_metrics(predicted: &Mask, expected: &Mask, threshold: f64) -> MaskMetri
         total => 2.0 * precision * recall / total,
     };
     MaskMetrics {
-        frame: None,
+        frame,
         truth_objects,
         predicted_objects,
         matched,
@@ -337,5 +461,20 @@ mod tests {
         assert!((summary.iou - 1.0 / 3.0).abs() < 1e-12);
         assert!((summary.f1 - 0.5).abs() < 1e-12);
         assert!((summary.seg - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn blocks_partition_the_extent() {
+        for extent in [[4, 4, 1], [300, 200, 5], [2049, 4100, 1]] {
+            let mut covered = 0u64;
+            for (origin, size) in blocks(extent) {
+                for axis in 0..3 {
+                    assert!(origin[axis] + size[axis] <= extent[axis]);
+                }
+                covered += u64::from(size[0]) * u64::from(size[1]) * u64::from(size[2]);
+            }
+            let total = extent.iter().map(|side| u64::from(*side)).product::<u64>();
+            assert_eq!(covered, total);
+        }
     }
 }

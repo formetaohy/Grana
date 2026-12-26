@@ -1,7 +1,6 @@
-use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use grana_core::VoxelData;
 use grana_warp::Warp;
@@ -72,8 +71,8 @@ impl Mask {
         ids.len()
     }
 
-    pub fn areas(&self) -> HashMap<u32, u64> {
-        let mut areas = HashMap::new();
+    pub fn areas(&self) -> std::collections::HashMap<u32, u64> {
+        let mut areas = std::collections::HashMap::new();
         for label in &self.labels {
             if *label != 0 {
                 *areas.entry(*label).or_insert(0) += 1;
@@ -94,42 +93,350 @@ impl Mask {
     }
 }
 
-pub fn open(path: &Path, label: Option<&str>) -> Result<Vec<Mask>, Error> {
-    open_at(path, label, None)
+enum Backend {
+    Store {
+        path: PathBuf,
+        labels: Labels,
+        name: String,
+        level: usize,
+    },
+    Image {
+        path: PathBuf,
+        image: Box<Image>,
+    },
+    Png {
+        path: PathBuf,
+        mask: Option<Mask>,
+    },
+    Directory {
+        entries: Vec<DirectoryEntry>,
+        cache: Option<(usize, Loaded)>,
+    },
 }
 
-pub fn open_at(
-    path: &Path,
-    label: Option<&str>,
-    extent: Option<[u32; 3]>,
-) -> Result<Vec<Mask>, Error> {
-    if path.is_dir() {
-        if ["zarr.json", ".zgroup"]
-            .iter()
-            .any(|name| path.join(name).is_file())
-        {
-            return open_store(path, label, extent);
+struct DirectoryEntry {
+    path: PathBuf,
+    kind: DirectoryKind,
+    first_frame: u32,
+    frames: u32,
+}
+
+enum DirectoryKind {
+    Png,
+    Image,
+}
+
+enum Loaded {
+    Png(Mask),
+    Image(Box<Image>),
+}
+
+pub struct MaskSource {
+    backend: Backend,
+    frames: u32,
+    extent: [u32; 3],
+}
+
+impl MaskSource {
+    pub fn open(path: &Path, label: Option<&str>, extent: Option<[u32; 3]>) -> Result<Self, Error> {
+        if path.is_dir() {
+            if ["zarr.json", ".zgroup"]
+                .iter()
+                .any(|name| path.join(name).is_file())
+            {
+                return store(path, label, extent);
+            }
+            return directory(path);
         }
-        return open_directory(path);
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        match extension.as_str() {
+            "png" => {
+                let extent = png_extent(path)?;
+                Ok(Self {
+                    backend: Backend::Png {
+                        path: path.to_path_buf(),
+                        mask: None,
+                    },
+                    frames: 1,
+                    extent,
+                })
+            }
+            "tif" | "tiff" | "bmp" => image(path, extent),
+            "ozx" => store(path, label, extent),
+            _ => Err(Error::Unsupported {
+                path: path.display().to_string(),
+                detail:
+                    "mask inputs are png, bmp, tif, tiff, mask folders, or OME-Zarr label stores"
+                        .to_string(),
+            }),
+        }
     }
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match extension.as_str() {
-        "png" => Ok(vec![png_mask(path)?]),
-        "tif" | "tiff" | "bmp" => open_image(path),
-        "ozx" => open_store(path, label, extent),
-        _ => Err(Error::Unsupported {
-            path: path.display().to_string(),
-            detail: "mask inputs are png, bmp, tif, tiff, mask folders, or OME-Zarr label stores"
-                .to_string(),
-        }),
+
+    pub fn frames(&self) -> u32 {
+        self.frames
+    }
+
+    pub fn extent(&self) -> [u32; 3] {
+        self.extent
+    }
+
+    pub fn read_block(
+        &mut self,
+        frame: u32,
+        origin: [u32; 3],
+        size: [u32; 3],
+    ) -> Result<Vec<u32>, Error> {
+        if frame >= self.frames {
+            return Err(Error::Invalid {
+                detail: format!(
+                    "the mask holds {} frames but frame {frame} was requested",
+                    self.frames
+                ),
+            });
+        }
+        for axis in 0..3 {
+            if size[axis] == 0
+                || origin[axis]
+                    .checked_add(size[axis])
+                    .is_none_or(|end| end > self.extent[axis])
+            {
+                return Err(Error::Invalid {
+                    detail: "the requested block lies outside the mask extent".to_string(),
+                });
+            }
+        }
+        let ranges = [
+            origin[0]..origin[0] + size[0],
+            origin[1]..origin[1] + size[1],
+            origin[2]..origin[2] + size[2],
+        ];
+        match &mut self.backend {
+            Backend::Store {
+                path,
+                labels,
+                name,
+                level,
+            } => {
+                let held = labels.get(name).expect("the checked label exists");
+                held.read(frame, *level, &ranges, [0, 0, 0])
+                    .map_err(|error| Error::Read {
+                        path: path.display().to_string(),
+                        detail: error.to_string(),
+                    })
+            }
+            Backend::Image { path, image } => read_image_block(path, image, frame, &ranges),
+            Backend::Png { path, mask } => {
+                let mask = load_png(path, mask)?;
+                Ok(crop(mask, origin, size))
+            }
+            Backend::Directory { entries, cache } => {
+                let index = entries
+                    .iter()
+                    .position(|entry| {
+                        frame >= entry.first_frame && frame < entry.first_frame + entry.frames
+                    })
+                    .expect("a checked frame belongs to a directory entry");
+                let entry = &entries[index];
+                if cache.as_ref().is_none_or(|(held, _)| *held != index) {
+                    let loaded = match entry.kind {
+                        DirectoryKind::Png => Loaded::Png(png_mask(&entry.path)?),
+                        DirectoryKind::Image => {
+                            Loaded::Image(Box::new(open_mask_image(&entry.path)?))
+                        }
+                    };
+                    *cache = Some((index, loaded));
+                }
+                match cache
+                    .as_ref()
+                    .map(|(_, loaded)| loaded)
+                    .expect("the directory entry is loaded")
+                {
+                    Loaded::Png(mask) => {
+                        if frame != entry.first_frame {
+                            return Err(Error::Invalid {
+                                detail: "a PNG mask holds a single frame".to_string(),
+                            });
+                        }
+                        Ok(crop(mask, origin, size))
+                    }
+                    Loaded::Image(image) => {
+                        let local = frame - entry.first_frame;
+                        read_image_block(&entry.path, image, local, &ranges)
+                    }
+                }
+            }
+        }
     }
 }
 
-fn open_directory(path: &Path) -> Result<Vec<Mask>, Error> {
+fn read_image_block(
+    path: &Path,
+    image: &Image,
+    frame: u32,
+    ranges: &[std::ops::Range<u32>; 3],
+) -> Result<Vec<u32>, Error> {
+    let data = image
+        .read_region(frame, 0, 0, ranges, &Warp::IDENTITY)
+        .map_err(|error| Error::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?;
+    labels_of(path, &data)
+}
+
+fn load_png<'a>(path: &Path, held: &'a mut Option<Mask>) -> Result<&'a Mask, Error> {
+    if held.is_none() {
+        *held = Some(png_mask(path)?);
+    }
+    Ok(held.as_ref().expect("the PNG mask is loaded"))
+}
+
+fn crop(mask: &Mask, origin: [u32; 3], size: [u32; 3]) -> Vec<u32> {
+    let extent = mask.extent();
+    let stride = extent[0] as usize;
+    let width = size[0] as usize;
+    let mut out = Vec::with_capacity(size[0] as usize * size[1] as usize * size[2] as usize);
+    for z in origin[2]..origin[2] + size[2] {
+        for y in origin[1]..origin[1] + size[1] {
+            let start =
+                z as usize * extent[1] as usize * stride + y as usize * stride + origin[0] as usize;
+            out.extend_from_slice(&mask.labels()[start..start + width]);
+        }
+    }
+    out
+}
+
+fn store(path: &Path, label: Option<&str>, extent: Option<[u32; 3]>) -> Result<MaskSource, Error> {
+    let source = Source::file_series(path.to_path_buf(), 0);
+    let labels = match Image::open_stored_with_cache(&source, None) {
+        Ok(image) => {
+            let labels = image.labels().map_err(|error| Error::Read {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            })?;
+            if labels.images().is_empty() {
+                Labels::read_archive(path).map_err(|error| Error::Read {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
+                })?
+            } else {
+                labels
+            }
+        }
+        Err(_) => Labels::read_archive(path).map_err(|error| Error::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })?,
+    };
+    let chosen = match label {
+        Some(name) => labels.get(name).ok_or_else(|| Error::Invalid {
+            detail: format!(
+                "{} holds no label image named {name}; available: {}",
+                path.display(),
+                labels.names().collect::<Vec<_>>().join(", ")
+            ),
+        })?,
+        None => {
+            let images = labels.images();
+            if images.len() == 1 {
+                &images[0]
+            } else {
+                return Err(Error::Invalid {
+                    detail: format!(
+                        "{} holds {} label images; pass --label with one of: {}",
+                        path.display(),
+                        images.len(),
+                        labels.names().collect::<Vec<_>>().join(", ")
+                    ),
+                });
+            }
+        }
+    };
+    let name = chosen.name().to_string();
+    let index = extent
+        .and_then(|extent| {
+            (0..chosen.level_count()).find(|index| {
+                chosen
+                    .level(*index)
+                    .map(|level| {
+                        let size = level.extent();
+                        [size.x(), size.y(), size.z()] == extent
+                    })
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(0);
+    let level = chosen.level(index).ok_or_else(|| Error::Invalid {
+        detail: format!("{} has no full-resolution label level", path.display()),
+    })?;
+    let size = level.extent();
+    let extent = [size.x(), size.y(), size.z()];
+    let frames = chosen.frames();
+    Ok(MaskSource {
+        backend: Backend::Store {
+            path: path.to_path_buf(),
+            labels,
+            name,
+            level: index,
+        },
+        frames,
+        extent,
+    })
+}
+
+fn image(path: &Path, _extent: Option<[u32; 3]>) -> Result<MaskSource, Error> {
+    let image = open_mask_image(path)?;
+    let level = image.pyramid().level(0);
+    let size = level.extent();
+    let extent = [size.x(), size.y(), size.z()];
+    let frames = image.pyramid().frame_count();
+    Ok(MaskSource {
+        backend: Backend::Image {
+            path: path.to_path_buf(),
+            image: Box::new(image),
+        },
+        frames,
+        extent,
+    })
+}
+
+fn open_mask_image(path: &Path) -> Result<Image, Error> {
+    let source = Source::file_series(path.to_path_buf(), 0);
+    let image = Image::open_stored_with_cache(&source, None).map_err(|error| Error::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    if image.pyramid().channel_count() != 1 {
+        return Err(Error::Unsupported {
+            path: path.display().to_string(),
+            detail: format!(
+                "a mask holds one channel, the image holds {}",
+                image.pyramid().channel_count()
+            ),
+        });
+    }
+    Ok(image)
+}
+
+fn png_extent(path: &Path) -> Result<[u32; 3], Error> {
+    let file = File::open(path).map_err(|error| Error::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    let decoder = png::Decoder::new(BufReader::new(file));
+    let reader = decoder.read_info().map_err(|error| Error::Decode {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    let info = reader.info();
+    Ok([info.width, info.height, 1])
+}
+
+fn directory(path: &Path) -> Result<MaskSource, Error> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(path).map_err(|error| Error::Read {
         path: path.display().to_string(),
@@ -150,7 +457,7 @@ fn open_directory(path: &Path) -> Result<Vec<Mask>, Error> {
             .unwrap_or_default()
             .to_ascii_lowercase();
         if matches!(extension.as_str(), "png" | "tif" | "tiff" | "bmp") {
-            files.push((name, entry.path()));
+            files.push((name, extension, entry.path()));
         }
     }
     files.sort_by(|left, right| natural_order(&left.0, &right.0));
@@ -159,17 +466,71 @@ fn open_directory(path: &Path) -> Result<Vec<Mask>, Error> {
             detail: format!("{} holds no png, bmp or tif mask files", path.display()),
         });
     }
-    let mut masks = Vec::with_capacity(files.len());
-    for (_, file) in files {
-        let is_png = file
-            .extension()
-            .and_then(|value| value.to_str())
-            .is_some_and(|value| value.eq_ignore_ascii_case("png"));
-        if is_png {
-            masks.push(png_mask(&file)?);
+    let mut entries = Vec::with_capacity(files.len());
+    let mut frames = 0u32;
+    let mut extent = None;
+    for (_, extension, file) in files {
+        let (kind, file_frames, file_extent) = if extension == "png" {
+            (DirectoryKind::Png, 1, png_extent(&file)?)
         } else {
-            masks.extend(open_image(&file)?);
+            let image = open_mask_image(&file)?;
+            let level = image.pyramid().level(0);
+            let size = level.extent();
+            (
+                DirectoryKind::Image,
+                image.pyramid().frame_count(),
+                [size.x(), size.y(), size.z()],
+            )
+        };
+        match extent {
+            None => extent = Some(file_extent),
+            Some(held) if held != file_extent => {
+                return Err(Error::Invalid {
+                    detail: format!(
+                        "{} holds mask frames of different extents: {held:?} and {file_extent:?}",
+                        path.display()
+                    ),
+                });
+            }
+            Some(_) => {}
         }
+        entries.push(DirectoryEntry {
+            path: file,
+            kind,
+            first_frame: frames,
+            frames: file_frames,
+        });
+        frames = frames
+            .checked_add(file_frames)
+            .ok_or_else(|| Error::Invalid {
+                detail: format!("{} holds too many mask frames", path.display()),
+            })?;
+    }
+    Ok(MaskSource {
+        backend: Backend::Directory {
+            entries,
+            cache: None,
+        },
+        frames,
+        extent: extent.expect("a non-empty directory holds a mask extent"),
+    })
+}
+
+pub fn open(path: &Path, label: Option<&str>) -> Result<Vec<Mask>, Error> {
+    open_at(path, label, None)
+}
+
+pub fn open_at(
+    path: &Path,
+    label: Option<&str>,
+    extent: Option<[u32; 3]>,
+) -> Result<Vec<Mask>, Error> {
+    let mut source = MaskSource::open(path, label, extent)?;
+    let extent = source.extent();
+    let mut masks = Vec::with_capacity(source.frames() as usize);
+    for frame in 0..source.frames() {
+        let labels = source.read_block(frame, [0, 0, 0], extent)?;
+        masks.push(Mask::new(extent, labels));
     }
     Ok(masks)
 }
@@ -226,122 +587,6 @@ pub fn open_single(path: &Path) -> Result<Mask, Error> {
         });
     }
     Ok(masks.remove(0))
-}
-
-fn open_store(
-    path: &Path,
-    label: Option<&str>,
-    extent: Option<[u32; 3]>,
-) -> Result<Vec<Mask>, Error> {
-    let source = Source::file_series(path.to_path_buf(), 0);
-    let labels = match Image::open_stored_with_cache(&source, None) {
-        Ok(image) => {
-            let labels = image.labels().map_err(|error| Error::Read {
-                path: path.display().to_string(),
-                detail: error.to_string(),
-            })?;
-            if labels.images().is_empty() {
-                Labels::read_archive(path).map_err(|error| Error::Read {
-                    path: path.display().to_string(),
-                    detail: error.to_string(),
-                })?
-            } else {
-                labels
-            }
-        }
-        Err(_) => Labels::read_archive(path).map_err(|error| Error::Read {
-            path: path.display().to_string(),
-            detail: error.to_string(),
-        })?,
-    };
-    let chosen = match label {
-        Some(name) => labels.get(name).ok_or_else(|| Error::Invalid {
-            detail: format!(
-                "{} holds no label image named {name}; available: {}",
-                path.display(),
-                labels.names().collect::<Vec<_>>().join(", ")
-            ),
-        })?,
-        None => {
-            let images = labels.images();
-            if images.len() == 1 {
-                &images[0]
-            } else {
-                return Err(Error::Invalid {
-                    detail: format!(
-                        "{} holds {} label images; pass --label with one of: {}",
-                        path.display(),
-                        images.len(),
-                        labels.names().collect::<Vec<_>>().join(", ")
-                    ),
-                });
-            }
-        }
-    };
-    let index = extent
-        .and_then(|extent| {
-            (0..chosen.level_count()).find(|index| {
-                chosen
-                    .level(*index)
-                    .map(|level| {
-                        let size = level.extent();
-                        [size.x(), size.y(), size.z()] == extent
-                    })
-                    .unwrap_or(false)
-            })
-        })
-        .unwrap_or(0);
-    let level = chosen.level(index).ok_or_else(|| Error::Invalid {
-        detail: format!("{} has no full-resolution label level", path.display()),
-    })?;
-    let extent = level.extent();
-    let extent = [extent.x(), extent.y(), extent.z()];
-    let frames = chosen.frames();
-    let mut masks = Vec::with_capacity(frames as usize);
-    for time in 0..frames {
-        let ranges = [0..extent[0], 0..extent[1], 0..extent[2]];
-        let labels = chosen
-            .read(time, index, &ranges, [0, 0, 0])
-            .map_err(|error| Error::Read {
-                path: path.display().to_string(),
-                detail: error.to_string(),
-            })?;
-        masks.push(Mask::new(extent, labels));
-    }
-    Ok(masks)
-}
-
-fn open_image(path: &Path) -> Result<Vec<Mask>, Error> {
-    let source = Source::file_series(path.to_path_buf(), 0);
-    let image = Image::open_stored_with_cache(&source, None).map_err(|error| Error::Read {
-        path: path.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    if image.pyramid().channel_count() != 1 {
-        return Err(Error::Unsupported {
-            path: path.display().to_string(),
-            detail: format!(
-                "a mask holds one channel, the image holds {}",
-                image.pyramid().channel_count()
-            ),
-        });
-    }
-    let level = image.pyramid().level(0);
-    let extent = level.extent();
-    let sizes = [extent.x(), extent.y(), extent.z()];
-    let ranges = [0..sizes[0], 0..sizes[1], 0..sizes[2]];
-    let frames = image.pyramid().frame_count();
-    let mut masks = Vec::with_capacity(frames as usize);
-    for time in 0..frames {
-        let data = image
-            .read_region(time, 0, 0, &ranges, &Warp::IDENTITY)
-            .map_err(|error| Error::Read {
-                path: path.display().to_string(),
-                detail: error.to_string(),
-            })?;
-        masks.push(Mask::new(sizes, labels_of(path, &data)?));
-    }
-    Ok(masks)
 }
 
 fn labels_of(path: &Path, data: &VoxelData) -> Result<Vec<u32>, Error> {

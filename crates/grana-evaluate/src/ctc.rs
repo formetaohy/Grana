@@ -864,7 +864,7 @@ pub struct SegEvaluation {
 
 enum SegSource {
     Frames(Frames),
-    List(Vec<Mask>),
+    Stream(crate::mask::MaskSource),
 }
 
 impl SegSource {
@@ -887,15 +887,137 @@ impl SegSource {
                 return Ok(Self::Frames(Frames::open(path, &["mask", "man_track"])?));
             }
         }
-        Ok(Self::List(mask::open(path, label)?))
+        Ok(Self::Stream(crate::mask::MaskSource::open(
+            path, label, None,
+        )?))
     }
 
-    fn get(&self, frame: u32) -> Result<Option<Mask>, Error> {
+    fn accumulate_seg(
+        &mut self,
+        reference: &Mask,
+        frame: u32,
+        slice: Option<u32>,
+        sum: &mut f64,
+        count: &mut u64,
+    ) -> Result<(), Error> {
         match self {
-            Self::Frames(frames) => frames.get(frame),
-            Self::List(masks) => Ok(masks.get(frame as usize).cloned()),
+            Self::Frames(frames) => {
+                let predicted = frames.get(frame)?;
+                let prepared = prediction_slice(predicted.as_ref(), slice, frame)?;
+                accumulate_seg(reference, prepared.as_deref(), sum, count)
+            }
+            Self::Stream(source) => stream_seg(source, reference, frame, slice, sum, count),
         }
     }
+}
+
+fn stream_seg(
+    source: &mut crate::mask::MaskSource,
+    reference: &Mask,
+    frame: u32,
+    slice: Option<u32>,
+    sum: &mut f64,
+    count: &mut u64,
+) -> Result<(), Error> {
+    if frame >= source.frames() {
+        for _ in 0..reference.areas().len() {
+            *count += 1;
+        }
+        return Ok(());
+    }
+    let extent = source.extent();
+    let (layout, offset) = match slice {
+        Some(slice) => {
+            if extent[2] == 1 {
+                if slice != 0 {
+                    return Err(Error::Invalid {
+                        detail: format!(
+                            "the SEG slice {slice} of frame {frame} has no plane in the prediction"
+                        ),
+                    });
+                }
+                ([extent[0], extent[1], 1], [0, 0, 0])
+            } else if slice < extent[2] {
+                ([extent[0], extent[1], 1], [0, 0, slice])
+            } else {
+                return Err(Error::Invalid {
+                    detail: format!(
+                        "the SEG slice {slice} of frame {frame} lies beyond the prediction depth {}",
+                        extent[2]
+                    ),
+                });
+            }
+        }
+        None => (extent, [0, 0, 0]),
+    };
+    if reference.extent() != layout {
+        return Err(Error::Invalid {
+            detail: format!(
+                "the SEG mask has extent {:?} and the prediction has {:?}",
+                reference.extent(),
+                layout
+            ),
+        });
+    }
+    let mut truth_areas: HashMap<u32, u64> = HashMap::new();
+    let mut predicted_areas: HashMap<u32, u64> = HashMap::new();
+    let mut overlap: HashMap<(u32, u32), u64> = HashMap::new();
+    for (origin, size) in crate::segmentation::blocks(layout) {
+        let expected = mask_block(reference, origin, size);
+        let source_origin = [
+            origin[0] + offset[0],
+            origin[1] + offset[1],
+            origin[2] + offset[2],
+        ];
+        let predicted = source.read_block(frame, source_origin, size)?;
+        for (&truth_label, &predicted_label) in expected.iter().zip(&predicted) {
+            if truth_label != 0 {
+                *truth_areas.entry(truth_label).or_insert(0) += 1;
+            }
+            if predicted_label != 0 {
+                *predicted_areas.entry(predicted_label).or_insert(0) += 1;
+            }
+            if truth_label != 0 && predicted_label != 0 {
+                *overlap.entry((truth_label, predicted_label)).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut best: HashMap<u32, (u32, u64)> = HashMap::new();
+    for (&(truth_label, predicted_label), &intersection) in &overlap {
+        let area = truth_areas[&truth_label] as f64;
+        if intersection as f64 > 0.5 * area {
+            best.entry(truth_label)
+                .and_modify(|held| {
+                    if intersection > held.1 {
+                        *held = (predicted_label, intersection);
+                    }
+                })
+                .or_insert((predicted_label, intersection));
+        }
+    }
+    for (truth_label, area) in &truth_areas {
+        *count += 1;
+        if let Some((predicted_label, intersection)) = best.get(truth_label) {
+            let predicted_area = predicted_areas[predicted_label] as f64;
+            let union = *area as f64 + predicted_area - *intersection as f64;
+            *sum += *intersection as f64 / union;
+        }
+    }
+    Ok(())
+}
+
+fn mask_block(mask: &Mask, origin: [u32; 3], size: [u32; 3]) -> Vec<u32> {
+    let extent = mask.extent();
+    let stride = extent[0] as usize;
+    let mut out = Vec::with_capacity(size[0] as usize * size[1] as usize * size[2] as usize);
+    for z in origin[2]..origin[2] + size[2] {
+        for y in origin[1]..origin[1] + size[1] {
+            let start =
+                z as usize * extent[1] as usize * stride + y as usize * stride + origin[0] as usize;
+            out.extend_from_slice(&mask.labels()[start..start + size[0] as usize]);
+        }
+    }
+    out
 }
 
 pub fn evaluate_seg_only(
@@ -909,18 +1031,22 @@ pub fn evaluate_seg_only(
         truth.to_path_buf()
     };
     let annotations = open_seg_annotated(&seg_dir, &["man_seg", "seg", "mask", "man_track"])?;
-    let source = SegSource::open(prediction, label)?;
+    let mut source = SegSource::open(prediction, label)?;
     let mut sum = 0.0;
     let mut count = 0u64;
     let mut frames = std::collections::BTreeSet::new();
     for group in annotations.chunk_by(|left, right| left.frame == right.frame) {
         let frame_index = group[0].frame;
         frames.insert(frame_index);
-        let predicted = source.get(frame_index)?;
         for annotation in group {
             let reference = mask::open_single(&annotation.path)?;
-            let prepared = prediction_slice(predicted.as_ref(), annotation.slice, frame_index)?;
-            accumulate_seg(&reference, prepared.as_deref(), &mut sum, &mut count)?;
+            source.accumulate_seg(
+                &reference,
+                frame_index,
+                annotation.slice,
+                &mut sum,
+                &mut count,
+            )?;
         }
     }
     let annotations = annotations.len() as u64;

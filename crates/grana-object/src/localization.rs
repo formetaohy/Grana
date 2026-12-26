@@ -68,7 +68,7 @@ impl LocalizationParams {
     pub const CONTRAST_MINIMUM: f32 = 0.0;
     pub const CONTRAST_MAXIMUM: f32 = 100.0;
     pub const DEFAULT_DIAMETER: f32 = 300.0;
-    pub const DEFAULT_CONTRAST: f32 = 5.0;
+    pub const DEFAULT_CONTRAST: f32 = 12.0;
 
     pub fn checked(diameter: f32, contrast: f32) -> Option<Self> {
         (diameter.is_finite()

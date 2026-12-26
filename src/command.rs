@@ -489,6 +489,7 @@ pub(crate) enum PresetArg {
     CellTracking,
     CellTrackingModel,
     Colocalization,
+    Localizations,
 }
 
 impl PresetArg {
@@ -503,6 +504,7 @@ impl PresetArg {
             Self::CellTracking => grana_protocol::ProtocolPreset::CellTracking,
             Self::CellTrackingModel => grana_protocol::ProtocolPreset::CellTrackingModel,
             Self::Colocalization => grana_protocol::ProtocolPreset::Colocalization,
+            Self::Localizations => grana_protocol::ProtocolPreset::Localizations,
         }
     }
 }

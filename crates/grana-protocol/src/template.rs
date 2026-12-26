@@ -5,8 +5,8 @@ use grana_object::{FilamentParams, SpotParams, SurfaceFilter, SurfaceParams, Thr
 use grana_scene::{ObjectKind, ObjectParams};
 
 use crate::{
-    ChannelSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, Protocol, ProtocolError, SetSpec,
-    SourceSpec, TrackExportSpec, TrackSpec, WindowSpec,
+    ChannelSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, MoleculesSpec, Protocol,
+    ProtocolError, SetSpec, SourceSpec, TrackExportSpec, TrackSpec, WindowSpec,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,10 +20,11 @@ pub enum ProtocolPreset {
     CellTracking,
     CellTrackingModel,
     Colocalization,
+    Localizations,
 }
 
 impl ProtocolPreset {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Spots,
         Self::Surfaces,
         Self::Cells,
@@ -33,6 +34,7 @@ impl ProtocolPreset {
         Self::CellTracking,
         Self::CellTrackingModel,
         Self::Colocalization,
+        Self::Localizations,
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -46,6 +48,7 @@ impl ProtocolPreset {
             "cell-tracking" => Some(Self::CellTracking),
             "cell-tracking-model" => Some(Self::CellTrackingModel),
             "colocalization" => Some(Self::Colocalization),
+            "localizations" => Some(Self::Localizations),
             _ => None,
         }
     }
@@ -61,6 +64,7 @@ impl ProtocolPreset {
             Self::CellTracking => "cell-tracking",
             Self::CellTrackingModel => "cell-tracking-model",
             Self::Colocalization => "colocalization",
+            Self::Localizations => "localizations",
         }
     }
 }
@@ -69,6 +73,7 @@ impl Protocol {
     pub fn starter(
         channels: &[ChannelInfo],
         level: Level,
+        frames: u32,
         preset: ProtocolPreset,
         primary: Option<&str>,
         secondary: Option<&str>,
@@ -144,7 +149,39 @@ impl Protocol {
             spacing.x() * spacing.y()
         };
         let minimum_volume = (15.0 * voxel_volume).clamp(1.0e-9, 1000.0);
-        let (sets, coloc) = if preset == ProtocolPreset::Cells {
+        let (sets, coloc) = if preset == ProtocolPreset::Localizations {
+            let last = frames.saturating_sub(1);
+            let source = SourceSpec::FrameLocalizations {
+                channel: primary,
+                diameter: grana_object::LocalizationParams::DEFAULT_DIAMETER,
+                contrast: grana_object::LocalizationParams::DEFAULT_CONTRAST,
+                molecules: MoleculesSpec {
+                    frames: [0, last],
+                    pixel: 10.0,
+                    blur: 20.0,
+                    depth: 0.0,
+                    projected: false,
+                    clustered: false,
+                    group_colored: false,
+                    min_photons: None,
+                    max_precision: None,
+                    radius: 0.05,
+                    dark: 3,
+                    minimum: 2,
+                },
+            };
+            (
+                vec![set_of(
+                    "molecules",
+                    "Molecules",
+                    [1.0, 0.5, 0.1],
+                    source,
+                    None,
+                    Vec::new(),
+                )],
+                None,
+            )
+        } else if preset == ProtocolPreset::Cells {
             let source = SourceSpec::Segments {
                 channel: primary,
                 foreground: 0.5,
@@ -251,8 +288,9 @@ impl Protocol {
                 ProtocolPreset::Filaments | ProtocolPreset::Neurons => ObjectKind::Filaments,
                 ProtocolPreset::Cells
                 | ProtocolPreset::CellTracking
-                | ProtocolPreset::CellTrackingModel => {
-                    unreachable!("cells and cell tracking build their own sets")
+                | ProtocolPreset::CellTrackingModel
+                | ProtocolPreset::Localizations => {
+                    unreachable!("cells, cell tracking and localizations build their own sets")
                 }
             };
             let params = match preset {
@@ -315,8 +353,10 @@ impl Protocol {
                 | ProtocolPreset::Colocalization => [1.0, 0.45, 0.1],
                 ProtocolPreset::Surfaces | ProtocolPreset::CellTracking => [0.2, 0.7, 1.0],
                 ProtocolPreset::Filaments | ProtocolPreset::Neurons => [0.4, 1.0, 0.5],
-                ProtocolPreset::Cells | ProtocolPreset::CellTrackingModel => {
-                    unreachable!("cells build their own set")
+                ProtocolPreset::Cells
+                | ProtocolPreset::CellTrackingModel
+                | ProtocolPreset::Localizations => {
+                    unreachable!("cells and localizations build their own set")
                 }
             };
             let track = match preset {

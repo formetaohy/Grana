@@ -510,11 +510,33 @@ fn identity(
     (name, tint, illumination)
 }
 
+fn color_components(image: &ImageInfo) -> bool {
+    if image.samples_per_pixel > 1 {
+        return true;
+    }
+    if image.size_c != 3 {
+        return false;
+    }
+    let primaries = ["#0000ff", "#00ff00", "#ff0000"];
+    let mut colors = image
+        .channels
+        .iter()
+        .filter_map(|channel| channel.color.as_deref())
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>();
+    colors.sort();
+    colors.len() == 3
+        && colors
+            .iter()
+            .zip(primaries)
+            .all(|(held, want)| held == want)
+}
+
 fn channel(image: &ImageInfo, view: View, index: usize, probe: Measured) -> ChannelInfo {
     let (name, tint, illumination) = identity(image, view, index);
     let info =
         ChannelInfo::measured(name, tint, probe, view.format).with_illumination(illumination);
-    if image.samples_per_pixel > 1 {
+    if color_components(image) {
         info.with_color()
             .with_window(Intensity::new(0.0, view.format.display_maximum()))
     } else {
@@ -528,7 +550,7 @@ fn placeholder(image: &ImageInfo, view: View, index: usize) -> ChannelInfo {
         .expect("a deferred channel is measured over an integer intensity range");
     let info =
         ChannelInfo::declared(name, tint, range, view.format).with_illumination(illumination);
-    if image.samples_per_pixel > 1 {
+    if color_components(image) {
         info.with_color()
             .with_window(Intensity::new(0.0, view.format.display_maximum()))
     } else {

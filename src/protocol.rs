@@ -77,6 +77,7 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
     let protocol = Protocol::starter(
         pyramid.channels(),
         level,
+        pyramid.frame_count(),
         arguments.preset.preset(),
         arguments.channel.as_deref(),
         arguments.secondary.as_deref(),

@@ -4,6 +4,7 @@ use crate::Intensity;
 
 pub(crate) const BINS: usize = 4096;
 const SATURATION_GAP: f64 = 0.01;
+const SATURATION_SHARE: f64 = 0.002;
 
 #[derive(Clone, Debug)]
 pub struct Histogram {
@@ -242,19 +243,35 @@ impl Histogram {
     }
 
     pub fn otsu(&self) -> Option<f32> {
+        let total: u64 = self.counts.iter().sum();
+        let ceiling = self.counts[BINS - 1];
+        let below = self.counts[..BINS - 1]
+            .iter()
+            .filter(|count| **count > 0)
+            .count();
+        if below >= 2
+            && total > 0
+            && ceiling as f64 >= SATURATION_SHARE * total as f64
+            && let Some(threshold) = self.split(&self.counts[..BINS - 1], 0)
+        {
+            return Some(threshold);
+        }
         let mut occupied = self.counts.iter().filter(|count| **count > 0);
         occupied.next()?;
         occupied.next()?;
         let limit = self.signal_limit();
         let merged = self.counts[limit..].iter().sum::<u64>();
-        let counts = &self.counts[..limit];
+        self.split(&self.counts[..limit], merged)
+    }
+
+    fn split(&self, counts: &[u64], merged: u64) -> Option<f32> {
         let total = counts.iter().map(|count| *count as f64).sum::<f64>() + merged as f64;
         let weighted = counts
             .iter()
             .enumerate()
             .map(|(bin, count)| (bin as f64 + 0.5) * (*count as f64))
             .sum::<f64>()
-            + (limit as f64 + 0.5) * merged as f64;
+            + (counts.len() as f64 + 0.5) * merged as f64;
         let mut weight = 0.0f64;
         let mut sum = 0.0f64;
         let mut best = -1.0f64;
@@ -389,6 +406,25 @@ mod tests {
         assert!(
             threshold > 200.0 && threshold < 900.0,
             "threshold {threshold} stays between background and nuclei"
+        );
+    }
+
+    #[test]
+    fn otsu_ignores_saturated_ceiling_cluster() {
+        let mut histogram = Histogram::over(Intensity::new(0.0, 255.0));
+        for _ in 0..85_000 {
+            histogram.add(5.0);
+        }
+        for _ in 0..13_800 {
+            histogram.add(57.0);
+        }
+        for _ in 0..1_200 {
+            histogram.add(255.0);
+        }
+        let threshold = histogram.otsu().expect("two modes have a threshold");
+        assert!(
+            threshold > 5.0 && threshold < 57.0,
+            "threshold {threshold} falls between background and dim nuclei"
         );
     }
 

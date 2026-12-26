@@ -1,6 +1,6 @@
 use std::path::Path;
 
-pub use grana_image::mask::Mask;
+pub use grana_image::mask::{Mask, MaskSource};
 
 pub fn open(path: &Path, label: Option<&str>) -> Result<Vec<Mask>, crate::Error> {
     Ok(grana_image::mask::open(path, label)?)

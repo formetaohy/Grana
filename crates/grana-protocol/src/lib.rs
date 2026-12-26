@@ -1019,6 +1019,7 @@ mod tests {
         let protocol = Protocol::starter(
             &[channel],
             Level::new(Extent::new(16, 16, 1), Spacing::new(0.65, 0.65, 0.65)),
+            1,
             ProtocolPreset::CellTracking,
             None,
             None,
@@ -1050,6 +1051,7 @@ mod tests {
         let protocol = Protocol::starter(
             &[channel],
             Level::new(Extent::new(16, 16, 1), Spacing::new(0.65, 0.65, 0.65)),
+            1,
             ProtocolPreset::CellTrackingModel,
             None,
             None,
@@ -1077,6 +1079,7 @@ mod tests {
         let protocol = Protocol::starter(
             &[channel],
             Level::new(Extent::new(16, 16, 1), Spacing::new(0.65, 0.65, 0.65)),
+            1,
             ProtocolPreset::Cells,
             None,
             None,
