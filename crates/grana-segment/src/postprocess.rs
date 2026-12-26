@@ -157,14 +157,38 @@ const CLEAN_AREA_FRACTION: f32 = 0.25;
 const CLEAN_FLOW: f64 = 5.5;
 const CLEAN_LOGIT: f64 = 2.0;
 const FOCUS_RATIO: f32 = 0.7;
-const FOCUS_DEPTH_FLOOR: usize = 8;
+pub(crate) const FOCUS_DEPTH_FLOOR: usize = 8;
+
+pub(crate) struct IntensityProfile {
+    count: Vec<u32>,
+    sum: Vec<f64>,
+}
+
+impl IntensityProfile {
+    pub(crate) fn measure(labels: &[u32], values: &[f32]) -> Self {
+        let maximum = labels.iter().copied().max().unwrap_or(0) as usize;
+        let mut count = vec![0u32; maximum + 1];
+        let mut sum = vec![0.0f64; maximum + 1];
+        for (label, value) in labels.iter().zip(values) {
+            if *label == 0 {
+                continue;
+            }
+            let slot = *label as usize;
+            count[slot] += 1;
+            sum[slot] += f64::from(*value);
+        }
+        Self { count, sum }
+    }
+}
 
 pub(crate) fn trim_out_of_focus(
     labels: &mut [u32],
-    planes: &[Vec<f32>],
     width: usize,
     height: usize,
     depth: usize,
+    maps: &[Vec<u32>],
+    remap: &[u32],
+    intensity: &[IntensityProfile],
 ) {
     if depth < FOCUS_DEPTH_FLOOR {
         return;
@@ -174,30 +198,27 @@ pub(crate) fn trim_out_of_focus(
         return;
     }
     let area = width * height;
+    assert_eq!(labels.len(), area * depth, "labels cover the volume");
     let mut profiles = vec![Vec::<(u32, f32)>::new(); maximum + 1];
-    let mut sums = vec![0.0f64; maximum + 1];
-    let mut counts = vec![0u32; maximum + 1];
-    let mut touched = Vec::new();
     for z in 0..depth {
-        let label_plane = &labels[z * area..(z + 1) * area];
-        let value_plane = &planes[z];
-        touched.clear();
-        for (&label, &value) in label_plane.iter().zip(value_plane) {
-            if label == 0 {
+        let stats = &intensity[z];
+        let map = &maps[z];
+        for local in 1..stats.count.len() {
+            let held = stats.count[local];
+            if held == 0 {
                 continue;
             }
-            let slot = label as usize;
-            if counts[slot] == 0 {
-                touched.push(slot);
+            let Some(&pre) = map.get(local) else {
+                continue;
+            };
+            let Some(&target) = remap.get(pre as usize) else {
+                continue;
+            };
+            if target == 0 || target as usize > maximum {
+                continue;
             }
-            counts[slot] += 1;
-            sums[slot] += f64::from(value);
-        }
-        for &slot in &touched {
-            let mean = (sums[slot] / f64::from(counts[slot])) as f32;
-            profiles[slot].push((z as u32, mean));
-            sums[slot] = 0.0;
-            counts[slot] = 0;
+            let mean = (stats.sum[local] / f64::from(held)) as f32;
+            profiles[target as usize].push((z as u32, mean));
         }
     }
     let mut low = vec![u32::MAX; maximum + 1];
@@ -275,10 +296,10 @@ impl Labels {
     }
 }
 
-pub(crate) fn clean_shared(labels: &mut [u32], maps: &[Vec<u32>], planes: &[Labels]) {
+pub(crate) fn clean_shared(labels: &mut [u32], maps: &[Vec<u32>], planes: &[Labels]) -> Vec<u32> {
     let maximum = labels.iter().copied().max().unwrap_or(0) as usize;
     if maximum == 0 {
-        return;
+        return vec![0];
     }
     let mut count = vec![0u64; maximum + 1];
     let mut sum_logit = vec![0f64; maximum + 1];
@@ -309,7 +330,7 @@ pub(crate) fn clean_shared(labels: &mut [u32], maps: &[Vec<u32>], planes: &[Labe
         .map(|l| count[l])
         .collect::<Vec<_>>();
     if volumes.is_empty() {
-        return;
+        return (0..=maximum as u32).collect();
     }
     volumes.sort_unstable();
     let middle = volumes.len() / 2;
@@ -334,7 +355,7 @@ pub(crate) fn clean_shared(labels: &mut [u32], maps: &[Vec<u32>], planes: &[Labe
             *label = 0;
         }
     }
-    renumber(labels);
+    renumber_map(labels)
 }
 
 pub(crate) fn clean(labels: &mut [u32], logit: &[f32], flow_x: &[f32], flow_y: &[f32]) {
@@ -630,12 +651,16 @@ fn expand(region: &mut [u8], side: usize) {
 }
 
 fn renumber(labels: &mut [u32]) {
+    let _ = renumber_map(labels);
+}
+
+fn renumber_map(labels: &mut [u32]) -> Vec<u32> {
     let mut maximum = 0u32;
     for label in labels.iter() {
         maximum = maximum.max(*label);
     }
     if maximum == 0 {
-        return;
+        return vec![0];
     }
     let mut mapping = vec![0u32; maximum as usize + 1];
     let mut next = 0u32;
@@ -650,6 +675,7 @@ fn renumber(labels: &mut [u32]) {
         }
         *label = *slot;
     }
+    mapping
 }
 
 fn fill_holes(labels: &mut [u32], width: usize, height: usize) {

@@ -186,59 +186,57 @@ impl Slicer<'_> {
         let no_data = self.reader.pyramid().channels()[self.request.channel].no_data();
         let width = ranges[0].end - ranges[0].start;
         let height = ranges[1].end - ranges[1].start;
-        let mut planes = Vec::with_capacity((ranges[2].end - ranges[2].start) as usize);
-        let mut absents = Vec::with_capacity(planes.capacity());
-        for z in ranges[2].clone() {
-            if cancel.cancelled() {
-                return Ok(None);
-            }
-            let slice = [ranges[0].clone(), ranges[1].clone(), z..z + 1];
-            let values = self
-                .reader
-                .read_region(time, 0, self.request.channel, &slice, &warps, cancel)
-                .map_err(|error| Fault::external(error.to_string()))?;
-            let mut plane = vec![0.0f32; values.voxel_count()];
-            values.write_values_absent_as_nan(no_data, &mut plane);
-            let mut absent = None;
-            if no_data.is_some() {
-                let mask = plane
-                    .iter()
-                    .map(|value| !value.is_finite())
-                    .collect::<Vec<_>>();
-                for value in &mut plane {
-                    if !value.is_finite() {
-                        *value = 0.0;
-                    }
-                }
-                absent = Some(mask);
-            }
-            planes.push(plane);
-            absents.push(absent);
-        }
+        let depth = ranges[2].end - ranges[2].start;
+        let mut absents: Vec<Option<Vec<bool>>> = vec![None; depth as usize];
         let spacing = self.info.spacing();
         let spacing = [
             f64::from(spacing.x()),
             f64::from(spacing.y()),
             f64::from(spacing.z()),
         ];
-        let mut volume = self
-            .segmenter
-            .segment(
+        let mut volume = {
+            let mut read = |z: u32| -> Result<Vec<f32>, Fault> {
+                let absolute = ranges[2].start + z;
+                let slice = [ranges[0].clone(), ranges[1].clone(), absolute..absolute + 1];
+                let values = self
+                    .reader
+                    .read_region(time, 0, self.request.channel, &slice, &warps, cancel)
+                    .map_err(|error| Fault::external(error.to_string()))?;
+                let mut plane = vec![0.0f32; values.voxel_count()];
+                values.write_values_absent_as_nan(no_data, &mut plane);
+                if no_data.is_some() {
+                    let mask = plane
+                        .iter()
+                        .map(|value| !value.is_finite())
+                        .collect::<Vec<_>>();
+                    for value in &mut plane {
+                        if !value.is_finite() {
+                            *value = 0.0;
+                        }
+                    }
+                    absents[z as usize] = Some(mask);
+                }
+                Ok(plane)
+            };
+            self.segmenter.segment(
                 grana_segment::VolumeInput {
-                    planes: &planes,
                     width,
                     height,
+                    depth,
                     spacing,
+                    read: &mut read,
                 },
                 cancel,
                 progress,
             )
-            .map_err(|error| match error {
-                grana_segment::Error::Cancelled => Fault::Cancelled,
-                error => Fault::SegmentFailed {
-                    detail: error.to_string(),
-                },
-            })?;
+        }
+        .map_err(|error| match error {
+            grana_segment::Error::Cancelled => Fault::Cancelled,
+            grana_segment::Error::Source { fault } => fault,
+            error => Fault::SegmentFailed {
+                detail: error.to_string(),
+            },
+        })?;
         volume.filter(|[x, y, z]| {
             let position = [
                 ranges[0].start + x,

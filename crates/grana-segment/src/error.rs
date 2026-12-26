@@ -8,6 +8,8 @@ pub enum Error {
     Inference { detail: String },
     #[error("the segmentation input is invalid: {detail}")]
     Input { detail: String },
+    #[error("the segmentation input could not be read: {fault:?}")]
+    Source { fault: grana_base::fault::Fault },
     #[error("the segmentation device is unusable: {detail}")]
     Device { detail: String },
     #[error("the segmentation was cancelled")]

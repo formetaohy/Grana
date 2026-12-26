@@ -3,31 +3,42 @@ const UPPER: f64 = 99.0;
 const MINIMUM_SPAN: f32 = 1.0e-3;
 const SAMPLE_LIMIT: usize = 1_000_000;
 
-pub(crate) fn stack(planes: &[Vec<f32>]) -> Vec<Vec<f32>> {
-    let borrowed = planes
-        .iter()
-        .map(|plane| plane.as_slice())
-        .collect::<Vec<_>>();
-    let (low, high) = percentiles(&borrowed);
-    if high - low <= MINIMUM_SPAN {
-        return planes.iter().map(|plane| vec![0.0; plane.len()]).collect();
-    }
-    let span = high - low;
-    planes
-        .iter()
-        .map(|plane| plane.iter().map(|value| (value - low) / span).collect())
-        .collect()
+pub(crate) fn stride(total: usize) -> usize {
+    (total / SAMPLE_LIMIT).max(1)
 }
 
-fn percentiles(planes: &[&[f32]]) -> (f32, f32) {
-    let total: usize = planes.iter().map(|plane| plane.len()).sum();
-    assert!(total > 0, "a normalized plane holds at least one value");
-    let stride = (total / SAMPLE_LIMIT).max(1);
-    let mut sample = Vec::with_capacity(total.div_ceil(stride));
-    for plane in planes {
-        sample.extend(plane.iter().step_by(stride).copied());
+pub(crate) fn collect(plane: &[f32], start: usize, stride: usize, sample: &mut Vec<f32>) {
+    let first = (stride - start % stride) % stride;
+    sample.extend(plane[first..].iter().step_by(stride).copied());
+}
+
+pub(crate) struct Normalization {
+    low: f32,
+    high: f32,
+}
+
+impl Normalization {
+    pub(crate) fn measure(work: &mut [f32]) -> Self {
+        assert!(
+            !work.is_empty(),
+            "a normalized volume holds at least one value"
+        );
+        Self {
+            low: quantile(work, LOWER),
+            high: quantile(work, UPPER),
+        }
     }
-    (quantile(&mut sample, LOWER), quantile(&mut sample, UPPER))
+
+    pub(crate) fn normalise(&self, plane: &[f32], target: &mut Vec<f32>) {
+        target.clear();
+        target.reserve(plane.len());
+        let span = self.high - self.low;
+        if span <= MINIMUM_SPAN {
+            target.resize(plane.len(), 0.0);
+            return;
+        }
+        target.extend(plane.iter().map(|value| (value - self.low) / span));
+    }
 }
 
 fn quantile(work: &mut [f32], percent: f64) -> f32 {

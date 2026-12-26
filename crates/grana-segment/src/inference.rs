@@ -5,13 +5,14 @@ use std::time::Instant;
 use burn::prelude::*;
 use burn::tensor::TensorData;
 use burn::tensor::TensorReadError;
+use grana_base::fault::Fault;
 
 use crate::Result;
 use crate::cache;
 use crate::error::Error;
 use crate::model::encoder::SIDE;
 use crate::normalize;
-use crate::postprocess::{self, Prediction};
+use crate::postprocess::{self, IntensityProfile, Prediction};
 use crate::settings::Settings;
 use crate::volume::Volume;
 
@@ -26,10 +27,11 @@ const PREDICTION_BUDGET: u64 = 2 << 30;
 const BATCH: usize = 16;
 
 pub struct VolumeInput<'a> {
-    pub planes: &'a [Vec<f32>],
     pub width: u32,
     pub height: u32,
+    pub depth: u32,
     pub spacing: [f64; 3],
+    pub read: &'a mut dyn FnMut(u32) -> std::result::Result<Vec<f32>, Fault>,
 }
 
 pub struct Segmenter {
@@ -120,12 +122,12 @@ impl Segmenter {
         progress: &mut dyn FnMut(usize),
     ) -> Result<Volume> {
         let VolumeInput {
-            planes,
             width,
             height,
+            depth,
             spacing,
+            read,
         } = input;
-        let depth = planes.len() as u32;
         if width == 0 || height == 0 || depth == 0 {
             return Err(Error::input(
                 "a segmented volume needs a positive width, height and depth",
@@ -142,42 +144,47 @@ impl Segmenter {
         let area = (width as usize)
             .checked_mul(height as usize)
             .ok_or_else(|| Error::input("the plane dimensions overflow the address space"))?;
-        for (index, plane) in planes.iter().enumerate() {
-            if plane.len() != area {
-                return Err(Error::input(format!(
-                    "plane {index} must contain {area} values, found {}",
-                    plane.len()
-                )));
-            }
-            if plane.iter().any(|value| !value.is_finite()) {
-                return Err(Error::input(
-                    "a segmented plane contains a non-finite value",
-                ));
-            }
-        }
         let voxels = (area as u64)
             .checked_mul(u64::from(depth))
             .ok_or_else(|| Error::input("the volume dimensions overflow the address space"))?;
-        if voxels > self.voxel_budget() {
-            return Err(Error::input(
-                "the segmentation region exceeds the prediction budget; narrow the region",
-            ));
-        }
-        let started = Instant::now();
-        let normalised = normalize::stack(planes);
-        let normalize_ms = millis(started);
-        let two_dimensional = depth == 1;
-        let mut labels = vec![0u32; area * depth as usize];
-        let mut offset = 0u32;
-        let mut offsets = Vec::with_capacity(depth as usize);
-        let mut shared = Vec::with_capacity(depth as usize);
-        for (index, plane) in normalised.iter().enumerate() {
+        let voxels = usize::try_from(voxels)
+            .map_err(|_| Error::input("the volume dimensions overflow the address space"))?;
+        let plane_count = depth as usize;
+        let stride = normalize::stride(voxels);
+        let mut sample = Vec::with_capacity(voxels.div_ceil(stride));
+        for z in 0..plane_count {
             if cancel.cancelled() {
                 return Err(Error::Cancelled);
             }
+            let raw = read_plane(read, z as u32, area)?;
+            normalize::collect(&raw, z * area, stride, &mut sample);
+        }
+        let started = Instant::now();
+        let normalization = normalize::Normalization::measure(&mut sample);
+        let normalize_ms = millis(started);
+        let two_dimensional = depth == 1;
+        let keep_intensity = plane_count >= postprocess::FOCUS_DEPTH_FLOOR;
+        let mut labels = vec![0u32; voxels];
+        let mut offsets = Vec::with_capacity(plane_count);
+        let mut shared = Vec::with_capacity(plane_count);
+        let mut intensity = Vec::with_capacity(if keep_intensity { plane_count } else { 0 });
+        let mut normalized = Vec::new();
+        let mut offset = 0u32;
+        let mut volume_started = None;
+        for index in 0..plane_count {
+            if cancel.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let raw = read_plane(read, index as u32, area)?;
+            if volume_started.is_none() {
+                volume_started = Some(Instant::now());
+            }
             let plane_started = Instant::now();
-            let prediction = self.predict_plane(plane, width, height, cancel)?;
-            let predict_ms = millis(plane_started);
+            normalization.normalise(&raw, &mut normalized);
+            let normalize_plane_ms = millis(plane_started);
+            let predict_started = Instant::now();
+            let prediction = self.predict_plane(&normalized, width, height, cancel)?;
+            let predict_ms = millis(predict_started);
             let labels_started = Instant::now();
             let mut plane_labels = postprocess::labels(
                 &prediction,
@@ -199,6 +206,9 @@ impl Segmenter {
                     &prediction.channels[1],
                     &prediction.channels[2],
                 ));
+                if keep_intensity {
+                    intensity.push(IntensityProfile::measure(&plane_labels, &raw));
+                }
             }
             let label_ms = millis(labels_started);
             let local = plane_labels.iter().copied().max().unwrap_or(0);
@@ -217,9 +227,10 @@ impl Segmenter {
                 grana_base::info!(
                     target: "grana::segment",
                     normalize_ms,
+                    normalize_plane_ms,
                     predict_ms,
                     label_ms,
-                    first_plane_ms = millis(started),
+                    first_plane_ms = millis(volume_started.expect("the first plane started")),
                     width,
                     height,
                     planes = depth,
@@ -232,21 +243,23 @@ impl Segmenter {
                 &mut labels,
                 width as usize,
                 height as usize,
-                depth as usize,
+                plane_count,
                 &offsets,
             );
-            postprocess::clean_shared(&mut labels, &maps, &shared);
+            let remap = postprocess::clean_shared(&mut labels, &maps, &shared);
             postprocess::trim_out_of_focus(
                 &mut labels,
-                planes,
                 width as usize,
                 height as usize,
-                depth as usize,
+                plane_count,
+                &maps,
+                &remap,
+                &intensity,
             );
         }
         let mut volume = Volume::new(width, height, depth, labels);
         let mut measure = spacing[0] * spacing[1] * spacing[2];
-        if planes.len() == 1 {
+        if two_dimensional {
             measure /= spacing[2];
         }
         volume.retain_above(self.settings.minimum_voxel_count(measure));
@@ -346,6 +359,29 @@ impl Segmenter {
             channels,
         })
     }
+}
+
+fn read_plane(
+    read: &mut dyn FnMut(u32) -> std::result::Result<Vec<f32>, Fault>,
+    z: u32,
+    area: usize,
+) -> Result<Vec<f32>> {
+    let plane = read(z).map_err(|fault| match fault {
+        Fault::Cancelled => Error::Cancelled,
+        fault => Error::Source { fault },
+    })?;
+    if plane.len() != area {
+        return Err(Error::input(format!(
+            "plane {z} must contain {area} values, found {}",
+            plane.len()
+        )));
+    }
+    if plane.iter().any(|value| !value.is_finite()) {
+        return Err(Error::input(
+            "a segmented plane contains a non-finite value",
+        ));
+    }
+    Ok(plane)
 }
 
 fn millis(started: Instant) -> u64 {
