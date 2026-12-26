@@ -46,6 +46,10 @@ pub struct LsmInfo {
     pub time_stamps: Vec<f64>,
     /// `[start, end]` in metres per channel, for spectral scans.
     pub channel_wavelengths_m: Vec<[f64; 2]>,
+    /// Centres of the recorded mosaic tiles in metres (LSM 4.2+; empty when absent).
+    pub tile_positions: Vec<[f64; 3]>,
+    /// Stage positions of the recorded positions in metres (LSM 4.2+; empty when absent).
+    pub positions: Vec<[f64; 3]>,
     /// Recording-level entries of the scan information (offset at byte 124).
     pub scan: LsmScanInfo,
 }
@@ -242,7 +246,43 @@ pub fn parse(record: &[u8], src: &mut ByteSource) -> Option<LsmInfo> {
                 .collect();
         }
     }
+    if size >= 340
+        && let Some(off) = offset(336)
+    {
+        info.tile_positions = read_positions(src, off);
+    }
+    if size >= 380
+        && let Some(off) = offset(376)
+    {
+        info.positions = read_positions(src, off);
+    }
     Some(info)
+}
+
+/// A count-prefixed array of `[x, y, z]` positions in metres.
+fn read_positions(src: &mut ByteSource, off: u64) -> Vec<[f64; 3]> {
+    let Ok(h) = src.read_at(off, 4) else {
+        return Vec::new();
+    };
+    let count = u64::from(le_u32(&h, 0).unwrap_or(0));
+    if count == 0 || count > 1_000_000 {
+        return Vec::new();
+    }
+    let Ok(b) = src.read_at(off + 4, 24 * count) else {
+        return Vec::new();
+    };
+    b.as_chunks::<24>()
+        .0
+        .iter()
+        .filter_map(|c| Some([le_f64(c, 0)?, le_f64(c, 8)?, le_f64(c, 16)?]))
+        .collect()
+}
+
+/// Centres of the recorded mosaic tiles of an LSM file, in metres.
+pub fn tile_positions(path: &std::path::Path) -> Option<Vec<[f64; 3]>> {
+    let (file, mut src) = crate::tiff::family::container::TiffFile::open(path).ok()?;
+    let record = parse_ifd(file.ifds.first()?, &mut src)?;
+    (!record.tile_positions.is_empty()).then_some(record.tile_positions)
 }
 
 /// Channel colours and names: a 24-byte header (size, colour count, name count, colour
@@ -581,11 +621,15 @@ fn lsm_planes(stack: &LsmStack, pos: u32, data_pages: &[usize]) -> Result<Vec<Op
 
 /// Find and parse the LSM record on page 0.
 pub(crate) fn lsm_record(member: &mut FileSetMember, page0: &Ifd) -> Option<LsmInfo> {
-    let f = page0.field(tags::LSM_INFO)?;
-    let (t, src) = member.opened.as_mut()?;
-    if t.header.byte_order != ByteOrder::Little {
+    let (_, src) = member.opened.as_mut()?;
+    if src.order != ByteOrder::Little {
         return None;
     }
+    parse_ifd(page0, src)
+}
+
+fn parse_ifd(page0: &Ifd, src: &mut ByteSource) -> Option<LsmInfo> {
+    let f = page0.field(tags::LSM_INFO)?;
     let record = match &f.value {
         FieldValue::Bytes(b) => b.clone(),
         FieldValue::Unsigned(v) if v.len() == 1 => src

@@ -687,14 +687,14 @@ fn stitch_report(
         )
     })?;
     let folder = if grana_image::is_remote(&arguments.folder) {
-        grana_stitch::folder_remote(&arguments.folder)
+        grana_stitch::folder_remote_series(&arguments.folder, arguments.series)
     } else {
-        grana_stitch::folder(Path::new(&arguments.folder))
+        grana_stitch::folder_series(Path::new(&arguments.folder), arguments.series)
     }
     .map_err(|detail| {
         Error::hinted(
             format!("failed to read the tiles: {detail}"),
-            "pass a folder of tile images or a reachable remote url",
+            "pass a folder of tile images, a multi-series mosaic file or a reachable remote url",
         )
         .coded(Code::Input)
     })?;
@@ -717,11 +717,11 @@ fn stitch_report(
             "run grana inspect on a tile to list series",
         ));
     }
-    if arguments.channel >= folder.channels(arguments.series).len() {
+    if arguments.channel >= folder.channels().len() {
         return Err(Error::invalid_hint(
             format!(
                 "tiles hold {} channels in series {}, channel {} requested",
-                folder.channels(arguments.series).len(),
+                folder.channels().len(),
                 arguments.series,
                 arguments.channel
             ),
@@ -746,6 +746,7 @@ fn stitch_report(
             channel: arguments.channel,
             series: arguments.series,
             scene: scene_output,
+            positions_um: folder.positions_um().map(<[[f64; 2]]>::to_vec),
         };
         let started = Instant::now();
         let cancel = Cancel::new();

@@ -32,14 +32,14 @@ fn execute(
     })?;
     let (rows, columns) = grid;
     let folder = if grana_image::is_remote(&arguments.folder) {
-        grana_stitch::folder_remote(&arguments.folder)
+        grana_stitch::folder_remote_series(&arguments.folder, arguments.series)
     } else {
-        grana_stitch::folder(Path::new(&arguments.folder))
+        grana_stitch::folder_series(Path::new(&arguments.folder), arguments.series)
     }
     .map_err(|detail| {
         Error::hinted(
             format!("failed to read tiles: {detail}"),
-            "pass a folder of tile images or a reachable remote url",
+            "pass a folder of tile images, a multi-series mosaic file or a reachable remote url",
         )
         .coded(Code::Input)
     })?;
@@ -62,11 +62,11 @@ fn execute(
             "run grana inspect on a tile to list series",
         ));
     }
-    if arguments.channel >= folder.channels(arguments.series).len() {
+    if arguments.channel >= folder.channels().len() {
         return Err(Error::invalid_hint(
             format!(
                 "tiles hold {} channels in series {}, channel {} requested",
-                folder.channels(arguments.series).len(),
+                folder.channels().len(),
                 arguments.series,
                 arguments.channel
             ),
@@ -81,6 +81,7 @@ fn execute(
         channel: arguments.channel,
         series: arguments.series,
         scene: arguments.scene,
+        positions_um: folder.positions_um().map(<[[f64; 2]]>::to_vec),
     };
     grana_artifact::plan::validate_target(
         "stitch",
@@ -129,7 +130,13 @@ fn execute(
                     arguments.series
                 ),
             )
-            .step("register", "estimate overlaps")
+            .step(
+                "register",
+                match folder.positions_um() {
+                    Some(_) => "recorded tile positions",
+                    None => "estimate overlaps",
+                },
+            )
             .step("restore", "restore intensities")
             .step(
                 "write",

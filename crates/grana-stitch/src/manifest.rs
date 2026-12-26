@@ -10,7 +10,7 @@ use crate::Error;
 
 pub(crate) const FILE: &str = "stitch.toml";
 
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,26 +32,57 @@ struct Tile {
     content: Fingerprint,
 }
 
-fn digest(tile: &Source, cancel: &Cancel) -> Result<Option<(u64, Fingerprint)>, Error> {
-    if let Some(path) = tile.path() {
-        let held = grana_file::digested(path, cancel, &|_| false)
-            .map_err(|error| Error::new(format!("failed to read {}: {error}", path.display())))?
-            .ok_or_else(|| Error::new("the stitch was cancelled"))?;
-        return Ok(Some((held.bytes, held.content)));
-    }
-    if cancel.cancelled() {
-        return Err(Error::new("the stitch was cancelled"));
-    }
-    match tile {
-        Source::Remote { url, .. } => {
-            if !url.starts_with("s3://") {
-                return Ok(None);
-            }
-            grana_image::remote_digest(url)
-                .map(|digest| digest.map(|(content, bytes)| (bytes, content)))
-                .map_err(|error| Error::new(format!("failed to fingerprint {url}: {error}")))
+fn tile_name(tile: &Source) -> String {
+    format!("{}#{}", tile.label(), tile.series())
+}
+
+struct Digests<'a> {
+    cancel: &'a Cancel,
+    files: std::collections::HashMap<std::path::PathBuf, (u64, Fingerprint)>,
+    remotes: std::collections::HashMap<String, Option<(u64, Fingerprint)>>,
+}
+
+impl<'a> Digests<'a> {
+    fn new(cancel: &'a Cancel) -> Self {
+        Self {
+            cancel,
+            files: std::collections::HashMap::new(),
+            remotes: std::collections::HashMap::new(),
         }
-        Source::File { .. } => unreachable!("a file tile names its path"),
+    }
+
+    fn of(&mut self, tile: &Source) -> Result<Option<(u64, Fingerprint)>, Error> {
+        if let Some(path) = tile.path() {
+            if let Some(held) = self.files.get(path) {
+                return Ok(Some(*held));
+            }
+            let held = grana_file::digested(path, self.cancel, &|_| false)
+                .map_err(|error| Error::new(format!("failed to read {}: {error}", path.display())))?
+                .ok_or_else(|| Error::new("the stitch was cancelled"))?;
+            let held = (held.bytes, held.content);
+            self.files.insert(path.to_path_buf(), held);
+            return Ok(Some(held));
+        }
+        if self.cancel.cancelled() {
+            return Err(Error::new("the stitch was cancelled"));
+        }
+        match tile {
+            Source::Remote { url, .. } => {
+                if let Some(held) = self.remotes.get(url) {
+                    return Ok(*held);
+                }
+                if !url.starts_with("s3://") {
+                    self.remotes.insert(url.clone(), None);
+                    return Ok(None);
+                }
+                let held = grana_image::remote_digest(url)
+                    .map(|digest| digest.map(|(content, bytes)| (bytes, content)))
+                    .map_err(|error| Error::new(format!("failed to fingerprint {url}: {error}")))?;
+                self.remotes.insert(url.clone(), held);
+                Ok(held)
+            }
+            Source::File { .. } => unreachable!("a file tile names its path"),
+        }
     }
 }
 
@@ -61,12 +92,13 @@ pub(crate) fn text(
     cancel: &Cancel,
 ) -> Result<Option<String>, Error> {
     let mut entries = Vec::with_capacity(tiles.len());
+    let mut digests = Digests::new(cancel);
     for tile in tiles {
-        let Some((bytes, content)) = digest(tile, cancel)? else {
+        let Some((bytes, content)) = digests.of(tile)? else {
             return Ok(None);
         };
         entries.push(Tile {
-            name: tile.label(),
+            name: tile_name(tile),
             bytes,
             content,
         });
@@ -99,7 +131,7 @@ pub fn fingerprint(
     cancel: &Cancel,
 ) -> Result<String, Error> {
     let mut text = format!(
-        "grana-stitch-v3\n{}\n{}\n{}\n{}\n{}\n{}",
+        "grana-stitch-v4\n{}\n{}\n{}\n{}\n{}\n{}",
         options.rows,
         options.columns,
         options.channel,
@@ -107,12 +139,17 @@ pub fn fingerprint(
         options.scene,
         env!("CARGO_PKG_VERSION")
     );
+    let mut digests = Digests::new(cancel);
     for tile in tiles {
-        match digest(tile, cancel)? {
-            Some((bytes, content)) => {
-                text.push_str(&format!("\n{}|{}|{}", tile.label(), bytes, content.hex()))
-            }
-            None => text.push_str(&format!("\n{}|remote", tile.label())),
+        match digests.of(tile)? {
+            Some((bytes, content)) => text.push_str(&format!(
+                "\n{}|{}|{}|{}",
+                tile_name(tile),
+                bytes,
+                content.hex(),
+                tile.series()
+            )),
+            None => text.push_str(&format!("\n{}|{}|remote", tile_name(tile), tile.series())),
         }
     }
     Ok(hex(&grana_file::sha256_bytes(text.as_bytes())))
@@ -135,10 +172,11 @@ pub fn current(output: &Path, tiles: &[Source], options: crate::Options, cancel:
     {
         return false;
     }
+    let mut digests = Digests::new(cancel);
     manifest.tiles.iter().zip(tiles).all(|(entry, tile)| {
-        entry.name == tile.label()
+        entry.name == tile_name(tile)
             && matches!(
-                digest(tile, cancel),
+                digests.of(tile),
                 Ok(Some((bytes, content))) if bytes == entry.bytes && content == entry.content
             )
     })

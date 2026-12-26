@@ -26,6 +26,8 @@ pub struct Request {
     pub channel: usize,
     pub series: usize,
     pub scene: bool,
+    /// Recorded tile centres in µm, when the input carries stage coordinates.
+    pub positions_um: Option<Vec<[f64; 2]>>,
 }
 
 impl Request {
@@ -627,8 +629,7 @@ impl Mosaic {
         }
         let mut images = Vec::with_capacity(request.tiles.len());
         for source in &request.tiles {
-            let source = at_series(source, request.series);
-            let image = Image::open_with_cache(&source, None).map_err(|error| {
+            let image = Image::open_with_cache(source, None).map_err(|error| {
                 Error::new(format!("failed to open {}: {error}", source.label()))
             })?;
             if !image.warp().identity() {
@@ -637,12 +638,12 @@ impl Mosaic {
                     source.label()
                 )));
             }
-            if image.selected() != request.series {
+            if image.selected() != source.series() {
                 return Err(Error::new(format!(
                     "{} holds {} series and series {} was chosen",
                     source.label(),
                     image.series().len(),
-                    request.series
+                    source.series()
                 )));
             }
             images.push(image);
@@ -700,6 +701,19 @@ impl Mosaic {
                 }
             }
         }
+        let recorded = match &request.positions_um {
+            Some(centers) => {
+                if centers.len() != request.tiles.len() {
+                    return Err(Error::new(format!(
+                        "the mosaic records {} tile positions for {} tiles",
+                        centers.len(),
+                        request.tiles.len()
+                    )));
+                }
+                Some(recorded_offsets(centers, spacing)?)
+            }
+            None => None,
+        };
         let mut registration_level = 0;
         while registration_level + 1 < base.level_count()
             && (base.level(registration_level).extent().x() > REGISTRATION_SIDE
@@ -727,12 +741,19 @@ impl Mosaic {
                 Some(checkpoint) if checkpoint.contains(time) => Some(checkpoint.value(time)?),
                 _ => None,
             };
-            let solution = match cached {
-                Some(text) => {
+            let solution = match (cached, &recorded) {
+                (Some(text), _) => {
                     registration_resumed += 1;
                     decode_solution(&text)?
                 }
-                None => {
+                (None, Some(offsets)) => {
+                    let solution = FrameSolution::Solved(offsets.clone());
+                    if let Some(checkpoint) = registration.as_deref_mut() {
+                        checkpoint.record(time, &encode_solution(&solution))?;
+                    }
+                    solution
+                }
+                (None, None) => {
                     let solution =
                         frame_positions(&images, request, time, registration_level, scale)
                             .map_err(|error| Error::new(format!("frame {}: {error}", time + 1)))?;
@@ -909,6 +930,35 @@ impl Mosaic {
         fusion::blend(&grid, fusion::Region::new(origin, length), &views, out)
             .map_err(|error| error.to_string())
     }
+}
+
+fn recorded_offsets(centers: &[[f64; 2]], spacing: Spacing) -> Result<Vec<Offset>, Error> {
+    let (sx, sy) = (f64::from(spacing.x()), f64::from(spacing.y()));
+    if !(sx > 0.0 && sy > 0.0) {
+        return Err(Error::new(
+            "the tiles need a positive horizontal voxel spacing to place recorded positions",
+        ));
+    }
+    let min_x = centers
+        .iter()
+        .map(|center| center[0])
+        .fold(f64::INFINITY, f64::min);
+    let min_y = centers
+        .iter()
+        .map(|center| center[1])
+        .fold(f64::INFINITY, f64::min);
+    if !(min_x.is_finite() && min_y.is_finite()) {
+        return Err(Error::new("the recorded tile positions are not finite"));
+    }
+    Ok(centers
+        .iter()
+        .map(|center| {
+            Offset::new(
+                ((center[0] - min_x) / sx).round(),
+                ((center[1] - min_y) / sy).round(),
+            )
+        })
+        .collect())
 }
 
 pub(crate) fn at_series(source: &Source, series: usize) -> Source {
@@ -1162,6 +1212,7 @@ mod tests {
             channel: 0,
             series: 0,
             scene: true,
+            positions_um: None,
         };
         let options = request.options();
         let fingerprint = crate::fingerprint(&tiles, options, &Cancel::new()).unwrap();

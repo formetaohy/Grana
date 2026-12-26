@@ -43,10 +43,40 @@ struct Layout {
 fn frames(fs: &Fs, dir: &Path) -> Option<Layout> {
     struct Frame {
         name: String,
-        prefix: String,
+        literals: Vec<String>,
+        numbers: Vec<u32>,
         number: u32,
     }
-    let mut found = Vec::new();
+    fn split(stem: &str) -> Option<(Vec<String>, Vec<u32>)> {
+        let mut literals = Vec::new();
+        let mut numbers = Vec::new();
+        let mut literal = String::new();
+        let mut digits = String::new();
+        for character in stem.chars() {
+            if character.is_ascii_digit() {
+                if digits.len() >= 10 {
+                    return None;
+                }
+                digits.push(character);
+            } else {
+                if !digits.is_empty() {
+                    literals.push(std::mem::take(&mut literal));
+                    numbers.push(digits.parse().ok()?);
+                    digits.clear();
+                }
+                literal.push(character);
+            }
+        }
+        literals.push(literal);
+        if digits.is_empty() {
+            return None;
+        }
+        literals.push(String::new());
+        numbers.push(digits.parse().ok()?);
+        Some((literals, numbers))
+    }
+    let mut found: Vec<Frame> = Vec::new();
+    let mut key: Option<(Vec<String>, usize)> = None;
     for entry in fs.read_dir(dir).ok()?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
@@ -58,28 +88,40 @@ fn frames(fs: &Fs, dir: &Path) -> Option<Layout> {
         if !has_extension(Path::new(&name), &EXTENSIONS) {
             continue;
         }
-        let stem = Path::new(&name).file_stem()?.to_str()?.to_string();
-        let at = stem
-            .bytes()
-            .rposition(|byte| !byte.is_ascii_digit())
-            .map_or(0, |at| at + 1);
-        let prefix = &stem[..at];
-        let digits = &stem[at..];
-        if digits.is_empty() || digits.len() > 10 {
-            return None;
+        let stem = Path::new(&name).file_stem()?.to_str()?;
+        let (literals, numbers) = split(stem)?;
+        match &key {
+            None => key = Some((literals.clone(), numbers.len())),
+            Some((held, count)) => {
+                if *count != numbers.len() || *held != literals {
+                    return None;
+                }
+            }
         }
         found.push(Frame {
             name,
-            prefix: prefix.to_string(),
-            number: digits.parse().ok()?,
+            literals,
+            numbers,
+            number: 0,
         });
     }
     if found.len() < 2 {
         return None;
     }
-    let prefix = found[0].prefix.clone();
-    if found.iter().any(|frame| frame.prefix != prefix) {
-        return None;
+    let (_, count) = key?;
+    let mut varying = None;
+    for index in 0..count {
+        let first = found[0].numbers[index];
+        if found.iter().any(|frame| frame.numbers[index] != first) {
+            if varying.is_some() {
+                return None;
+            }
+            varying = Some(index);
+        }
+    }
+    let varying = varying?;
+    for frame in &mut found {
+        frame.number = frame.numbers[varying];
     }
     found.sort_by_key(|frame| frame.number);
     if found
@@ -88,14 +130,15 @@ fn frames(fs: &Fs, dir: &Path) -> Option<Layout> {
     {
         return None;
     }
-    let last_token = prefix
+    let before = &found[0].literals[varying];
+    let last_token = before
         .rsplit(['_', '-'])
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
     let z_prefix =
         last_token == "z" || last_token.starts_with("slice") || last_token.starts_with("depth");
-    let pure_numeric_prefix = prefix
+    let pure_numeric_prefix = before
         .trim_matches(|character: char| character == '_' || character == '-')
         .is_empty();
     Some(Layout {
@@ -626,8 +669,8 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        write_frame(&root.join("t000.tif"), 1);
-        write_frame(&root.join("t001.tif"), 2);
+        write_frame(&root.join("T00001C01Z001.tif"), 1);
+        write_frame(&root.join("T00002C01Z001.tif"), 2);
         let mut dataset = SequenceReader.open(&root).unwrap();
         let info = dataset.info().unwrap();
         assert_eq!(info.images[0].size_t, 2);

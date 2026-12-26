@@ -20,7 +20,7 @@ pub use multiview::{
     deconvolve, deconvolve_to,
 };
 pub use run::{Request, Stage, Summary, stitch, stitch_resumable, stitch_resumable_budgeted};
-pub use tile::{Folder, folder, folder_remote};
+pub use tile::{Folder, folder, folder_remote, folder_remote_series, folder_series};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Options {

@@ -17,10 +17,12 @@ pub(super) fn place(
     progress: &Progress<'_>,
     cancel: &Cancel,
 ) -> Result<(), Fault> {
-    let folder = grana_stitch::folder(dataset.path()).map_err(|error| Fault::Read {
-        path: dataset.path().display().to_string(),
-        detail: error.to_string(),
-    })?;
+    let series = spec.series();
+    let folder =
+        grana_stitch::folder_series(dataset.path(), series).map_err(|error| Fault::Read {
+            path: dataset.path().display().to_string(),
+            detail: error.to_string(),
+        })?;
     if folder.count() != spec.tiles() {
         return Err(Fault::TileCount {
             path: dataset.path().display().to_string(),
@@ -28,14 +30,14 @@ pub(super) fn place(
             grid: spec.tiles(),
         });
     }
-    let series = spec.series();
     let channel = folder
-        .channel(series, spec.channel())
+        .channel(spec.channel())
         .map_err(|error| Fault::Read {
             path: dataset.path().display().to_string(),
             detail: error.to_string(),
         })?;
     let tiles = folder.tiles().to_vec();
+    let positions_um = folder.positions_um().map(<[[f64; 2]]>::to_vec);
     let folder = output.join(STITCHED).join(dataset.key());
     let path = folder.join(format!(
         "{}-{}x{}-c{}-s{}.ome.zarr",
@@ -79,6 +81,7 @@ pub(super) fn place(
         channel,
         series,
         scene: false,
+        positions_um,
     };
     let mut report = |_: grana_stitch::Stage, done: usize, total: usize| {
         let _ = progress.events.send(Event::Progress {

@@ -11,11 +11,12 @@ use crate::Error;
 
 const CACHE_LIMIT: usize = 8;
 
-type Entry = (PathBuf, Option<Stamp>, Arc<Folder>);
+type Entry = (PathBuf, usize, Option<Stamp>, Arc<Folder>);
 
 pub struct Folder {
     tiles: Vec<Source>,
-    channels: Vec<Vec<String>>,
+    channels: Vec<String>,
+    positions_um: Option<Vec<[f64; 2]>>,
     series: usize,
     rows: usize,
     columns: usize,
@@ -26,19 +27,22 @@ impl Folder {
         &self.tiles
     }
 
-    pub fn channels(&self, series: usize) -> &[String] {
-        self.channels.get(series).map_or(&[], Vec::as_slice)
+    pub fn positions_um(&self) -> Option<&[[f64; 2]]> {
+        self.positions_um.as_deref()
     }
 
-    pub fn channel(&self, series: usize, name: &str) -> Result<usize, Error> {
-        let channels = self.channels(series);
-        channels
+    pub fn channels(&self) -> &[String] {
+        &self.channels
+    }
+
+    pub fn channel(&self, name: &str) -> Result<usize, Error> {
+        self.channels
             .iter()
             .position(|channel| channel == name)
             .ok_or_else(|| {
                 Error::new(format!(
-                    "the tiles of series {series} name no channel {name}; they hold {}",
-                    channels.join(", ")
+                    "the tiles name no channel {name}; they hold {}",
+                    self.channels.join(", ")
                 ))
             })
     }
@@ -61,69 +65,140 @@ impl Folder {
 }
 
 pub fn folder(path: &Path) -> Result<Arc<Folder>, Error> {
+    folder_series(path, 0)
+}
+
+pub fn folder_series(path: &Path, series: usize) -> Result<Arc<Folder>, Error> {
     let stamp = Stamp::held(path);
-    if let Some(found) = cached(path, stamp) {
+    if let Some(found) = cached(path, series, stamp) {
         return Ok(found);
     }
-    let scanned = Arc::new(unfold(path)?);
-    store(path, stamp, Arc::clone(&scanned));
+    let scanned = Arc::new(unfold(path, series)?);
+    store(path, series, stamp, Arc::clone(&scanned));
     Ok(scanned)
 }
 
 pub fn folder_remote(url: &str) -> Result<Arc<Folder>, Error> {
-    Ok(Arc::new(unfold_remote(url)?))
+    folder_remote_series(url, 0)
 }
 
-pub(crate) fn unfold(path: &Path) -> Result<Folder, Error> {
-    let files = if grana_image::is_image(path) {
-        vec![path.to_path_buf()]
-    } else {
-        let entries = std::fs::read_dir(path)
-            .map_err(|error| Error::new(format!("failed to read {}: {error}", path.display())))?;
-        let mut files = entries
-            .map(|entry| {
-                entry.map(|entry| entry.path()).map_err(|error| {
-                    Error::new(format!("failed to read {}: {error}", path.display()))
-                })
-            })
-            .collect::<Result<Vec<PathBuf>, Error>>()?
-            .into_iter()
-            .filter(|path| grana_image::is_image(path))
-            .collect::<Vec<PathBuf>>();
-        files.sort_by(|left, right| natural(left, right));
-        files
-    };
+pub fn folder_remote_series(url: &str, series: usize) -> Result<Arc<Folder>, Error> {
+    Ok(Arc::new(unfold_remote(url, series)?))
+}
+
+pub(crate) fn unfold(path: &Path, series: usize) -> Result<Folder, Error> {
+    if grana_image::is_image(path) {
+        let count = grana_image::series_count(path)
+            .map_err(|error| Error::new(format!("failed to open {}: {error}", path.display())))?;
+        if count > 1 {
+            let channels = channels_of(&Source::file(path.to_path_buf()), 0)?;
+            let positions_um = grana_format::tiff::family::lsm::tile_positions(path)
+                .filter(|positions| positions.len() == count)
+                .map(|positions| {
+                    positions
+                        .into_iter()
+                        .map(|center| [center[0] * 1.0e6, center[1] * 1.0e6])
+                        .collect()
+                });
+            let (rows, columns) = default_grid(count);
+            return Ok(Folder {
+                tiles: (0..count)
+                    .map(|index| Source::file_series(path.to_path_buf(), index))
+                    .collect(),
+                channels,
+                positions_um,
+                series: 1,
+                rows,
+                columns,
+            });
+        }
+        let channels = channels_of(&Source::file(path.to_path_buf()), 0)?;
+        let (rows, columns) = default_grid(1);
+        return Ok(Folder {
+            tiles: vec![Source::file(path.to_path_buf())],
+            channels,
+            positions_um: None,
+            series: 1,
+            rows,
+            columns,
+        });
+    }
+    let entries = std::fs::read_dir(path)
+        .map_err(|error| Error::new(format!("failed to read {}: {error}", path.display())))?;
+    let mut files = entries
+        .map(|entry| {
+            entry
+                .map(|entry| entry.path())
+                .map_err(|error| Error::new(format!("failed to read {}: {error}", path.display())))
+        })
+        .collect::<Result<Vec<PathBuf>, Error>>()?
+        .into_iter()
+        .filter(|path| grana_image::is_image(path))
+        .collect::<Vec<PathBuf>>();
+    files.sort_by(|left, right| natural(left, right));
     let first = files
         .first()
         .ok_or_else(|| Error::new(format!("{} holds no image tile", path.display())))?;
-    let series = series_of(&files)?;
-    let channels = (0..series)
-        .map(|index| channels_of(&Source::file(first.clone()), index))
-        .collect::<Result<Vec<_>, Error>>()?;
+    let available = series_of(&files)?;
+    if series >= available {
+        return Err(Error::new(format!(
+            "the tiles hold {available} series and series {series} was chosen"
+        )));
+    }
+    let channels = channels_of(&Source::file(first.clone()), series)?;
     let (rows, columns) = default_grid(files.len());
     Ok(Folder {
-        tiles: files.into_iter().map(Source::file).collect(),
+        tiles: files
+            .into_iter()
+            .map(|file| Source::file_series(file, series))
+            .collect(),
         channels,
-        series,
+        positions_um: None,
+        series: available,
         rows,
         columns,
     })
 }
 
-fn unfold_remote(url: &str) -> Result<Folder, Error> {
-    let tiles = remote_tiles(url)?;
-    let first = tiles
-        .first()
-        .ok_or_else(|| Error::new(format!("{url} holds no remote image tile")))?;
-    let series = remote_series_of(&tiles)?;
-    let channels = (0..series)
-        .map(|index| channels_of(first, index))
-        .collect::<Result<Vec<_>, Error>>()?;
+fn unfold_remote(url: &str, series: usize) -> Result<Folder, Error> {
+    let mut tiles = remote_tiles(url)?;
+    if tiles.len() == 1 {
+        let Source::Remote { url: location, .. } = &tiles[0] else {
+            return Err(Error::new(
+                "a remote mosaic holds only remote tiles".to_string(),
+            ));
+        };
+        let count = grana_image::remote_series_count(location)
+            .map_err(|error| Error::new(format!("failed to open {location}: {error}")))?;
+        if count > 1 {
+            let channels = channels_of(&Source::remote(location.clone()), 0)?;
+            let (rows, columns) = default_grid(count);
+            return Ok(Folder {
+                tiles: (0..count)
+                    .map(|index| Source::remote_series(location.clone(), index))
+                    .collect(),
+                channels,
+                positions_um: None,
+                series: 1,
+                rows,
+                columns,
+            });
+        }
+    }
+    let available = remote_series_of(&tiles)?;
+    if series >= available {
+        return Err(Error::new(format!(
+            "the tiles hold {available} series and series {series} was chosen"
+        )));
+    }
+    let channels = channels_of(&tiles[0], series)?;
+    tiles = tiles.iter().map(|tile| with_series(tile, series)).collect();
     let (rows, columns) = default_grid(tiles.len());
     Ok(Folder {
         tiles,
         channels,
-        series,
+        positions_um: None,
+        series: available,
         rows,
         columns,
     })
@@ -363,18 +438,18 @@ fn series_of(files: &[PathBuf]) -> Result<usize, Error> {
     count.ok_or_else(|| Error::new("a mosaic holds at least one tile"))
 }
 
-fn cached(path: &Path, stamp: Option<Stamp>) -> Option<Arc<Folder>> {
+fn cached(path: &Path, series: usize, stamp: Option<Stamp>) -> Option<Arc<Folder>> {
     let cache = cache().lock_or_reset(|cache| cache.clear());
     cache
         .iter()
-        .find(|entry| entry.0 == path && entry.1 == stamp)
-        .map(|entry| Arc::clone(&entry.2))
+        .find(|entry| entry.0 == path && entry.1 == series && entry.2 == stamp)
+        .map(|entry| Arc::clone(&entry.3))
 }
 
-fn store(path: &Path, stamp: Option<Stamp>, folder: Arc<Folder>) {
+fn store(path: &Path, series: usize, stamp: Option<Stamp>, folder: Arc<Folder>) {
     let mut cache = cache().lock_or_reset(|cache| cache.clear());
-    cache.retain(|entry| entry.0 != path);
-    cache.push((path.to_path_buf(), stamp, folder));
+    cache.retain(|entry| entry.0 != path || entry.1 != series);
+    cache.push((path.to_path_buf(), series, stamp, folder));
     while cache.len() > CACHE_LIMIT {
         cache.remove(0);
     }
