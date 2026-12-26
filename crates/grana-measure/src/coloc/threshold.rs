@@ -1,5 +1,3 @@
-use crate::correlation::Pearson;
-
 use super::{ColocThresholds, pearson_of};
 
 const COSTES_EPSILON: f64 = 1.0e-4;
@@ -29,15 +27,37 @@ fn moments(pairs: &[(f32, f32)]) -> (f64, f64, f64, f64, f64) {
     (mean_a, mean_b, m2_a, m2_b, co)
 }
 
-fn below_pearson(pairs: &[(f32, f32)], ta: f64, tb: f64) -> Option<f64> {
-    let mut acc = Pearson::default();
+fn below_pearson(pairs: &[(f32, f32)], ta: f64, tb: f64, centre: [f64; 2]) -> Option<f64> {
+    let [ca, cb] = centre;
+    let mut count = 0u64;
+    let mut sa = 0.0f64;
+    let mut sb = 0.0f64;
+    let mut saa = 0.0f64;
+    let mut sbb = 0.0f64;
+    let mut sab = 0.0f64;
     for &(a, b) in pairs {
-        let (a, b) = (f64::from(a), f64::from(b));
-        if a < ta || b < tb {
-            acc.push(a, b);
+        if f64::from(a) < ta || f64::from(b) < tb {
+            let x = f64::from(a) - ca;
+            let y = f64::from(b) - cb;
+            count += 1;
+            sa += x;
+            sb += y;
+            saa += x * x;
+            sbb += y * y;
+            sab += x * y;
         }
     }
-    acc.value()
+    if count < 2 {
+        return None;
+    }
+    let n = count as f64;
+    let var_a = saa - sa * sa / n;
+    let var_b = sbb - sb * sb / n;
+    if var_a <= 0.0 || var_b <= 0.0 {
+        return None;
+    }
+    let value = (sab - sa * sb / n) / (var_a * var_b).sqrt();
+    value.is_finite().then(|| value.clamp(-1.0, 1.0))
 }
 
 pub(super) fn costes(pairs: &[(f32, f32)]) -> Option<ColocThresholds> {
@@ -45,6 +65,7 @@ pub(super) fn costes(pairs: &[(f32, f32)]) -> Option<ColocThresholds> {
         return None;
     }
     let (mean_a, mean_b, m2_a, m2_b, co) = moments(pairs);
+    let centre = [mean_a, mean_b];
     let n = pairs.len() as f64;
     let var_a = m2_a / (n - 1.0);
     let var_b = m2_b / (n - 1.0);
@@ -102,7 +123,7 @@ pub(super) fn costes(pairs: &[(f32, f32)]) -> Option<ColocThresholds> {
             t_hi - step * index as f64
         };
         let (ta, tb) = pair_at(t);
-        let r = below_pearson(pairs, ta, tb);
+        let r = below_pearson(pairs, ta, tb, centre);
         if r.is_none_or(|value| value < COSTES_EPSILON) {
             bracket = Some((t, prev_t));
             break;
@@ -113,14 +134,14 @@ pub(super) fn costes(pairs: &[(f32, f32)]) -> Option<ColocThresholds> {
     for _ in 0..24 {
         let mid = 0.5 * (t_pos + t_neg);
         let (ta, tb) = pair_at(mid);
-        match below_pearson(pairs, ta, tb) {
+        match below_pearson(pairs, ta, tb, centre) {
             Some(value) if value >= COSTES_EPSILON => t_pos = mid,
             _ => t_neg = mid,
         }
     }
     let score = |t: f64| -> f64 {
         let (ta, tb) = pair_at(t);
-        below_pearson(pairs, ta, tb).map_or(f64::INFINITY, f64::abs)
+        below_pearson(pairs, ta, tb, centre).map_or(f64::INFINITY, f64::abs)
     };
     let t = if score(t_neg) <= score(t_pos) {
         t_neg
@@ -221,7 +242,20 @@ mod tests {
             "thresholds in raw units: {c:?}"
         );
         let (ta, tb) = (c.a(), c.b());
-        assert!(below_pearson(&pairs, ta, tb).unwrap_or(0.0).abs() < 0.05);
+        assert!(
+            below_pearson(
+                &pairs,
+                ta,
+                tb,
+                [
+                    pairs.iter().map(|p| f64::from(p.0)).sum::<f64>() / pairs.len() as f64,
+                    pairs.iter().map(|p| f64::from(p.1)).sum::<f64>() / pairs.len() as f64
+                ]
+            )
+            .unwrap_or(0.0)
+            .abs()
+                < 0.05
+        );
         let o = otsu(&pairs);
         assert!(
             o.a() >= 23.0 && o.a() < 205.0 && o.b() >= 28.0 && o.b() < 226.0,

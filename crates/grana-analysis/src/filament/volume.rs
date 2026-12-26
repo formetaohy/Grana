@@ -61,21 +61,31 @@ pub(super) fn mask(request: MaskRequest<'_>) {
     } = request;
     let dark = polarity.dark();
     fill_max(data, grid, no_data, raw);
-    if dark
-        && grid.dims[2] == 1
-        && let Threshold::Local(fraction) = threshold
-    {
-        super::line::detect(super::line::Request {
-            raw,
-            response: background,
-            grid,
-            gate: &gate,
-            fraction,
-            min_length,
-            intensity,
-            mask,
-        });
-        return;
+    if let Threshold::Local(fraction) = threshold {
+        if dark && grid.dims[2] == 1 {
+            super::line::detect(super::line::Request {
+                raw,
+                response: background,
+                grid,
+                gate: &gate,
+                fraction,
+                min_length,
+                intensity,
+                mask,
+            });
+            return;
+        }
+        if !dark && grid.dims[2] == 1 {
+            super::ridge::detect(super::ridge::Request {
+                raw,
+                response: background,
+                grid,
+                gate: &gate,
+                fraction,
+                mask,
+            });
+            return;
+        }
     }
     let Threshold::Local(high) = threshold else {
         let value = threshold.value();

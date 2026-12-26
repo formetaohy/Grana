@@ -2,6 +2,7 @@ mod edit;
 mod graph;
 mod line;
 mod neighbour;
+mod ridge;
 mod skeleton;
 mod spanning;
 mod spine;

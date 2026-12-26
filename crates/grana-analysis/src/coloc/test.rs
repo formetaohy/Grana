@@ -27,6 +27,7 @@ pub(super) fn permutation(
     progress: &mut dyn FnMut(usize, usize),
 ) -> Option<ColocSignificance> {
     let observed = observed_pearson(input.frames)?;
+    let shifts = frames_centres(input.frames);
     let randomizations = input.randomizations;
     let frames = input.frames;
     let dims = input.dims;
@@ -50,6 +51,7 @@ pub(super) fn permutation(
                 u32::try_from(index).expect("a colocalization randomization fits the u32 range");
             Ok(worker.randomize(
                 frames,
+                &shifts,
                 dims,
                 block,
                 observed,
@@ -110,6 +112,23 @@ impl Totals {
     }
 }
 
+fn frames_centres(frames: &[FrameSample]) -> Vec<[f64; 2]> {
+    frames
+        .iter()
+        .map(|frame| {
+            let mut a = 0.0f64;
+            let mut b = 0.0f64;
+            for &index in &frame.included {
+                let index = index as usize;
+                a += frame.a[index];
+                b += frame.b[index];
+            }
+            let count = frame.included.len().max(1) as f64;
+            [a / count, b / count]
+        })
+        .collect()
+}
+
 fn observed_pearson(frames: &[FrameSample]) -> Option<f64> {
     let mut observed = Totals::default();
     for frame in frames {
@@ -137,6 +156,7 @@ impl TestWorker {
     fn randomize(
         &mut self,
         frames: &[FrameSample],
+        shifts: &[[f64; 2]],
         dims: [u32; 3],
         block: [u32; 3],
         observed: f64,
@@ -148,8 +168,13 @@ impl TestWorker {
             *value = slot as u32;
         }
         partition.shuffle(&mut self.order, &mut rng);
-        let mut totals = Totals::default();
-        for frame in frames {
+        let mut n = 0u64;
+        let mut sa = 0.0f64;
+        let mut sb = 0.0f64;
+        let mut saa = 0.0f64;
+        let mut sbb = 0.0f64;
+        let mut sab = 0.0f64;
+        for (frame, shift) in frames.iter().zip(shifts) {
             fill(
                 &mut self.shuffled,
                 &frame.a,
@@ -158,14 +183,30 @@ impl TestWorker {
                 &partition,
                 &self.order,
             );
+            let [shift_a, shift_b] = *shift;
             for index in &frame.included {
                 let index = *index as usize;
-                totals.push(self.shuffled[index], frame.b[index]);
+                let x = self.shuffled[index] - shift_a;
+                let y = frame.b[index] - shift_b;
+                n += 1;
+                sa += x;
+                sb += y;
+                saa += x * x;
+                sbb += y * y;
+                sab += x * y;
             }
         }
-        totals
-            .pearson()
-            .is_some_and(|pearson| pearson >= observed - EPSILON)
+        if n < MINIMUM {
+            return false;
+        }
+        let count = n as f64;
+        let var_a = saa - sa * sa / count;
+        let var_b = sbb - sb * sb / count;
+        if var_a <= 0.0 || var_b <= 0.0 {
+            return false;
+        }
+        let pearson = (sab - sa * sb / count) / (var_a * var_b).sqrt();
+        pearson.is_finite() && pearson.clamp(-1.0, 1.0) >= observed - EPSILON
     }
 }
 
