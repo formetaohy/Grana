@@ -100,7 +100,7 @@ jobs:
           - os: ubuntu-latest
             platform: linux-x64
             target: ""
-          - os: macos-15-intel
+          - os: macos-26-intel
             platform: macos-arm64
             target: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
