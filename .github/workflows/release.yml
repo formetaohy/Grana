@@ -58,7 +58,7 @@ jobs:
             platform: linux-x64
             binary: grana
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4

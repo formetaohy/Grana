@@ -1,7 +1,6 @@
 use std::io::Read;
 use std::ops::{Deref, DerefMut};
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use grana_base::codec::{Decoder, Encoder, Fault};
@@ -87,10 +86,35 @@ impl Encode for String {
 
 const PATH_BYTES_LIMIT: usize = 1 << 20;
 
+#[cfg(windows)]
+fn path_units(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+
+    path.as_os_str().encode_wide().collect()
+}
+
+#[cfg(not(windows))]
+fn path_units(path: &Path) -> Vec<u16> {
+    path.to_string_lossy().encode_utf16().collect()
+}
+
+#[cfg(windows)]
+fn path_from_units(units: &[u16]) -> PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+
+    PathBuf::from(std::ffi::OsString::from_wide(units))
+}
+
+#[cfg(not(windows))]
+fn path_from_units(units: &[u16]) -> PathBuf {
+    PathBuf::from(String::from_utf16_lossy(units))
+}
+
 impl Encode for PathBuf {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        let mut bytes = Vec::with_capacity(self.as_os_str().len() * 2);
-        for unit in self.as_os_str().encode_wide() {
+        let units = path_units(self);
+        let mut bytes = Vec::with_capacity(units.len() * 2);
+        for unit in units {
             bytes.extend_from_slice(&unit.to_le_bytes());
         }
         writer.blob(&bytes);
@@ -141,7 +165,7 @@ impl Decode for PathBuf {
             .iter()
             .map(|pair| u16::from_le_bytes(*pair))
             .collect::<Vec<_>>();
-        Ok(PathBuf::from(std::ffi::OsString::from_wide(&units)))
+        Ok(path_from_units(&units))
     }
 }
 
