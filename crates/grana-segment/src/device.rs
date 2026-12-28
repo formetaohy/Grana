@@ -8,6 +8,11 @@ use burn::tensor::wgpu::WgpuBackend;
 use crate::Result;
 use crate::error::Error;
 
+#[cfg(target_os = "macos")]
+const BACKEND: WgpuBackend = WgpuBackend::Metal;
+#[cfg(not(target_os = "macos"))]
+const BACKEND: WgpuBackend = WgpuBackend::Vulkan;
+
 pub(crate) fn open() -> Result<Device> {
     if let Some(report) = grana_gpu::health() {
         return Err(Error::device(report.detail));
@@ -38,7 +43,7 @@ pub(crate) fn describe(payload: &(dyn Any + Send)) -> String {
 
 fn acquire() -> Result<Device> {
     Device::wgpu_options()
-        .graphics_api(WgpuBackend::Vulkan)
+        .graphics_api(BACKEND)
         .init()
         .map_err(|error| Error::device(format!("the graphics device cannot start: {error}")))
 }

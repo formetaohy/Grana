@@ -7,7 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-burn = { workspace = true }
 burn-cubecl = { workspace = true }
 cubek = { workspace = true }
 grana-base = { workspace = true }
@@ -18,6 +17,12 @@ grana-net = { workspace = true }
 half = { workspace = true }
 rayon = { workspace = true }
 thiserror = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+burn = { workspace = true, features = ["metal"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+burn = { workspace = true, features = ["vulkan"] }
 
 [lints]
 workspace = true
