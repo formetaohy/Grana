@@ -3,12 +3,18 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -24,15 +30,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Check tag matches package version
         id: version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           manifest=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "grana") | .version')
           test "$version" = "$manifest"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
     outputs:
+      tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
 
   check:
@@ -51,20 +63,32 @@ jobs:
           - os: windows-latest
             platform: windows-x64
             binary: grana.exe
-          - os: macos-latest
+            output: target/release/grana.exe
+            target: ""
+          - os: macos-15-intel
             platform: macos-arm64
             binary: grana
+            output: target/aarch64-apple-darwin/release/grana
+            target: aarch64-apple-darwin
           - os: ubuntu-latest
             platform: linux-x64
             binary: grana
+            output: target/release/grana
+            target: ""
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
 
       - name: Install Rust toolchain
         run: rustup show
+
+      - name: Install target
+        if: ${{ matrix.target != '' }}
+        run: rustup target add ${{ matrix.target }}
 
       - name: Cache
         uses: Swatinem/rust-cache@v2
@@ -72,7 +96,13 @@ jobs:
           cache-on-failure: true
 
       - name: Build release binary
-        run: cargo build --workspace --all-features --release --locked
+        shell: bash
+        run: |
+          args=(--workspace --all-features --release --locked)
+          if [ -n "${{ matrix.target }}" ]; then
+            args+=(--target "${{ matrix.target }}")
+          fi
+          cargo build "${args[@]}"
 
       - name: Package archive
         shell: pwsh
@@ -81,7 +111,7 @@ jobs:
           $platform = "${{ matrix.platform }}"
           $binary = "${{ matrix.binary }}"
           New-Item -ItemType Directory -Force -Path staging, dist | Out-Null
-          Copy-Item "target/release/$binary" "staging/$binary"
+          Copy-Item "${{ matrix.output }}" "staging/$binary"
           tar -czf "dist/grana-$version-$platform.tar.gz" -C staging $binary
         if: runner.os == 'Windows'
 
@@ -90,9 +120,10 @@ jobs:
         run: |
           version="${{ needs.version.outputs.version }}"
           platform="${{ matrix.platform }}"
+          binary="${{ matrix.binary }}"
           mkdir -p staging dist
-          cp "target/release/grana" staging/grana
-          tar -czf "dist/grana-${version}-${platform}.tar.gz" -C staging grana
+          cp "${{ matrix.output }}" "staging/$binary"
+          tar -czf "dist/grana-${version}-${platform}.tar.gz" -C staging "$binary"
         if: runner.os != 'Windows'
 
       - name: Upload artifact
@@ -114,6 +145,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ needs.version.outputs.tag }}
           fetch-depth: 0
 
       - name: Download artifacts
@@ -123,11 +155,13 @@ jobs:
           merge-multiple: true
 
       - name: Generate notes
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          if previous=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null); then
-            compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_REF_NAME"
+          if previous=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null); then
+            compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$TAG"
           else
-            compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME"
+            compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commits/$TAG"
           fi
           {
             echo "**Full Changelog**: $compare"
@@ -144,12 +178,13 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           cd dist
           sha256sum * > SHA256SUMS
           cd ..
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag dist/*
+            gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag dist/*
           fi
