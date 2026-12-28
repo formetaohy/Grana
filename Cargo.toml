@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["crates/grana-plugin-guest"]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 description = "Microscopy visualization and analysis CLI for AI agents"
 license = "MIT"
@@ -86,44 +86,44 @@ datasketches = { version = "0.7", default-features = false, features = ["kll"] }
 earcutr = "0.5"
 wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
 wasmtime-wasi = { version = "51" }
-grana-analysis = { version = "0.3.2", path = "crates/grana-analysis" }
-grana-artifact = { version = "0.3.2", path = "crates/grana-artifact" }
-grana-base = { version = "0.3.2", path = "crates/grana-base" }
-grana-canvas = { version = "0.3.2", path = "crates/grana-canvas" }
-grana-chart = { version = "0.3.2", path = "crates/grana-chart" }
-grana-core = { version = "0.3.2", path = "crates/grana-core" }
-grana-display = { version = "0.3.2", path = "crates/grana-display" }
-grana-evaluate = { version = "0.3.2", path = "crates/grana-evaluate" }
-grana-figure = { version = "0.3.2", path = "crates/grana-figure" }
-grana-file = { version = "0.3.2", path = "crates/grana-file" }
-grana-flow = { version = "0.3.2", path = "crates/grana-flow" }
-grana-format = { version = "0.3.2", path = "crates/grana-format" }
-grana-geometry = { version = "0.3.2", path = "crates/grana-geometry" }
-grana-gpu = { version = "0.3.2", path = "crates/grana-gpu" }
-grana-graphics = { version = "0.3.2", path = "crates/grana-graphics" }
-grana-image = { version = "0.3.2", path = "crates/grana-image" }
-grana-interop = { version = "0.3.2", path = "crates/grana-interop" }
-grana-localization = { version = "0.3.2", path = "crates/grana-localization" }
-grana-measure = { version = "0.3.2", path = "crates/grana-measure" }
-grana-net = { version = "0.3.2", path = "crates/grana-net" }
-grana-object = { version = "0.3.2", path = "crates/grana-object" }
-grana-offscreen = { version = "0.3.2", path = "crates/grana-offscreen" }
-grana-optics = { version = "0.3.2", path = "crates/grana-optics" }
-grana-page = { version = "0.3.2", path = "crates/grana-page" }
-grana-pipeline = { version = "0.3.2", path = "crates/grana-pipeline" }
-grana-plugin-api = { version = "0.3.2", path = "crates/grana-plugin-api" }
-grana-plugin-host = { version = "0.3.2", path = "crates/grana-plugin-host" }
-grana-project = { version = "0.3.2", path = "crates/grana-project" }
-grana-protocol = { version = "0.3.2", path = "crates/grana-protocol" }
-grana-render = { version = "0.3.2", path = "crates/grana-render" }
-grana-report = { version = "0.3.2", path = "crates/grana-report" }
-grana-restore = { version = "0.3.2", path = "crates/grana-restore" }
-grana-scene = { version = "0.3.2", path = "crates/grana-scene" }
-grana-segment = { version = "0.3.2", path = "crates/grana-segment" }
-grana-stitch = { version = "0.3.2", path = "crates/grana-stitch" }
-grana-store = { version = "0.3.2", path = "crates/grana-store" }
-grana-video = { version = "0.3.2", path = "crates/grana-video" }
-grana-warp = { version = "0.3.2", path = "crates/grana-warp" }
+grana-analysis = { version = "0.3.3", path = "crates/grana-analysis" }
+grana-artifact = { version = "0.3.3", path = "crates/grana-artifact" }
+grana-base = { version = "0.3.3", path = "crates/grana-base" }
+grana-canvas = { version = "0.3.3", path = "crates/grana-canvas" }
+grana-chart = { version = "0.3.3", path = "crates/grana-chart" }
+grana-core = { version = "0.3.3", path = "crates/grana-core" }
+grana-display = { version = "0.3.3", path = "crates/grana-display" }
+grana-evaluate = { version = "0.3.3", path = "crates/grana-evaluate" }
+grana-figure = { version = "0.3.3", path = "crates/grana-figure" }
+grana-file = { version = "0.3.3", path = "crates/grana-file" }
+grana-flow = { version = "0.3.3", path = "crates/grana-flow" }
+grana-format = { version = "0.3.3", path = "crates/grana-format" }
+grana-geometry = { version = "0.3.3", path = "crates/grana-geometry" }
+grana-gpu = { version = "0.3.3", path = "crates/grana-gpu" }
+grana-graphics = { version = "0.3.3", path = "crates/grana-graphics" }
+grana-image = { version = "0.3.3", path = "crates/grana-image" }
+grana-interop = { version = "0.3.3", path = "crates/grana-interop" }
+grana-localization = { version = "0.3.3", path = "crates/grana-localization" }
+grana-measure = { version = "0.3.3", path = "crates/grana-measure" }
+grana-net = { version = "0.3.3", path = "crates/grana-net" }
+grana-object = { version = "0.3.3", path = "crates/grana-object" }
+grana-offscreen = { version = "0.3.3", path = "crates/grana-offscreen" }
+grana-optics = { version = "0.3.3", path = "crates/grana-optics" }
+grana-page = { version = "0.3.3", path = "crates/grana-page" }
+grana-pipeline = { version = "0.3.3", path = "crates/grana-pipeline" }
+grana-plugin-api = { version = "0.3.3", path = "crates/grana-plugin-api" }
+grana-plugin-host = { version = "0.3.3", path = "crates/grana-plugin-host" }
+grana-project = { version = "0.3.3", path = "crates/grana-project" }
+grana-protocol = { version = "0.3.3", path = "crates/grana-protocol" }
+grana-render = { version = "0.3.3", path = "crates/grana-render" }
+grana-report = { version = "0.3.3", path = "crates/grana-report" }
+grana-restore = { version = "0.3.3", path = "crates/grana-restore" }
+grana-scene = { version = "0.3.3", path = "crates/grana-scene" }
+grana-segment = { version = "0.3.3", path = "crates/grana-segment" }
+grana-stitch = { version = "0.3.3", path = "crates/grana-stitch" }
+grana-store = { version = "0.3.3", path = "crates/grana-store" }
+grana-video = { version = "0.3.3", path = "crates/grana-video" }
+grana-warp = { version = "0.3.3", path = "crates/grana-warp" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
