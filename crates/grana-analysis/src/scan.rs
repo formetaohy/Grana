@@ -28,6 +28,8 @@ const PROGRESS_STRIDE: usize = 4;
 const RESPONSE_REACH: u32 = 2;
 const FIT_WINDOW_RULE: &str = "8 voxels of the widest sigma";
 const FIT_RATIO_RULE: &str = "a factor of two around the requested sigma";
+const NOISE_SIGMAS: f32 = 10.0;
+const NOMINAL_CONTRAST: f32 = 0.25;
 
 pub(crate) type ChannelRead<'a> =
     dyn Fn(usize, &[Range<u32>; 3]) -> Result<VoxelData, Fault> + Sync + 'a;
@@ -154,7 +156,7 @@ impl SpotScanner {
             anchor: self.template.field_anchor(),
             region: self.template.ranges.clone(),
             intensity: self.template.intensity,
-            noise: self.noise,
+            floor: self.template.noise_floor(self.noise),
             no_data: self.channels.no_data(detection),
             image_bytes: self.budget.detection_bytes(),
             field: FieldMode::Local,
@@ -390,6 +392,7 @@ struct SpotScan {
     threshold: f32,
     intensity: Intensity,
     span: f32,
+    energy: f32,
     blurred: Vec<f32>,
     response: Vec<f32>,
     limits: FitLimits,
@@ -476,6 +479,12 @@ impl SpotScan {
         let kernels = [0, 1, 2].map(|axis| grana_core::gaussian(sigma_index[axis], truncate[axis]));
         let weights = spacing.map(|step| 1.0 / (step * step));
         let scale = (sigma[0] * sigma[1] * sigma[2]).powf(2.0 / 3.0);
+        let energy = kernels
+            .iter()
+            .zip(active)
+            .filter(|(_, active)| *active)
+            .map(|(kernel, _)| kernel.iter().map(|weight| weight * weight).sum::<f32>())
+            .product::<f32>();
         Self {
             extent,
             active,
@@ -494,6 +503,7 @@ impl SpotScan {
             threshold: params.threshold(),
             intensity,
             span,
+            energy,
             blurred: Vec::new(),
             response: Vec::new(),
             limits: FitLimits::default(),
@@ -502,6 +512,13 @@ impl SpotScan {
 
     fn block_count(&self) -> usize {
         self.counts[0] as usize * self.counts[1] as usize * self.counts[2] as usize
+    }
+
+    fn noise_floor(&self, noise: Option<Noise>) -> f32 {
+        noise.map_or(0.0, |noise| {
+            let sigma = noise.value().max(0.0).sqrt() * self.span;
+            sigma * self.energy.sqrt() * NOISE_SIGMAS / NOMINAL_CONTRAST
+        })
     }
 
     fn cover(&self) -> [Range<u32>; 3] {
@@ -566,6 +583,7 @@ impl SpotScan {
             threshold: self.threshold,
             intensity: self.intensity,
             span: self.span,
+            energy: self.energy,
             blurred: Vec::new(),
             response: Vec::new(),
             limits: FitLimits::default(),

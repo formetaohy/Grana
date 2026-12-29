@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::mem::size_of;
 use std::ops::Range;
 
-use grana_core::{Intensity, Level, Noise, Region};
+use grana_core::{Intensity, Level, Region};
 
 use crate::budget::Budget;
 use crate::work;
@@ -12,18 +12,15 @@ pub(crate) const WINDOW: i64 = 2;
 
 const SIGNAL_QUANTILE: f64 = 0.995;
 const MINIMUM_RANGE: f32 = 0.02;
-const NOISE_SIGMA_LIMIT: f32 = 2.0;
 const INVALID: f32 = f32::NAN;
 const MARGIN: i64 = 1;
 
-pub(crate) fn floor(intensity: Intensity, noise: Option<Noise>) -> f32 {
-    let span = intensity.span();
-    let base = span * MINIMUM_RANGE;
-    let measured = noise
-        .map(Noise::value)
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .map_or(base, |value| span * value.sqrt() * NOISE_SIGMA_LIMIT);
-    measured.max(base)
+pub(crate) fn floor(intensity: Intensity, measured: f32) -> f32 {
+    assert!(
+        measured.is_finite() && measured >= 0.0,
+        "a contrast floor is a finite non negative intensity"
+    );
+    measured.max(intensity.span() * MINIMUM_RANGE)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,7 +226,7 @@ impl BlockLevels {
         region: [Range<u32>; 3],
         cover: [Range<u32>; 3],
         intensity: Intensity,
-        noise: Option<Noise>,
+        threshold: f32,
         budget: Budget,
     ) -> Self {
         assert!(
@@ -253,7 +250,7 @@ impl BlockLevels {
             height,
             blocks,
             intensity,
-            floor: floor(intensity, noise),
+            floor: floor(intensity, threshold),
             workers: budget.workers(),
             bins,
             scale: bins as f32 / intensity.span(),

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use grana_base::fault::Fault;
-use grana_core::{Intensity, Level, Noise, Pyramid, Region, VoxelData};
+use grana_core::{Intensity, Level, Pyramid, Region, VoxelData};
 use grana_object::{SurfaceSet, TopologyGeometry};
 use grana_store::SpillStore;
 
@@ -199,7 +199,6 @@ pub struct SurfaceBuilder {
     extent: [u32; 3],
     placement: Level,
     intensity: Intensity,
-    noise: Option<Noise>,
     params: SurfaceParams,
     polarity: Polarity,
     threshold: f32,
@@ -226,7 +225,6 @@ impl SurfaceBuilder {
         channels: ChannelSet,
         region: Region,
         intensity: Intensity,
-        noise: Option<Noise>,
     ) -> Self {
         let extent = level.extent();
         let extent = [extent.x(), extent.y(), extent.z()];
@@ -275,7 +273,6 @@ impl SurfaceBuilder {
             extent,
             placement: level,
             intensity,
-            noise,
             params,
             polarity,
             threshold,
@@ -563,7 +560,7 @@ impl SurfaceBuilder {
                 anchor: self.anchor,
                 region: self.region.clone(),
                 intensity: self.intensity,
-                noise: self.noise,
+                floor: 0.0,
                 no_data: self.channels.no_data(self.channels.detection()),
                 image_bytes: volume,
                 field: if self.absolute {
