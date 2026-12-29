@@ -33,6 +33,7 @@ mod selection;
 mod stitch;
 mod surfaces;
 mod synthesize;
+mod uninstall;
 mod update;
 mod validate;
 mod verify;
@@ -216,11 +217,19 @@ pub fn run() -> i32 {
         Ok(arguments) => arguments,
         Err(error) => return parse_failure(error),
     };
-    let _log = grana_base::log::start();
-    grana_plugin_host::Registry::install_runtime();
-    let notify = !matches!(&arguments.command, Command::Update { .. });
+    let uninstall = matches!(&arguments.command, Command::Uninstall { .. });
+    let _log = (!uninstall).then(grana_base::log::start);
+    if !uninstall {
+        grana_plugin_host::Registry::install_runtime();
+    }
+    let notify = !matches!(
+        &arguments.command,
+        Command::Update { .. } | Command::Uninstall { .. }
+    );
     let outcome = execute(arguments.command);
-    grana_gpu::persist();
+    if !uninstall {
+        grana_gpu::persist();
+    }
     match outcome {
         Ok(output) => {
             print!("{output}");
@@ -325,5 +334,6 @@ fn execute(command: Command) -> Result<String, Error> {
         Command::Plugin { command } => plugin::run(command),
         Command::Bench { command } => bench::run(command),
         Command::Update { check } => update::run(check),
+        Command::Uninstall { dry_run } => uninstall::run(dry_run),
     }
 }

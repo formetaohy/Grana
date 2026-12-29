@@ -3857,6 +3857,7 @@ dependencies = [
  "time",
  "toml",
  "ureq 3.5.1",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

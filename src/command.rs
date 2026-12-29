@@ -40,17 +40,17 @@ pub(crate) struct Arguments {
 #[derive(Subcommand)]
 pub(crate) enum Command {
     #[command(
-        about = "Describe a dataset, plate, project, batch output, result folder or csv table",
+        about = "Describe a dataset, plate, project, results or csv table",
         after_help = "Examples:\n  grana inspect data.ome.tif\n  grana inspect results/\n  grana inspect summary.csv"
     )]
     Inspect(InspectArgs),
     #[command(
-        about = "Query rows or list tables in a csv, result folder or batch output",
+        about = "Query rows or list tables in a csv, results or batch output",
         after_help = "Examples:\n  grana query results/ --tables\n  grana query results/ --table summary --where objects>10 --columns dataset,objects --limit 5\n  grana query results/ --table molecules-objects --csv molecules.csv"
     )]
     Query(QueryArgs),
     #[command(
-        about = "Render a dataset or project to an image, figure, movie or frame sequence",
+        about = "Render a dataset or project to an image, movie or frame sequence",
         after_help = "Examples:\n  grana render data.ome.zarr out.png --width 1024 --frame 0\n  grana render data.ome.zarr movie.mp4 --resume"
     )]
     Render(RenderArgs),
@@ -134,7 +134,7 @@ pub(crate) enum Command {
         command: ConfigCommand,
     },
     #[command(
-        about = "Install, list and manage analysis plugins",
+        about = "Install, list and manage plugins",
         after_help = "Examples:\n  grana plugin list\n  grana plugin install ./my-plugin\n  grana plugin update my-plugin"
     )]
     Plugin {
@@ -156,6 +156,14 @@ pub(crate) enum Command {
     Update {
         #[arg(long, help = "Only report whether a newer release exists")]
         check: bool,
+    },
+    #[command(
+        about = "Remove grana, data, cache and PATH entry",
+        after_help = "Examples:\n  grana uninstall --dry-run\n  grana uninstall"
+    )]
+    Uninstall {
+        #[arg(long, help = "Print paths that would be removed without deleting")]
+        dry_run: bool,
     },
 }
 

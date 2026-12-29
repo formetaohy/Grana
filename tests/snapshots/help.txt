@@ -4,9 +4,9 @@ Microscopy visualization and analysis for AI agents
 Usage: grana <COMMAND>
 
 Commands:
-  inspect     Describe a dataset, plate, project, batch output, result folder or csv table
-  query       Query rows or list tables in a csv, result folder or batch output
-  render      Render a dataset or project to an image, figure, movie or frame sequence
+  inspect     Describe a dataset, plate, project, results or csv table
+  query       Query rows or list tables in a csv, results or batch output
+  render      Render a dataset or project to an image, movie or frame sequence
   project     Build a grana project from a dataset and a recipe script
   analyze     Run an analysis protocol across datasets
   evaluate    Evaluate label masks or CTC tracking against ground truth
@@ -21,9 +21,10 @@ Commands:
   doctor      Check directories, gpu, plugin runtime and remote credentials
   cache       Clear derived caches
   config      Show configuration and manage s3 credentials
-  plugin      Install, list and manage analysis plugins
+  plugin      Install, list and manage plugins
   bench       Run benchmarks and compare reports
   update      Update grana to the latest release
+  uninstall   Remove grana, data, cache and PATH entry
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -51,7 +52,7 @@ Examples:
   grana validate data.czi
   grana doctor
 === grana inspect --help ===
-Describe a dataset, plate, project, batch output, result folder or csv table
+Describe a dataset, plate, project, results or csv table
 
 Usage: grana inspect [OPTIONS] <INPUT>
 
@@ -72,7 +73,7 @@ Examples:
   grana inspect results/
   grana inspect summary.csv
 === grana query --help ===
-Query rows or list tables in a csv, result folder or batch output
+Query rows or list tables in a csv, results or batch output
 
 Usage: grana query [OPTIONS] <INPUT>
 
@@ -96,7 +97,7 @@ Examples:
   grana query results/ --table summary --where objects>10 --columns dataset,objects --limit 5
   grana query results/ --table molecules-objects --csv molecules.csv
 === grana render --help ===
-Render a dataset or project to an image, figure, movie or frame sequence
+Render a dataset or project to an image, movie or frame sequence
 
 Usage: grana render [OPTIONS] <INPUT> <OUTPUT>
 
@@ -434,7 +435,7 @@ Examples:
   grana config s3 set --endpoint https://s3.example.com --region us-east-1 --access-key KEY
   --secret-key SECRET
 === grana plugin --help ===
-Install, list and manage analysis plugins
+Install, list and manage plugins
 
 Usage: grana plugin <COMMAND>
 
@@ -500,6 +501,18 @@ Options:
 Examples:
   grana update --check
   grana update
+=== grana uninstall --help ===
+Remove grana, data, cache and PATH entry
+
+Usage: grana uninstall [OPTIONS]
+
+Options:
+      --dry-run  Print paths that would be removed without deleting
+  -h, --help     Print help
+
+Examples:
+  grana uninstall --dry-run
+  grana uninstall
 === grana protocol init --help ===
 Write a starter protocol from a dataset and a preset
 
