@@ -127,7 +127,7 @@ pub(crate) enum Command {
     },
     #[command(
         about = "Show configuration and manage s3 credentials",
-        after_help = "Examples:\n  grana config show\n  grana config s3 set --endpoint https://s3.example.com --region us-east-1 --access-key KEY --secret-key SECRET"
+        after_help = "Example:\n  grana config show"
     )]
     Config {
         #[command(subcommand)]
@@ -611,6 +611,11 @@ pub(crate) struct ProtocolInitArgs {
     pub secondary: Option<String>,
     #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
     pub spacing: Option<String>,
+    #[arg(
+        long,
+        help = "Model scale for cells presets; raise it for small objects"
+    )]
+    pub scale: Option<f32>,
     #[arg(long, help = "Destination protocol file; stdout when omitted")]
     pub output: Option<PathBuf>,
     #[command(flatten)]

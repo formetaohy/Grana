@@ -75,6 +75,17 @@ impl ProtocolPreset {
 }
 
 impl Protocol {
+    pub fn with_segment_scale(mut self, scale: Option<f32>) -> Result<Self, ProtocolError> {
+        if let Some(scale) = scale {
+            for set in &mut self.sets {
+                if let SourceSpec::Segments { scale: current, .. } = &mut set.source {
+                    *current = scale;
+                }
+            }
+        }
+        self.checked()
+    }
+
     pub fn starter(
         channels: &[ChannelInfo],
         level: Level,
@@ -230,6 +241,7 @@ impl Protocol {
                 foreground: 0.5,
                 density: 10.0,
                 min_volume: minimum_volume,
+                scale: 1.0,
                 seeds: Vec::new(),
                 seed_source: None,
             };
@@ -250,6 +262,7 @@ impl Protocol {
                 foreground: 0.5,
                 density: 10.0,
                 min_volume: minimum_volume,
+                scale: 1.0,
                 seeds: Vec::new(),
                 seed_source: None,
             };

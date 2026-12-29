@@ -59,6 +59,7 @@ pub(super) fn segmenter(
         params.density_threshold(),
         params.minimum_volume(),
     )
+    .and_then(|settings| settings.with_scale(params.scale()))
     .map_err(|error| Fault::external(error.to_string()))?;
     let path = match grana_segment::weight::weights(cancel) {
         Ok(path) => path,

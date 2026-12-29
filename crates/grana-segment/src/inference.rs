@@ -24,7 +24,8 @@ const CHANNELS: usize = 3;
 const OUTPUT_TO_CHANNEL: [usize; CHANNELS] = [1, 2, 0];
 const PREDICTION_BYTES_PER_VOXEL: u64 = (CHANNELS * size_of::<f32>()) as u64;
 const PREDICTION_BUDGET: u64 = 2 << 30;
-const BATCH: usize = 16;
+const BATCH: usize = 4;
+const SCALED_PLANE_LIMIT: usize = 16_777_216;
 
 pub struct VolumeInput<'a> {
     pub width: u32,
@@ -164,11 +165,26 @@ impl Segmenter {
         let normalize_ms = millis(started);
         let two_dimensional = depth == 1;
         let keep_intensity = plane_count >= postprocess::FOCUS_DEPTH_FLOOR;
+        let scale = self.settings.scale();
+        let predict_width = ((width as f64) * f64::from(scale)).round().max(1.0) as u32;
+        let predict_height = ((height as f64) * f64::from(scale)).round().max(1.0) as u32;
+        let predict_area = (predict_width as usize)
+            .checked_mul(predict_height as usize)
+            .ok_or_else(|| {
+                Error::input("the scaled plane dimensions overflow the address space")
+            })?;
+        if predict_area > SCALED_PLANE_LIMIT {
+            return Err(Error::input(format!(
+                "the scaled segmentation plane holds {predict_area} pixels, more than {SCALED_PLANE_LIMIT}; lower the scale"
+            )));
+        }
+        let scaled = scale != 1.0;
         let mut labels = vec![0u32; voxels];
         let mut offsets = Vec::with_capacity(plane_count);
         let mut shared = Vec::with_capacity(plane_count);
         let mut intensity = Vec::with_capacity(if keep_intensity { plane_count } else { 0 });
         let mut normalized = Vec::new();
+        let mut resized = Vec::new();
         let mut offset = 0u32;
         let mut volume_started = None;
         for index in 0..plane_count {
@@ -183,10 +199,23 @@ impl Segmenter {
             normalization.normalise(&raw, &mut normalized);
             let normalize_plane_ms = millis(plane_started);
             let predict_started = Instant::now();
-            let prediction = self.predict_plane(&normalized, width, height, cancel)?;
+            let source = if scaled {
+                resize_plane(
+                    &normalized,
+                    width as usize,
+                    height as usize,
+                    predict_width as usize,
+                    predict_height as usize,
+                    &mut resized,
+                );
+                resized.as_slice()
+            } else {
+                normalized.as_slice()
+            };
+            let prediction = self.predict_plane(source, predict_width, predict_height, cancel)?;
             let predict_ms = millis(predict_started);
             let labels_started = Instant::now();
-            let mut plane_labels = postprocess::labels(
+            let mut source_labels = postprocess::labels(
                 &prediction,
                 self.settings.foreground_threshold(),
                 self.settings.density_threshold(),
@@ -194,21 +223,32 @@ impl Segmenter {
             );
             if two_dimensional {
                 postprocess::clean(
-                    &mut plane_labels,
+                    &mut source_labels,
                     &prediction.channels[0],
                     &prediction.channels[1],
                     &prediction.channels[2],
                 );
             } else {
                 shared.push(postprocess::Labels::measure(
-                    &plane_labels,
+                    &source_labels,
                     &prediction.channels[0],
                     &prediction.channels[1],
                     &prediction.channels[2],
                 ));
-                if keep_intensity {
-                    intensity.push(IntensityProfile::measure(&plane_labels, &raw));
-                }
+            }
+            let mut plane_labels = if scaled {
+                downsample_labels(
+                    &source_labels,
+                    predict_width as usize,
+                    predict_height as usize,
+                    width as usize,
+                    height as usize,
+                )
+            } else {
+                source_labels
+            };
+            if !two_dimensional && keep_intensity {
+                intensity.push(IntensityProfile::measure(&plane_labels, &raw));
             }
             let label_ms = millis(labels_started);
             let local = plane_labels.iter().copied().max().unwrap_or(0);
@@ -386,6 +426,147 @@ fn read_plane(
 
 fn millis(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+fn resize_plane(
+    source: &[f32],
+    width: usize,
+    height: usize,
+    target_width: usize,
+    target_height: usize,
+    target: &mut Vec<f32>,
+) {
+    assert_eq!(source.len(), width * height, "a plane holds every pixel");
+    assert!(
+        target_width > 0 && target_height > 0,
+        "a resized plane keeps positive dimensions"
+    );
+    target.clear();
+    if target_width == width && target_height == height {
+        target.extend_from_slice(source);
+        return;
+    }
+    let mut horizontal = vec![0.0f32; target_width * height];
+    resize_axis(source, width, height, target_width, true, &mut horizontal);
+    target.resize(target_width * target_height, 0.0);
+    resize_axis(
+        &horizontal,
+        target_width,
+        height,
+        target_height,
+        false,
+        target,
+    );
+}
+
+fn resize_axis(
+    source: &[f32],
+    width: usize,
+    height: usize,
+    target: usize,
+    horizontal: bool,
+    output: &mut [f32],
+) {
+    let source_len = if horizontal { width } else { height };
+    let output_width = if horizontal { target } else { width };
+    let output_height = if horizontal { height } else { target };
+    assert_eq!(
+        output.len(),
+        output_width * output_height,
+        "an axis resample keeps the orthogonal extent"
+    );
+    if target == source_len {
+        output.copy_from_slice(source);
+        return;
+    }
+    if target > source_len {
+        let ratio = source_len as f64 / target as f64;
+        let last = (source_len - 1) as f64;
+        for outer in 0..if horizontal { height } else { width } {
+            for at in 0..target {
+                let position = (((at as f64) + 0.5) * ratio - 0.5).clamp(0.0, last);
+                let low = position.floor() as usize;
+                let high = (low + 1).min(source_len - 1);
+                let weight = (position - low as f64) as f32;
+                let first = if horizontal {
+                    source[low + width * outer]
+                } else {
+                    source[outer + width * low]
+                };
+                let second = if horizontal {
+                    source[high + width * outer]
+                } else {
+                    source[outer + width * high]
+                };
+                let value = first + (second - first) * weight;
+                if horizontal {
+                    output[at + output_width * outer] = value;
+                } else {
+                    output[outer + output_width * at] = value;
+                }
+            }
+        }
+        return;
+    }
+    let ratio = source_len as f64 / target as f64;
+    for outer in 0..if horizontal { height } else { width } {
+        for at in 0..target {
+            let start = at as f64 * ratio;
+            let end = (at + 1) as f64 * ratio;
+            let first = start.floor() as usize;
+            let last = (end.ceil() as usize).min(source_len);
+            let mut sum = 0.0f64;
+            let mut weight = 0.0f64;
+            for index in first..last {
+                let overlap = (index as f64 + 1.0).min(end) - (index as f64).max(start);
+                if overlap <= 0.0 {
+                    continue;
+                }
+                let sample = if horizontal {
+                    source[index + width * outer]
+                } else {
+                    source[outer + width * index]
+                };
+                sum += f64::from(sample) * overlap;
+                weight += overlap;
+            }
+            let value = (sum / weight) as f32;
+            if horizontal {
+                output[at + output_width * outer] = value;
+            } else {
+                output[outer + output_width * at] = value;
+            }
+        }
+    }
+}
+
+fn downsample_labels(
+    source: &[u32],
+    width: usize,
+    height: usize,
+    target_width: usize,
+    target_height: usize,
+) -> Vec<u32> {
+    assert_eq!(
+        source.len(),
+        width * height,
+        "a label plane holds every pixel"
+    );
+    let mut labels = vec![0u32; target_width * target_height];
+    let ratio_x = width as f64 / target_width as f64;
+    let ratio_y = height as f64 / target_height as f64;
+    for y in 0..target_height {
+        let source_y = (((y as f64) + 0.5) * ratio_y).floor() as usize;
+        let source_y = source_y.min(height - 1);
+        let target_row = y * target_width;
+        let source_row = source_y * width;
+        for x in 0..target_width {
+            let source_x = (((x as f64) + 0.5) * ratio_x).floor() as usize;
+            let source_x = source_x.min(width - 1);
+            labels[target_row + x] = source[source_row + source_x];
+        }
+    }
+    labels
 }
 
 fn padding(length: usize) -> (usize, usize) {

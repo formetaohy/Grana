@@ -6,6 +6,8 @@ const ROUNDING_TOLERANCE: f64 = 1.0e-6;
 const MAXIMUM_CELLS: f64 = usize::MAX as f64;
 const DENSITY_LIMIT: f32 = 10_000.0;
 const FLOW_THRESHOLD_DEFAULT: f32 = 0.4;
+const SCALE_MINIMUM: f32 = 0.25;
+const SCALE_MAXIMUM: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
@@ -13,6 +15,7 @@ pub struct Settings {
     density_threshold: f32,
     minimum_volume: f32,
     flow_threshold: f32,
+    scale: f32,
 }
 
 impl Settings {
@@ -41,6 +44,7 @@ impl Settings {
             density_threshold,
             minimum_volume,
             flow_threshold: FLOW_THRESHOLD_DEFAULT,
+            scale: 1.0,
         })
     }
 
@@ -67,6 +71,20 @@ impl Settings {
         );
         self.flow_threshold = threshold;
         self
+    }
+
+    pub fn scale(self) -> f32 {
+        self.scale
+    }
+
+    pub fn with_scale(mut self, scale: f32) -> Result<Self> {
+        if !scale.is_finite() || !(SCALE_MINIMUM..=SCALE_MAXIMUM).contains(&scale) {
+            return Err(Error::input(
+                "the segmentation scale must be a finite value between 0.25 and 4",
+            ));
+        }
+        self.scale = scale;
+        Ok(self)
     }
 
     pub(crate) fn minimum_voxel_count(self, cell_measure: f64) -> usize {

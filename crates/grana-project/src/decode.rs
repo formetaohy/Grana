@@ -2066,7 +2066,8 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
             let foreground = reader.f32()?;
             let density = reader.f32()?;
             let minimum = reader.f32()?;
-            let params = grana_scene::SegmentParams::checked(foreground, density, minimum)
+            let scale = reader.f32()?;
+            let params = grana_scene::SegmentParams::checked(foreground, density, minimum, scale)
                 .ok_or(FAULT_VALUE)?;
             Ok(Provenance::Segmented { params })
         }

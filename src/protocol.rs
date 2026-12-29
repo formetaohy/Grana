@@ -83,6 +83,7 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
         arguments.secondary.as_deref(),
         scale,
     )?
+    .with_segment_scale(arguments.scale)?
     .with_time_pages(time_pages);
     emit(&protocol, arguments.output)
 }

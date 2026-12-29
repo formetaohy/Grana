@@ -191,6 +191,7 @@ struct SegmentSpec {
     foreground: Option<f32>,
     density: Option<f32>,
     min_volume: Option<f32>,
+    scale: Option<f32>,
 }
 
 #[derive(Deserialize, Default)]
@@ -1318,14 +1319,18 @@ impl Step {
                 let min_volume = spec
                     .and_then(|spec| spec.min_volume)
                     .unwrap_or_else(|| defaults.minimum_volume());
-                let segment = SegmentParams::checked(foreground, density, min_volume).ok_or_else(
-                    || {
-                        Error::detail(
-                            "segment parameters hold foreground and density inside 0..=1 and a positive minimum volume"
-                                .to_string(),
-                        )
-                    },
-                )?;
+                let scale = spec
+                    .and_then(|spec| spec.scale)
+                    .unwrap_or_else(|| defaults.scale());
+                let segment =
+                    SegmentParams::checked(foreground, density, min_volume, scale).ok_or_else(
+                        || {
+                            Error::detail(
+                                "segment parameters hold foreground and density inside 0..=1, a positive minimum volume and a scale between 0.25 and 4"
+                                    .to_string(),
+                            )
+                        },
+                    )?;
                 if params.is_some() {
                     workspace.execute(Command::SetSegment {
                         set,

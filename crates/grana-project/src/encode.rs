@@ -1152,6 +1152,7 @@ impl Encode for Provenance {
                 writer.f32(params.foreground_threshold());
                 writer.f32(params.density_threshold());
                 writer.f32(params.minimum_volume());
+                writer.f32(params.scale());
             }
             Self::Filtered { source, criteria } => {
                 writer.u8(1);

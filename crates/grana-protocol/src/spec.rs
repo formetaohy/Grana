@@ -3157,6 +3157,8 @@ pub enum SourceSpec {
         foreground: f32,
         density: f32,
         min_volume: f32,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        scale: f32,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         seeds: Vec<Vec<[f32; 3]>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5953,16 +5955,19 @@ impl SourceSpec {
                 foreground,
                 density,
                 min_volume,
+                scale,
                 ..
-            } => SegmentParams::checked(*foreground, *density, *min_volume)
+            } => SegmentParams::checked(*foreground, *density, *min_volume, *scale)
                 .map(Some)
                 .ok_or_else(|| {
                     let detail = if !SegmentParams::allows(0, *foreground) {
                         "needs a unit foreground threshold"
                     } else if !SegmentParams::allows(1, *density) {
                         "needs a bounded density threshold"
-                    } else {
+                    } else if !SegmentParams::allows(2, *min_volume) {
                         "needs a bounded minimum volume"
+                    } else {
+                        "needs a bounded scale"
                     };
                     ProtocolError::Invalid(format!("a segments source {detail}"))
                 }),
@@ -6046,11 +6051,13 @@ impl SourceSpec {
                 foreground,
                 density,
                 min_volume,
+                scale,
                 ..
             } => {
                 parameters.push(("foreground", f64::from(*foreground)));
                 parameters.push(("density", f64::from(*density)));
                 parameters.push(("min_volume", f64::from(*min_volume)));
+                parameters.push(("scale", f64::from(*scale)));
             }
             Self::Localizations { molecules, .. } => {
                 parameters.push(("pixel", f64::from(molecules.pixel)));
@@ -6225,11 +6232,13 @@ impl SourceSpec {
                 foreground,
                 density,
                 min_volume,
+                scale,
                 ..
             } => match parameter {
                 "foreground" => *foreground = float(value, parameter)?,
                 "density" => *density = float(value, parameter)?,
                 "min_volume" => *min_volume = float(value, parameter)?,
+                "scale" => *scale = float(value, parameter)?,
                 _ => return Err(invalid()),
             },
             Self::Localizations { molecules, .. } => {
@@ -6520,6 +6529,7 @@ impl SourceSpec {
                 foreground,
                 density,
                 min_volume,
+                scale,
                 seeds,
                 seed_source,
             } => {
@@ -6532,6 +6542,9 @@ impl SourceSpec {
                 }
                 if !SegmentParams::allows(2, *min_volume) {
                     return invalid("needs a bounded minimum volume".to_string());
+                }
+                if !SegmentParams::allows(3, *scale) {
+                    return invalid("needs a bounded scale".to_string());
                 }
                 if seeds
                     .iter()

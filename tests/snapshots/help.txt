@@ -430,10 +430,8 @@ Commands:
 Options:
   -h, --help  Print help
 
-Examples:
+Example:
   grana config show
-  grana config s3 set --endpoint https://s3.example.com --region us-east-1 --access-key KEY
-  --secret-key SECRET
 === grana plugin --help ===
 Install, list and manage plugins
 
@@ -530,6 +528,7 @@ Options:
       --channel <CHANNEL>      Channel the preset detects on
       --secondary <SECONDARY>  Second channel of a colocalization pair
       --spacing <XYZ>          Voxel spacing in um
+      --scale <SCALE>          Model scale for cells presets; raise it for small objects
       --output <OUTPUT>        Destination protocol file; stdout when omitted
       --group <GROUP>          Explicit zarr group path such as images/dapi
       --select <PATH>          Explicit element, table key or column path for an unlistable store;

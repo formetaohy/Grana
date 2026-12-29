@@ -1137,6 +1137,7 @@ fn segments(
         foreground: params.foreground_threshold(),
         density: params.density_threshold(),
         min_volume: params.minimum_volume(),
+        scale: params.scale(),
         seeds: seed.points,
         seed_source: seed.source,
     })
