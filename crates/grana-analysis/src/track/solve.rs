@@ -128,18 +128,12 @@ fn rebuild(
                     }
                 }
                 Choice::Divide { source, .. } => {
-                    let elapsed = f32::max((time - detections.frame(source)) as f32, 1.0e-6);
-                    let velocity =
-                        (detections.centroid(point) - detections.centroid(source)) / elapsed;
-                    let child = chains.push(point, time, velocity);
+                    let child = chains.push(point, time, Vec3::ZERO);
                     chains.attach(chain_of[source], child, confidence);
                     chain_of[point] = child;
                 }
                 Choice::Merge { first, second, .. } => {
-                    let middle = (detections.centroid(first) + detections.centroid(second)) * 0.5;
-                    let elapsed = f32::max((time - detections.frame(first)) as f32, 1.0e-6);
-                    let velocity = (detections.centroid(point) - middle) / elapsed;
-                    let child = chains.push(point, time, velocity);
+                    let child = chains.push(point, time, Vec3::ZERO);
                     chains.attach(chain_of[first], child, confidence);
                     chains.attach(chain_of[second], child, confidence);
                     chain_of[point] = child;

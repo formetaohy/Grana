@@ -200,12 +200,21 @@ impl<'a, L: TraceVoxel> Field<'a, L> {
     }
 }
 
-struct Faces {
-    bins: FastMap<[i64; 3], Vec<usize>>,
-    centers: Vec<[f32; 3]>,
-    normals: Vec<usize>,
-    bin_scale: f32,
+enum Faces {
+    Lattice {
+        low: [i64; 3],
+        dims: [usize; 3],
+        bits: Vec<u8>,
+    },
+    Bins {
+        bins: FastMap<[i64; 3], Vec<usize>>,
+        centers: Vec<[f32; 3]>,
+        normals: Vec<usize>,
+    },
 }
+
+const LATTICE_LIMIT: usize = 32 << 20;
+const BAND: i64 = BAND_RADIUS as i64;
 
 impl Faces {
     fn of<L: TraceVoxel>(field: &Field<'_, L>, cells: &Range<u32>) -> Self {
@@ -240,59 +249,142 @@ impl Faces {
                 }
             }
         }
-        let mut faces = Self {
-            bins: FastMap::default(),
+        let mut low = [i64::MAX; 3];
+        let mut high = [i64::MIN; 3];
+        for centre in &centers {
+            for axis in 0..3 {
+                let at = centre[axis].floor() as i64;
+                low[axis] = low[axis].min(at);
+                high[axis] = high[axis].max(at);
+            }
+        }
+        if centers.is_empty() {
+            return Self::Bins {
+                bins: FastMap::default(),
+                centers,
+                normals,
+            };
+        }
+        let dims = [0, 1, 2].map(|axis| (high[axis] - low[axis] + 1) as usize);
+        let volume = dims[0]
+            .checked_mul(dims[1])
+            .and_then(|value| value.checked_mul(dims[2]));
+        if let Some(volume) = volume.filter(|volume| *volume <= LATTICE_LIMIT) {
+            let mut bits = vec![0u8; volume];
+            for (centre, normal) in centers.iter().zip(&normals) {
+                let at = [0, 1, 2].map(|axis| centre[axis].floor() as i64 - low[axis]);
+                let index = (at[2] as usize * dims[1] + at[1] as usize) * dims[0] + at[0] as usize;
+                bits[index] |= 1 << normal;
+            }
+            return Self::Lattice { low, dims, bits };
+        }
+        let mut bins = FastMap::<[i64; 3], Vec<usize>>::default();
+        for (index, centre) in centers.iter().enumerate() {
+            let key = centre.map(|component| (component / BIN_SCALE).floor() as i64);
+            bins.entry(key).or_default().push(index);
+        }
+        Self::Bins {
+            bins,
             centers,
             normals,
-            bin_scale: BIN_SCALE,
-        };
-        for index in 0..faces.centers.len() {
-            let key = faces.bin_key(faces.centers[index]);
-            faces.bins.entry(key).or_default().push(index);
         }
-        faces
-    }
-
-    fn bin_key(&self, point: [f32; 3]) -> [i64; 3] {
-        point.map(|component| (component / self.bin_scale).floor() as i64)
     }
 
     fn query(&self, centre: [f32; 3]) -> f32 {
-        let mut best = BAND_RADIUS * BAND_RADIUS;
-        let base = [0, 1, 2].map(|axis| (centre[axis] / self.bin_scale).floor() as i64);
-        for bz in -1..=1i64 {
-            for by in -1..=1i64 {
-                for bx in -1..=1i64 {
-                    let key = [base[0] + bx, base[1] + by, base[2] + bz];
-                    let Some(faces) = self.bins.get(&key) else {
-                        continue;
-                    };
-                    for index in faces {
-                        let squared = self.squared_point_face(
-                            centre,
-                            self.centers[*index],
-                            self.normals[*index],
-                        );
-                        best = best.min(squared);
+        match self {
+            Self::Lattice { low, dims, bits } => {
+                let base = centre.map(|component| component.floor() as i64);
+                let mut best = BAND_RADIUS * BAND_RADIUS;
+                let mut radius = 0i64;
+                while radius <= BAND {
+                    if radius > 0 {
+                        let lower = radius as f32 - 0.5;
+                        if lower * lower >= best {
+                            break;
+                        }
+                    }
+                    for dz in -radius..=radius {
+                        for dy in -radius..=radius {
+                            for dx in -radius..=radius {
+                                if dx.abs().max(dy.abs()).max(dz.abs()) != radius {
+                                    continue;
+                                }
+                                let at = [
+                                    base[0] + dx - low[0],
+                                    base[1] + dy - low[1],
+                                    base[2] + dz - low[2],
+                                ];
+                                if at
+                                    .iter()
+                                    .enumerate()
+                                    .any(|(axis, value)| *value < 0 || *value >= dims[axis] as i64)
+                                {
+                                    continue;
+                                }
+                                let mask = bits[(at[2] as usize * dims[1] + at[1] as usize)
+                                    * dims[0]
+                                    + at[0] as usize];
+                                if mask == 0 {
+                                    continue;
+                                }
+                                let offset = [dx as f32, dy as f32, dz as f32];
+                                for axis in 0..3 {
+                                    if mask & (1 << axis) == 0 {
+                                        continue;
+                                    }
+                                    let normal = (offset[axis] - 0.5).abs();
+                                    let mut squared = normal * normal;
+                                    for (other, value) in offset.iter().enumerate() {
+                                        if other == axis {
+                                            continue;
+                                        }
+                                        let excess = (value.abs() - 0.5).max(0.0);
+                                        squared += excess * excess;
+                                    }
+                                    best = best.min(squared);
+                                }
+                            }
+                        }
+                    }
+                    radius += 1;
+                }
+                best.sqrt().min(BAND_RADIUS)
+            }
+            Self::Bins {
+                bins,
+                centers,
+                normals,
+            } => {
+                let mut best = BAND_RADIUS * BAND_RADIUS;
+                let base = centre.map(|component| (component / BIN_SCALE).floor() as i64);
+                for bz in -1..=1i64 {
+                    for by in -1..=1i64 {
+                        for bx in -1..=1i64 {
+                            let key = [base[0] + bx, base[1] + by, base[2] + bz];
+                            let Some(faces) = bins.get(&key) else {
+                                continue;
+                            };
+                            for index in faces {
+                                let face = centers[*index];
+                                let normal = normals[*index];
+                                let mut squared = 0.0f32;
+                                for axis in 0..3 {
+                                    let delta = (centre[axis] - face[axis]).abs();
+                                    let excess = if axis == normal {
+                                        delta
+                                    } else {
+                                        (delta - 0.5).max(0.0)
+                                    };
+                                    squared += excess * excess;
+                                }
+                                best = best.min(squared);
+                            }
+                        }
                     }
                 }
+                best.sqrt().min(BAND_RADIUS)
             }
         }
-        best.sqrt().min(BAND_RADIUS)
-    }
-
-    fn squared_point_face(&self, point: [f32; 3], centre: [f32; 3], normal: usize) -> f32 {
-        let mut squared = 0.0f32;
-        for axis in 0..3 {
-            let delta = (point[axis] - centre[axis]).abs();
-            let excess = if axis == normal {
-                delta
-            } else {
-                (delta - 0.5).max(0.0)
-            };
-            squared += excess * excess;
-        }
-        squared
     }
 }
 
@@ -500,6 +592,10 @@ impl Piece {
                 distinct[count] = label;
                 count += 1;
             }
+        }
+        let uniform = corner_labels.iter().all(|label| *label == corner_labels[0]);
+        if count == 0 || (count == 1 && uniform) {
+            return;
         }
         for label in distinct[..count].iter().copied() {
             let mut values = [0.0f32; 8];

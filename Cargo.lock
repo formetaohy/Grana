@@ -3128,6 +3128,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "eo-mcf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144a179cd1c34e83d88197cee9f3f9d0bc393595c9ef8f2d13a6811ee57ea757"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "equator"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3865,6 +3874,7 @@ name = "grana-analysis"
 version = "0.3.3"
 dependencies = [
  "bytemuck",
+ "eo-mcf",
  "foldhash 0.2.0",
  "glam 0.30.10",
  "grana-base",

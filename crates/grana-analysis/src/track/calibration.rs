@@ -6,7 +6,7 @@ use super::packing;
 
 const SCORE_GAIN: f64 = 6.0;
 const SCORE_PRIOR: f64 = 0.5;
-const DIVISION_PRIOR: f64 = 3.0;
+const DIVISION_PRIOR: f64 = 0.8;
 const MISSING_COST: f64 = 1.5;
 const SPURIOUS_COST: f64 = 1.0;
 const ENUMERATION_LIMIT: usize = 1 << 15;
@@ -133,7 +133,11 @@ fn log_odds(hypothesis: &Hypothesis) -> f64 {
 }
 
 fn selection(hypothesis: &Hypothesis) -> f64 {
-    f64::from(hypothesis.edges) * (log_odds(hypothesis) + (MISSING_COST / SPURIOUS_COST).ln())
+    let odds = log_odds(hypothesis) + (MISSING_COST / SPURIOUS_COST).ln();
+    match hypothesis.family {
+        Family::Link => odds,
+        Family::Divide | Family::Merge => f64::from(hypothesis.edges) * odds,
+    }
 }
 
 pub(super) fn resolve(

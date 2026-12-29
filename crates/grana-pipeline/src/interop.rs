@@ -190,11 +190,10 @@ pub fn export_ctc(
         if cancel.cancelled() {
             return Err(Fault::Cancelled);
         }
-        let frame = source.frame(time)?.ok_or_else(|| {
-            Fault::external(format!(
-                "the tracking set holds no frame {time} for the CTC export"
-            ))
-        })?;
+        let Some(frame) = source.frame(time)? else {
+            slot_tracks.push(Vec::new());
+            continue;
+        };
         let mut held = vec![0u32; frame.object_count()];
         for (index, value) in held.iter_mut().enumerate() {
             if !source.visible_object(time, index)? {
@@ -209,11 +208,13 @@ pub fn export_ctc(
         slot_tracks.push(held);
     }
     let render = |time: u32, assign: &[u32]| -> Result<Vec<u32>, Fault> {
-        let frame = source.frame(time)?.ok_or_else(|| {
-            Fault::external(format!(
-                "the tracking set holds no frame {time} for CTC export"
-            ))
-        })?;
+        let Some(frame) = source.frame(time)? else {
+            let voxels = (sizes[0] as usize)
+                .checked_mul(sizes[1] as usize)
+                .and_then(|plane| plane.checked_mul(sizes[2] as usize))
+                .ok_or_else(|| Fault::external("the CTC frame dimensions overflow"))?;
+            return Ok(vec![0u32; voxels]);
+        };
         if let Some(map) = frame.label_map() {
             return Ok(map.render([0, 0, 0], sizes, assign));
         }

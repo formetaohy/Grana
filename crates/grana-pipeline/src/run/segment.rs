@@ -109,28 +109,70 @@ fn dense(
         done: 0,
         total,
     });
-    for time in 0..frames {
-        if cancel.cancelled() {
-            return Ok(());
+    let (sender, receiver) =
+        std::sync::mpsc::sync_channel::<(u32, Result<Option<Assembly>, Fault>)>(1);
+    let (progress, ticker) = std::sync::mpsc::channel::<(u32, usize)>();
+    let outcome = std::thread::scope(|scope| -> Result<(), Fault> {
+        let producer = scope.spawn(move || {
+            for time in 0..frames {
+                if cancel.cancelled() {
+                    break;
+                }
+                let volume = slicer.volume(time, cancel, &mut |done| {
+                    let _ = progress.send((time, done));
+                });
+                if sender.send((time, volume)).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut outcome = Ok(());
+        loop {
+            while let Ok((time, done)) = ticker.try_recv() {
+                let done = (time as usize * depth + done.min(depth)).min(total);
+                sink(Event::Progress { time, done, total });
+            }
+            let message = match receiver.try_recv() {
+                Ok(message) => Some(message),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    match receiver.recv_timeout(std::time::Duration::from_millis(20)) {
+                        Ok(message) => Some(message),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => None,
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+            };
+            let Some((time, volume)) = message else {
+                break;
+            };
+            if cancel.cancelled() {
+                break;
+            }
+            let assembly = match volume {
+                Ok(Some(assembly)) if assembly.volume.count() > 0 => assembly,
+                Ok(_) => continue,
+                Err(fault) => {
+                    outcome = Err(fault);
+                    break;
+                }
+            };
+            match slicer.surfaces(time, &assembly, cancel) {
+                Ok(Some(frame)) => sink(Event::Frame { time, frame }),
+                Ok(None) => {}
+                Err(fault) => {
+                    outcome = Err(fault);
+                    break;
+                }
+            }
         }
-        let base = time as usize * depth;
-        let Some(assembly) = slicer.volume(time, cancel, &mut |done| {
-            sink(Event::Progress {
-                time,
-                done: (base + done).min(total),
-                total,
-            });
-        })?
-        else {
-            continue;
-        };
-        if assembly.volume.count() == 0 {
-            continue;
+        drop(receiver);
+        if let Err(payload) = producer.join() {
+            std::panic::resume_unwind(payload);
         }
-        if let Some(frame) = slicer.surfaces(time, &assembly, cancel)? {
-            sink(Event::Frame { time, frame });
-        }
-    }
+        outcome
+    });
+    outcome?;
     if cancel.cancelled() {
         return Ok(());
     }

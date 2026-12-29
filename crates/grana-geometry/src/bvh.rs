@@ -459,7 +459,11 @@ fn closest(points: [Vec3; 3], point: Vec3) -> Vec3 {
     }
     let vc = d1 * d4 - d3 * d2;
     if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
-        return first + across * (d1 / (d1 - d3));
+        let denom = d1 - d3;
+        if denom > 0.0 {
+            return first + across * (d1 / denom);
+        }
+        return first;
     }
     let offset = point - third;
     let d5 = across.dot(offset);
@@ -469,14 +473,36 @@ fn closest(points: [Vec3; 3], point: Vec3) -> Vec3 {
     }
     let vb = d5 * d2 - d1 * d6;
     if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
-        return first + down * (d2 / (d2 - d6));
+        let denom = d2 - d6;
+        if denom > 0.0 {
+            return first + down * (d2 / denom);
+        }
+        return first;
     }
     let va = d3 * d6 - d5 * d4;
     if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
-        return second + (third - second) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+        let denom = (d4 - d3) + (d5 - d6);
+        if denom > 0.0 {
+            return second + (third - second) * ((d4 - d3) / denom);
+        }
+        return second;
     }
-    let total = 1.0 / (va + vb + vc);
-    first + across * (vb * total) + down * (vc * total)
+    let denom = va + vb + vc;
+    if denom > 0.0 {
+        let total = 1.0 / denom;
+        let closest = first + across * (vb * total) + down * (vc * total);
+        if closest.is_finite() {
+            return closest;
+        }
+    }
+    [first, second, third]
+        .into_iter()
+        .min_by(|left, right| {
+            point
+                .distance_squared(*left)
+                .total_cmp(&point.distance_squared(*right))
+        })
+        .unwrap_or(first)
 }
 
 fn triangle_ray(points: [Vec3; 3], origin: Vec3, direction: Vec3) -> Option<f32> {

@@ -17,9 +17,9 @@ const MERGE_OVERLAP: f64 = 0.3;
 const MERGE_SPREAD: f64 = 0.3;
 const MERGE_VOLUME_SPREAD: f64 = 0.6;
 const GAP_SHARE: f64 = 0.5;
-const LINK_ZONE: f64 = 0.7;
+const LINK_ZONE: f64 = 1.0;
 const PAIRS: usize = 24;
-const EVENT_FLOOR: f64 = 0.3;
+const EVENT_FLOOR: f64 = 0.2;
 const SCORE_CEILING: f64 = 1.0 - 1.0e-6;
 const RADIUS_FLOOR: f32 = 1.0e-6;
 
@@ -53,17 +53,17 @@ pub(super) fn build(
         for source_frame in first..frame {
             let reach = (frame - source_frame) as u32;
             for source in detections.span(source_frame) {
-                let predicted =
-                    detections.centroid(source) + motion.velocity(source) * reach as f32;
-                let gate = detections.gate(source, reach, step);
                 let steadiness = motion.steadiness(source);
+                let predicted = detections.centroid(source)
+                    + motion.velocity(source) * (reach as f32 * steadiness as f32);
+                let gate = detections.gate(source, reach, step);
                 let found = &mut generator.found;
                 grid.near(predicted, gate, |target, distance| {
                     reachable
                         .entry(target)
                         .or_default()
                         .push((source, distance));
-                    let score = link_score(distance) * steadiness;
+                    let score = link_score(distance);
                     if score > 0.0 {
                         found.push(Hypothesis::link(
                             source,
@@ -73,7 +73,7 @@ pub(super) fn build(
                         ));
                     }
                 });
-                if params.events().division() {
+                if params.events().division() && reach == 1 {
                     generator.divisions(&grid, source, reach, predicted);
                 }
             }
@@ -111,7 +111,6 @@ impl Generator<'_> {
             .into_iter()
             .map(|(_, target)| target)
             .collect::<Vec<_>>();
-        let motion_weight = self.motion.steadiness(source);
         for first in 0..nearby.len() {
             for second in first + 1..nearby.len() {
                 let daughter = nearby[first];
@@ -138,8 +137,7 @@ impl Generator<'_> {
                     volume(detections.radius(daughter)) + volume(detections.radius(other)),
                     DIVISION_VOLUME_SPREAD,
                 );
-                let score =
-                    middle * opening * volume * motion_weight * reached(predicted, midpoint, range);
+                let score = middle * opening * volume * reached(predicted, midpoint, range);
                 if score < EVENT_FLOOR {
                     continue;
                 }
@@ -176,6 +174,9 @@ impl Generator<'_> {
                         continue;
                     }
                     let reach = (detections.frame(target) - detections.frame(left)) as f32;
+                    if reach != 1.0 {
+                        continue;
+                    }
                     let left_position =
                         detections.centroid(left) + self.motion.velocity(left) * reach;
                     let right_position =
@@ -205,11 +206,7 @@ impl Generator<'_> {
                     if middle <= 0.0 {
                         continue;
                     }
-                    let motion_weight = self
-                        .motion
-                        .steadiness(left)
-                        .min(self.motion.steadiness(right));
-                    let score = fusion * volume * middle * motion_weight;
+                    let score = fusion * volume * middle;
                     if score < EVENT_FLOOR {
                         continue;
                     }

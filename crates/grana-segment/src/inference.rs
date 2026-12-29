@@ -403,7 +403,8 @@ fn starts(length: usize) -> Vec<usize> {
     if length <= SIDE {
         return vec![0];
     }
-    let count = ((1.0 + 2.0 * OVERLAP) * length as f64 / SIDE as f64).ceil() as usize;
+    let stride = SIDE as f64 * (1.0 - OVERLAP);
+    let count = (((length - SIDE) as f64) / stride).ceil() as usize + 1;
     let span = (length - SIDE) as f64;
     (0..count)
         .map(|index| (span * index as f64 / (count - 1) as f64) as usize)
