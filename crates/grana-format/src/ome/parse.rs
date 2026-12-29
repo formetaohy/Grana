@@ -361,8 +361,24 @@ fn length_attribute(start: &BytesStart, name: &[u8], unit: &[u8]) -> Result<Opti
     let value = text
         .parse::<f32>()
         .map_err(|error| format!("the OME attribute `{}` is invalid: {error}", label(name)))?;
+    if !value.is_finite() || value < 0.0 {
+        return Err(format!(
+            "the OME {} is not a positive number",
+            label(name).to_lowercase()
+        ));
+    }
+    if value == 0.0 {
+        return Ok(None);
+    }
     let unit = attribute(start, unit)?;
+    if unit.as_deref().is_some_and(pixel_unit) {
+        return Ok(None);
+    }
     space(value, unit.as_deref()).map(Some)
+}
+
+fn pixel_unit(unit: &str) -> bool {
+    matches!(unit, "pixel" | "pixels" | "px")
 }
 
 fn point_attribute(
@@ -408,7 +424,7 @@ fn space(value: f32, unit: Option<&str>) -> Result<f32, String> {
 
 fn point(value: f32, unit: Option<&str>) -> Result<StagePosition, String> {
     let unit = unit.unwrap_or("reference frame");
-    if unit == "reference frame" {
+    if unit == "reference frame" || pixel_unit(unit) {
         return Ok(StagePosition::ReferenceFrame(value));
     }
     let scaled = value * length_unit(Some(unit))?;
@@ -425,9 +441,13 @@ pub fn length_unit(unit: Option<&str>) -> Result<f32, String> {
         "pm" | "picometer" | "picometers" | "picometre" | "picometres" => 1e-6,
         "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => 1e3,
         "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => 1e4,
+        "dm" | "decimeter" | "decimeters" | "decimetre" | "decimetres" => 1e5,
         "m" | "meter" | "meters" | "metre" | "metres" => 1e6,
+        "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => 1e9,
         "Å" | "angstrom" | "angstroms" => 1e-4,
         "in" | "inch" | "inches" => 25_400.0,
+        "ft" | "foot" | "feet" => 304_800.0,
+        "mil" | "thou" => 25.4,
         other => return Err(format!("the physical unit `{other}` is not supported")),
     })
 }
@@ -455,4 +475,23 @@ fn positive(value: f32, label: &str) -> Result<f32, String> {
 
 fn label(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn physical_size_pixel_units_are_uncalibrated() {
+        let xml = r#"<OME><Image ID="Image:0"><Pixels DimensionOrder="XYCZT" SizeX="4" SizeY="4" SizeC="1" SizeT="1" SizeZ="1" PhysicalSizeX="0.325" PhysicalSizeXUnit="pixel" PhysicalSizeY="0.5" PhysicalSizeYUnit="nm" PhysicalSizeZ="0" PhysicalSizeZUnit="µm"><Channel ID="Channel:0:0"/><Plane TheZ="0" TheC="0" TheT="0" PositionX="12" PositionXUnit="pixel"/></Pixels></Image></OME>"#;
+        let parsed = parse(xml).unwrap();
+        let image = &parsed.images[0];
+        assert_eq!(image.physical[0], None);
+        assert!((image.physical[1].unwrap() - 0.0005).abs() < 1.0e-9);
+        assert_eq!(image.physical[2], None);
+        assert!(matches!(
+            image.planes[0].position[0],
+            Some(StagePosition::ReferenceFrame(12.0))
+        ));
+    }
 }
