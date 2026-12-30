@@ -144,7 +144,7 @@ impl Image {
             samples,
             views,
             pyramid,
-            readers: Readers::new(path.to_path_buf(), dataset, reader::limit()),
+            readers: Readers::new(path.to_path_buf(), time_pages, dataset, reader::limit()),
             source,
         })
     }

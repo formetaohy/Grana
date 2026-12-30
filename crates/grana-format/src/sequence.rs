@@ -659,6 +659,46 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_time_pages_reads_keep_every_frame() {
+        let root = std::env::temp_dir().join(format!(
+            "grana-time-pages-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        for index in 0..4u16 {
+            write_frame(&root.join(format!("{index:03}.tif")), index + 1);
+        }
+        let image = std::sync::Arc::new(
+            crate::readout::Image::open_selected(&root, 0, true, None).unwrap(),
+        );
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let handles = (0..8)
+            .map(|_| {
+                let image = std::sync::Arc::clone(&image);
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    for round in 0..40u32 {
+                        for offset in 0..4u32 {
+                            let time = (offset + round) % 4;
+                            let plane = image.read_region(time, 0, 0, 0..4, 0..4, 0..1).unwrap();
+                            assert_eq!(plane.value(0) as u16, (time + 1) as u16);
+                        }
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn numbered_frames_with_gaps_form_one_time_axis() {
         let root = std::env::temp_dir().join(format!(
             "grana-sequence-{}-{}",

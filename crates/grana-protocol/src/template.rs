@@ -5,9 +5,9 @@ use grana_object::{FilamentParams, SpotParams, SurfaceFilter, SurfaceParams, Thr
 use grana_scene::{ObjectKind, ObjectParams};
 
 use crate::{
-    ChannelSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, DerivedSpec, MoleculesSpec, Protocol,
-    ProtocolError, SetSpec, SourceSpec, StainKind, StainSpec, TrackExportSpec, TrackSpec,
-    WindowSpec,
+    BackgroundSpec, ChannelSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, DerivedSpec,
+    MoleculesSpec, Protocol, ProtocolError, SetSpec, SourceSpec, StainKind, StainSpec,
+    TrackExportSpec, TrackSpec, WindowSpec,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +176,7 @@ impl Protocol {
             None
         };
         let mut channel_specs = channel_specs;
+        let mut derived = Vec::new();
         if let Some(stain) = &stain {
             channel_specs.push(ChannelSpec {
                 name: stain.name.clone(),
@@ -191,12 +192,50 @@ impl Protocol {
                 transfer: None,
                 tint: Some(stain.tint),
             });
+            derived.push(DerivedSpec::Stain(stain.clone()));
         }
+        let tracking_contrast = preset == ProtocolPreset::CellTracking;
         let primary = if preset == ProtocolPreset::Histology {
             "Hematoxylin".to_string()
         } else {
             resolve(primary, "the preset")?
         };
+        let tracking_channel = channels
+            .iter()
+            .find(|channel| channel.name() == primary)
+            .unwrap_or(&channels[0]);
+        let tracking_volume = level.extent().z() > 1;
+        let tracking = tracking_contrast.then(|| {
+            cell_tracking_settings(tracking_channel, tracking_volume, diameter, level.spacing())
+        });
+        let mut tracking_target = primary.clone();
+        if let Some(settings) = &tracking
+            && let Some(background) = settings.background
+        {
+            let contrast = unique_channel_name(channels, "Contrast");
+            channel_specs.push(ChannelSpec {
+                name: contrast.clone(),
+                enabled: false,
+                opacity: 1.0,
+                window: WindowSpec {
+                    low: 0.0,
+                    high: background.ceiling.max(1.0),
+                },
+                projection: None,
+                gamma: 1.0,
+                equalized: false,
+                transfer: None,
+                tint: Some([1.0, 1.0, 1.0]),
+            });
+            derived.push(DerivedSpec::Background(BackgroundSpec {
+                channel: primary.clone(),
+                name: contrast.clone(),
+                tint: [1.0, 1.0, 1.0],
+                intensity: [0.0, background.ceiling],
+                radius: background.radius,
+            }));
+            tracking_target = contrast;
+        }
         let voxel_volume = if level.extent().z() > 1 {
             spacing.x() * spacing.y() * spacing.z()
         } else {
@@ -279,24 +318,21 @@ impl Protocol {
                 None,
             )
         } else if preset == ProtocolPreset::CellTracking {
-            let channel = channels
-                .iter()
-                .find(|channel| channel.name() == primary)
-                .unwrap_or(&channels[0]);
-            let volume = level.extent().z() > 1;
-            let settings = cell_tracking_settings(channel, volume, diameter);
-            let voxel_diameter = match volume {
-                true => 44.0,
-                false => 32.0,
+            let settings = tracking.expect("cell tracking templates its tracking settings");
+            let voxel_diameter = match (tracking_volume, settings.background.is_some()) {
+                (true, _) => 44.0,
+                (false, true) => 18.0,
+                (false, false) => 32.0,
             };
             let pixel = spacing.x().min(spacing.y());
             let lateral = settings.diameter.map_or(voxel_diameter * pixel, |value| {
                 value.clamp(4.0 * pixel, 160.0 * pixel)
             });
             let depth = lateral.max(grana_object::RADIUS_PER_SIGMA * spacing.z());
-            let cell_minimum_volume = match volume {
-                true => 0.1 * lateral * lateral * depth,
-                false => 0.15 * lateral * lateral * spacing.z(),
+            let cell_minimum_volume = match (settings.background.is_some(), tracking_volume) {
+                (true, _) => 0.6 * lateral * lateral * spacing.z(),
+                (false, true) => 0.1 * lateral * lateral * depth,
+                (false, false) => 0.15 * lateral * lateral * spacing.z(),
             }
             .max(minimum_volume)
             .clamp(1.0e-9, 1000.0);
@@ -306,7 +342,11 @@ impl Protocol {
                 0.2,
                 cell_minimum_volume,
                 SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
-            );
+            )
+            .with_polarity(match settings.background {
+                Some(_) => grana_object::Polarity::Bright,
+                None => grana_object::Polarity::Auto,
+            });
             let style = ObjectKind::Surfaces.track_style(spacing);
             let mut sets = Vec::new();
             if settings.seeded {
@@ -315,7 +355,7 @@ impl Protocol {
                     "Seeds",
                     [1.0, 0.9, 0.1],
                     source_of(
-                        &primary,
+                        &tracking_target,
                         ObjectParams::Spots(SpotParams::new(
                             grana_core::Reach::new(lateral, depth),
                             settings.contrast,
@@ -330,7 +370,7 @@ impl Protocol {
                 "cells",
                 "Cells",
                 [0.2, 0.7, 1.0],
-                surfaces_source(&primary, cells_params, seed_source),
+                surfaces_source(&tracking_target, cells_params, seed_source),
                 Some(track_of(style.params(), style.thickness(), style.visible())),
                 vec![TrackExportSpec::Ctc],
             ));
@@ -479,7 +519,7 @@ impl Protocol {
             render: None,
             time_pages: false,
             channels: channel_specs,
-            derived: stain.map(DerivedSpec::Stain).into_iter().collect(),
+            derived,
             drifts: Vec::new(),
             registration: None,
             mask_radius: 0.0,
@@ -502,6 +542,20 @@ impl Protocol {
             disabled: Vec::new(),
         }
         .checked()
+    }
+}
+
+fn unique_channel_name(channels: &[ChannelInfo], base: &str) -> String {
+    if !channels.iter().any(|channel| channel.name() == base) {
+        return base.to_string();
+    }
+    let mut index = 2;
+    loop {
+        let name = format!("{base} {index}");
+        if !channels.iter().any(|channel| channel.name() == name) {
+            return name;
+        }
+        index += 1;
     }
 }
 
@@ -632,17 +686,25 @@ fn field_dark(channel: &ChannelInfo) -> bool {
     (p50 - p1) > 1.5 * (p99 - p50) || (top > 0.0 && p1 > 0.12 * top && p50 > 0.5 * top)
 }
 
+#[derive(Clone, Copy)]
+struct BackgroundContrast {
+    radius: f32,
+    ceiling: f32,
+}
+
 struct CellTrackingSettings {
     threshold: Threshold,
     contrast: f32,
     seeded: bool,
     diameter: Option<f32>,
+    background: Option<BackgroundContrast>,
 }
 
 fn cell_tracking_settings(
     channel: &ChannelInfo,
     volume: bool,
     diameter: Option<f32>,
+    spacing: grana_core::Spacing,
 ) -> CellTrackingSettings {
     let histogram = channel.histogram();
     let intensity = channel.intensity();
@@ -660,6 +722,24 @@ fn cell_tracking_settings(
         && histogram
             .is_some_and(|histogram| (histogram.background() - intensity.min()) / span > 0.3);
     if let Some(histogram) = histogram
+        && !volume
+        && span > 0.0
+        && (0.08..0.32).contains(&((histogram.background() - intensity.min()) / span))
+    {
+        let pixel = spacing.x().min(spacing.y());
+        let object = 18.0 * pixel;
+        return CellTrackingSettings {
+            threshold: Threshold::absolute(0.012 * span),
+            contrast: 0.4,
+            seeded: true,
+            diameter: None,
+            background: Some(BackgroundContrast {
+                radius: 1.1 * object,
+                ceiling: span,
+            }),
+        };
+    }
+    if let Some(histogram) = histogram
         && dark_below
         && saturation >= 0.9
         && bright_field
@@ -671,6 +751,7 @@ fn cell_tracking_settings(
             contrast: 0.15,
             seeded: true,
             diameter: Some(32.0),
+            background: None,
         };
     }
     if saturation >= 0.9 {
@@ -679,6 +760,7 @@ fn cell_tracking_settings(
             contrast: 0.6,
             seeded: true,
             diameter: None,
+            background: None,
         };
     }
     if dark_below {
@@ -687,6 +769,7 @@ fn cell_tracking_settings(
             contrast: 0.15,
             seeded: true,
             diameter: Some(32.0),
+            background: None,
         };
     }
     if volume {
@@ -706,6 +789,7 @@ fn cell_tracking_settings(
                 contrast: 0.25,
                 seeded: false,
                 diameter: None,
+                background: None,
             };
         }
         return CellTrackingSettings {
@@ -713,6 +797,7 @@ fn cell_tracking_settings(
             contrast: 0.25,
             seeded: true,
             diameter: None,
+            background: None,
         };
     }
     let faint = histogram.is_some_and(|histogram| {
@@ -729,6 +814,7 @@ fn cell_tracking_settings(
         contrast: 0.15,
         seeded: true,
         diameter,
+        background: None,
     }
 }
 

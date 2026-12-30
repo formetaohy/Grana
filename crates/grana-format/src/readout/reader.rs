@@ -70,6 +70,7 @@ impl Budget {
 
 pub(crate) struct Readers {
     path: PathBuf,
+    time_pages: bool,
     limit: usize,
     pool: Mutex<Pool>,
     ready: Condvar,
@@ -81,10 +82,16 @@ struct Pool {
 }
 
 impl Readers {
-    pub(crate) fn new(path: PathBuf, dataset: Box<dyn Dataset>, limit: usize) -> Self {
+    pub(crate) fn new(
+        path: PathBuf,
+        time_pages: bool,
+        dataset: Box<dyn Dataset>,
+        limit: usize,
+    ) -> Self {
         assert!(limit > 0, "a reader pool opens at least one dataset");
         Self {
             path,
+            time_pages,
             limit,
             pool: Mutex::new(Pool {
                 idle: vec![dataset],
@@ -132,7 +139,7 @@ impl Readers {
     }
 
     fn reopen(&self) -> Result<Box<dyn Dataset>, Error> {
-        open::open(&self.path).map(|document| document.dataset)
+        open::open_with(&self.path, self.time_pages).map(|document| document.dataset)
     }
 
     fn release(&self, handle: Box<dyn Dataset>) {

@@ -314,7 +314,14 @@ impl Plan<'_> {
         let threshold = production.histogram.and_then(|histogram| {
             histogram.otsu().map(|otsu| {
                 let (low, high) = (intensity.min(), intensity.max());
-                let detected_dark = otsu < histogram.background();
+                let background = histogram.background();
+                let otsu = match polarity {
+                    Polarity::Bright if otsu <= background => {
+                        histogram.quantile(0.995).max(background)
+                    }
+                    _ => otsu,
+                };
+                let detected_dark = otsu < background;
                 let dense_dark = polarity == Polarity::Auto
                     && !detected_dark
                     && histogram.cdf(otsu) >= 0.5
@@ -322,7 +329,7 @@ impl Plan<'_> {
                 let inverted = polarity.inverted().unwrap_or(detected_dark || dense_dark);
                 let base = match polarity {
                     Polarity::Auto if dense_dark => histogram.background_above(otsu),
-                    Polarity::Auto => histogram.background(),
+                    Polarity::Auto => background,
                     Polarity::Dark => histogram.background_above(otsu),
                     Polarity::Bright => histogram.background_below(otsu),
                 };
