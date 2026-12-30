@@ -17,6 +17,7 @@ Commands:
   stitch      Stitch tiled images into an ome-zarr dataset
   deconvolve  Deconvolve a multi-view bdv dataset
   synthesize  Write a synthetic ome-zarr dataset from a toml spec
+  transform   Transform a volume and write ome-zarr or a bare zarr array
   verify      Verify output files against their artifact manifest
   doctor      Check directories, gpu, plugin runtime and remote credentials
   cache       Clear derived caches
@@ -45,11 +46,9 @@ Output:
 
 Examples:
   grana inspect data.ome.zarr
-  grana query results/ --table summary --where objects>10 --columns dataset,objects
+  grana query results/ --table summary --where objects>10
   grana render data.ome.zarr out.png --width 1024 --frame 0
-  grana protocol init data.ome.zarr --preset spots --output protocol.toml
   grana analyze protocol.toml datasets/ results/ --jobs 4
-  grana validate data.czi
   grana doctor
 === grana inspect --help ===
 Describe a dataset, plate, project, results or csv table
@@ -63,9 +62,10 @@ Options:
       --series <SERIES>  Zero-based series index
       --spacing <XYZ>    Voxel spacing in um
       --stats            Compute exact intensity statistics over all voxels
-      --group <GROUP>    Explicit zarr group path such as images/dapi
-      --select <PATH>    Explicit element, table key or column path for an unlistable store;
-                         repeatable
+      --slices           Compute exact per-slice intensity statistics
+      --csv <CSV>        Write per-slice statistics to a csv file
+      --group <GROUP>    Explicit zarr group path
+      --select <PATH>    Explicit element or table key path; repeatable
       --time-pages       Read TIFF pages or sequences as time frames
   -h, --help             Print help
 
@@ -134,9 +134,8 @@ Options:
       --jobs <N>                     Maximum concurrent workers (1 to 16)
       --resume                       Resume a frame sequence or movie from checkpoints
       --dry-run                      Print the validated plan and fingerprint without writing
-      --group <GROUP>                Explicit zarr group path such as images/dapi
-      --select <PATH>                Explicit element, table key or column path for an unlistable
-                                     store; repeatable
+      --group <GROUP>                Explicit zarr group path
+      --select <PATH>                Explicit element or table key path; repeatable
       --time-pages                   Read TIFF pages or sequences as time frames
   -h, --help                         Print help
 
@@ -158,9 +157,8 @@ Options:
       --spacing <XYZ>    Voxel spacing in um
       --resume           Resume from the verified project step checkpoint
       --dry-run          Print the validated plan and fingerprint without writing
-      --group <GROUP>    Explicit zarr group path such as images/dapi
-      --select <PATH>    Explicit element, table key or column path for an unlistable store;
-                         repeatable
+      --group <GROUP>    Explicit zarr group path
+      --select <PATH>    Explicit element or table key path; repeatable
       --time-pages       Read TIFF pages or sequences as time frames
   -h, --help             Print help
 
@@ -188,9 +186,8 @@ Options:
                              field]
       --well <WELL>          Wells such as C07; comma separated or repeatable
       --field <N>            Zero-based field within each well
-      --group <GROUP>        Explicit zarr group path such as images/dapi
-      --select <PATH>        Explicit element, table key or column path for an unlistable store;
-                             repeatable
+      --group <GROUP>        Explicit zarr group path
+      --select <PATH>        Explicit element or table key path; repeatable
       --time-pages           Read TIFF pages or sequences as time frames
   -h, --help                 Print help
 
@@ -235,9 +232,8 @@ Options:
       --spacing <XYZ>       Voxel spacing in um
       --interval <SECONDS>  Frame interval in seconds
       --channel <CHANNEL>   Channel the flow tracks
-      --group <GROUP>       Explicit zarr group path such as images/dapi
-      --select <PATH>       Explicit element, table key or column path for an unlistable store;
-                            repeatable
+      --group <GROUP>       Explicit zarr group path
+      --select <PATH>       Explicit element or table key path; repeatable
       --time-pages          Read TIFF pages or sequences as time frames
   -h, --help                Print help
 
@@ -363,6 +359,28 @@ Options:
 
 Example:
   grana synthesize spec.toml out.ome.zarr
+=== grana transform --help ===
+Transform a volume and write ome-zarr or a bare zarr array
+
+Usage: grana transform [OPTIONS] <INPUT> <OUTPUT>
+
+Arguments:
+  <INPUT>   Dataset path or remote url
+  <OUTPUT>  Destination ome-zarr folder or zarr array folder
+
+Options:
+      --scale <XYZ>                 Voxel repeats per axis, for example 1,1,5
+      --invert-slices-above <MEAN>  Invert z slices whose mean exceeds MEAN
+      --array                       Write a bare zyx zarr array instead of ome-zarr
+      --series <SERIES>             Zero-based series index
+      --group <GROUP>               Explicit zarr group path
+      --select <PATH>               Explicit element or table key path; repeatable
+      --time-pages                  Read TIFF pages or sequences as time frames
+  -h, --help                        Print help
+
+Examples:
+  grana transform data.ome.zarr out.ome.zarr --scale 1,1,5
+  grana transform data.zarr out.zarr --invert-slices-above 128 --array
 === grana verify --help ===
 Verify output files against their artifact manifest
 
@@ -514,9 +532,8 @@ Options:
       --spacing <XYZ>          Voxel spacing in um
       --scale <SCALE>          Model scale for cells presets; raise it for small objects
       --output <OUTPUT>        Destination protocol file; stdout when omitted
-      --group <GROUP>          Explicit zarr group path such as images/dapi
-      --select <PATH>          Explicit element, table key or column path for an unlistable store;
-                               repeatable
+      --group <GROUP>          Explicit zarr group path
+      --select <PATH>          Explicit element or table key path; repeatable
       --time-pages             Read TIFF pages or sequences as time frames
   -h, --help                   Print help
 
@@ -533,9 +550,8 @@ Arguments:
 
 Options:
       --output <OUTPUT>  Destination protocol file; stdout when omitted
-      --group <GROUP>    Explicit zarr group path such as images/dapi
-      --select <PATH>    Explicit element, table key or column path for an unlistable store;
-                         repeatable
+      --group <GROUP>    Explicit zarr group path
+      --select <PATH>    Explicit element or table key path; repeatable
       --time-pages       Read TIFF pages or sequences as time frames
   -h, --help             Print help
 
@@ -630,9 +646,6 @@ Usage: grana plugin list
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin list
 === grana plugin init --help ===
 Create a minimal plugin guest project
 
@@ -644,9 +657,6 @@ Arguments:
 Options:
       --name <NAME>  Plugin name; defaults to the folder name
   -h, --help         Print help
-
-Example:
-  grana plugin init my-plugin
 === grana plugin schema --help ===
 Print the plugin manifest json schema or one named definition
 
@@ -656,9 +666,6 @@ Options:
       --type <KIND>      Named schema definition to print
       --output <OUTPUT>  Destination json file; stdout when omitted
   -h, --help             Print help
-
-Example:
-  grana plugin schema --type Manifest --output plugin.schema.json
 === grana plugin validate --help ===
 Validate a plugin manifest and module without installing
 
@@ -669,9 +676,6 @@ Arguments:
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin validate ./my-plugin
 === grana plugin dev --help ===
 Build a guest project, link a plugin or refresh linked plugins
 
@@ -682,9 +686,6 @@ Arguments:
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin dev ./my-plugin
 === grana plugin install --help ===
 Install or replace a plugin from a path, url, archive or git repository
 
@@ -697,10 +698,6 @@ Options:
       --digest <DIGEST>    Expected sha256 digest of the plugin module
       --channel <CHANNEL>  Release channel required by the package signature
   -h, --help               Print help
-
-Examples:
-  grana plugin install ./my-plugin
-  grana plugin install https://example.com/my-plugin.tar.gz --channel stable
 === grana plugin update --help ===
 Update installed plugins from their channel or an offline package
 
@@ -716,11 +713,6 @@ Options:
       --archive <ARCHIVE>  Offline plugin tar.gz package to refresh from
       --dry-run            Print planned version and digest changes without applying
   -h, --help               Print help
-
-Examples:
-  grana plugin update my-plugin --dry-run
-  grana plugin update --channel stable
-  grana plugin update my-plugin --archive my-plugin.tar.gz
 === grana plugin channel --help ===
 Configure plugin update channel sources
 
@@ -734,10 +726,6 @@ Commands:
 
 Options:
   -h, --help  Print help
-
-Examples:
-  grana plugin channel add stable https://example.com/stable
-  grana plugin channel list
 === grana plugin lock --help ===
 List, add and remove plugin version locks
 
@@ -751,10 +739,6 @@ Commands:
 
 Options:
   -h, --help  Print help
-
-Examples:
-  grana plugin lock list
-  grana plugin lock add my-plugin --version 2
 === grana plugin rollback --help ===
 Roll back an installed plugin to an archived version
 
@@ -766,9 +750,6 @@ Arguments:
 Options:
       --version <VERSION>  Archived version to restore; previous when omitted
   -h, --help               Print help
-
-Example:
-  grana plugin rollback my-plugin --version 1
 === grana plugin remove --help ===
 Remove an installed plugin
 
@@ -779,9 +760,6 @@ Arguments:
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin remove my-plugin
 === grana plugin trust --help ===
 Manage trusted ed25519 plugin signing keys
 
@@ -795,10 +773,6 @@ Commands:
 
 Options:
   -h, --help  Print help
-
-Examples:
-  grana plugin trust add alice <public-key> --channels stable,beta
-  grana plugin trust list
 === grana plugin keygen --help ===
 Generate an ed25519 plugin signing key pair file
 
@@ -809,9 +783,6 @@ Arguments:
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin keygen signing-key.toml
 === grana plugin sign --help ===
 Sign a plugin package with an ed25519 key
 
@@ -824,9 +795,6 @@ Options:
       --key <KEY>          Signing key file created by keygen
       --channel <CHANNEL>  Release channel recorded in the signature [default: stable]
   -h, --help               Print help
-
-Example:
-  grana plugin sign ./my-plugin --key signing-key.toml --channel stable
 === grana plugin sign-index --help ===
 Sign a plugin repository index with an ed25519 key
 
@@ -839,9 +807,6 @@ Options:
       --key <KEY>          Signing key file created by keygen
       --channel <CHANNEL>  Release channel recorded in the signature [default: stable]
   -h, --help               Print help
-
-Example:
-  grana plugin sign-index plugins.index.toml --key signing-key.toml --channel stable
 === grana plugin export --help ===
 Export an installed plugin to an offline tar.gz package
 
@@ -853,9 +818,6 @@ Arguments:
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin export my-plugin my-plugin.tar.gz
 === grana plugin import --help ===
 Import an offline plugin package after trust verification
 
@@ -868,9 +830,6 @@ Options:
       --digest <DIGEST>    Expected sha256 digest of the plugin module
       --channel <CHANNEL>  Release channel required by the package signature
   -h, --help               Print help
-
-Example:
-  grana plugin import my-plugin.tar.gz
 === grana plugin audit --help ===
 Show recent plugin install, update, rollback and removal records
 
@@ -879,9 +838,6 @@ Usage: grana plugin audit [OPTIONS]
 Options:
       --limit <LIMIT>  Number of recent records to show [default: 20]
   -h, --help           Print help
-
-Example:
-  grana plugin audit --limit 50
 === grana bench render --help ===
 Benchmark a headless render and report decode, GPU and cache metrics
 
@@ -927,9 +883,8 @@ Options:
       --jobs <N>           Maximum concurrent workers (1 to 16)
       --repeats <REPEATS>  Timed repetitions; later ones resume (at least 1) [default: 2]
       --output <OUTPUT>    Destination report toml file; stdout when omitted
-      --group <GROUP>      Explicit zarr group path such as images/dapi
-      --select <PATH>      Explicit element, table key or column path for an unlistable store;
-                           repeatable
+      --group <GROUP>      Explicit zarr group path
+      --select <PATH>      Explicit element or table key path; repeatable
       --time-pages         Read TIFF pages or sequences as time frames
   -h, --help               Print help
 
@@ -1074,9 +1029,6 @@ Arguments:
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin channel add stable https://example.com/stable
 === grana plugin channel remove --help ===
 Remove a plugin update channel
 
@@ -1087,9 +1039,6 @@ Arguments:
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin channel remove beta
 === grana plugin channel list --help ===
 List configured plugin update channels
 
@@ -1097,9 +1046,6 @@ Usage: grana plugin channel list
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin channel list
 === grana plugin lock list --help ===
 List locked plugin versions
 
@@ -1107,9 +1053,6 @@ Usage: grana plugin lock list
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin lock list
 === grana plugin lock add --help ===
 Lock a plugin to a version
 
@@ -1121,10 +1064,6 @@ Arguments:
 Options:
       --version <VERSION>  Version to lock; installed version when omitted
   -h, --help               Print help
-
-Examples:
-  grana plugin lock add my-plugin
-  grana plugin lock add my-plugin --version 2
 === grana plugin lock remove --help ===
 Remove a plugin version lock
 
@@ -1135,9 +1074,6 @@ Arguments:
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin lock remove my-plugin
 === grana plugin trust add --help ===
 Trust an ed25519 public key and its release channels
 
@@ -1150,9 +1086,6 @@ Arguments:
 Options:
       --channels <CHANNELS>  Comma separated release channels trusted for this key
   -h, --help                 Print help
-
-Example:
-  grana plugin trust add alice <public-key> --channels stable,beta
 === grana plugin trust remove --help ===
 Remove a trusted ed25519 public key
 
@@ -1163,9 +1096,6 @@ Arguments:
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin trust remove alice
 === grana plugin trust list --help ===
 List trusted ed25519 public keys
 
@@ -1173,9 +1103,6 @@ Usage: grana plugin trust list
 
 Options:
   -h, --help  Print help
-
-Example:
-  grana plugin trust list
 === grana bench baseline save --help ===
 Archive a benchmark report as the baseline of its machine class
 

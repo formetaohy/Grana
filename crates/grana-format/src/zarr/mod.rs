@@ -1,4 +1,5 @@
 mod archive;
+mod array_write;
 mod axes;
 mod chunk;
 mod collection;
@@ -37,6 +38,7 @@ mod witness;
 mod write;
 
 pub use archive::Archive;
+pub use array_write::{ArraySpec, write_array};
 pub use collection::{Collection, Series, collection};
 pub use error::Error;
 pub use grana_net::Transfer;

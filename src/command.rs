@@ -17,11 +17,9 @@ Output:
 
 Examples:
   grana inspect data.ome.zarr
-  grana query results/ --table summary --where objects>10 --columns dataset,objects
+  grana query results/ --table summary --where objects>10
   grana render data.ome.zarr out.png --width 1024 --frame 0
-  grana protocol init data.ome.zarr --preset spots --output protocol.toml
   grana analyze protocol.toml datasets/ results/ --jobs 4
-  grana validate data.czi
   grana doctor";
 
 #[derive(Parser)]
@@ -107,6 +105,11 @@ pub(crate) enum Command {
         after_help = "Example:\n  grana synthesize spec.toml out.ome.zarr"
     )]
     Synthesize(SynthesizeArgs),
+    #[command(
+        about = "Transform a volume and write ome-zarr or a bare zarr array",
+        after_help = "Examples:\n  grana transform data.ome.zarr out.ome.zarr --scale 1,1,5\n  grana transform data.zarr out.zarr --invert-slices-above 128 --array"
+    )]
+    Transform(TransformArgs),
     #[command(
         about = "Verify output files against their artifact manifest",
         after_help = "Examples:\n  grana verify out.png\n  grana verify results/"
@@ -212,12 +215,12 @@ pub(crate) struct JobArgs {
 
 #[derive(Args, Clone, Default)]
 pub(crate) struct SelectionArgs {
-    #[arg(long, help = "Explicit zarr group path such as images/dapi")]
+    #[arg(long, help = "Explicit zarr group path")]
     pub group: Option<String>,
     #[arg(
         long = "select",
         value_name = "PATH",
-        help = "Explicit element, table key or column path for an unlistable store; repeatable"
+        help = "Explicit element or table key path; repeatable"
     )]
     pub select: Vec<String>,
     #[arg(
@@ -243,6 +246,14 @@ pub(crate) struct InspectArgs {
     pub spacing: Option<String>,
     #[arg(long, help = "Compute exact intensity statistics over all voxels")]
     pub stats: bool,
+    #[arg(long, help = "Compute exact per-slice intensity statistics")]
+    pub slices: bool,
+    #[arg(
+        long,
+        requires = "slices",
+        help = "Write per-slice statistics to a csv file"
+    )]
+    pub csv: Option<PathBuf>,
     #[command(flatten)]
     pub selection: SelectionArgs,
 }
@@ -778,6 +789,32 @@ pub(crate) struct SynthesizeArgs {
     pub execution: ExecutionArgs,
 }
 
+#[derive(Args)]
+pub(crate) struct TransformArgs {
+    #[arg(help = "Dataset path or remote url")]
+    pub input: String,
+    #[arg(help = "Destination ome-zarr folder or zarr array folder")]
+    pub output: PathBuf,
+    #[arg(
+        long,
+        value_name = "XYZ",
+        help = "Voxel repeats per axis, for example 1,1,5"
+    )]
+    pub scale: Option<String>,
+    #[arg(
+        long,
+        value_name = "MEAN",
+        help = "Invert z slices whose mean exceeds MEAN"
+    )]
+    pub invert_slices_above: Option<f64>,
+    #[arg(long, help = "Write a bare zyx zarr array instead of ome-zarr")]
+    pub array: bool,
+    #[arg(long, help = "Zero-based series index")]
+    pub series: Option<usize>,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum ProjectionArg {
     #[value(alias = "mip")]
@@ -1082,41 +1119,23 @@ pub(crate) struct BenchCheckArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum PluginCommand {
-    #[command(
-        about = "List installed plugins",
-        after_help = "Example:\n  grana plugin list"
-    )]
+    #[command(about = "List installed plugins")]
     List,
-    #[command(
-        about = "Create a minimal plugin guest project",
-        after_help = "Example:\n  grana plugin init my-plugin"
-    )]
+    #[command(about = "Create a minimal plugin guest project")]
     Init(PluginInitArgs),
-    #[command(
-        about = "Print the plugin manifest json schema or one named definition",
-        after_help = "Example:\n  grana plugin schema --type Manifest --output plugin.schema.json"
-    )]
+    #[command(about = "Print the plugin manifest json schema or one named definition")]
     Schema(PluginSchemaArgs),
-    #[command(
-        about = "Validate a plugin manifest and module without installing",
-        after_help = "Example:\n  grana plugin validate ./my-plugin"
-    )]
+    #[command(about = "Validate a plugin manifest and module without installing")]
     Validate {
         #[arg(help = "Plugin manifest or folder")]
         source: PathBuf,
     },
-    #[command(
-        about = "Build a guest project, link a plugin or refresh linked plugins",
-        after_help = "Example:\n  grana plugin dev ./my-plugin"
-    )]
+    #[command(about = "Build a guest project, link a plugin or refresh linked plugins")]
     Dev {
         #[arg(help = "Plugin manifest, folder or guest project; omit to refresh linked plugins")]
         source: Option<PathBuf>,
     },
-    #[command(
-        about = "Install or replace a plugin from a path, url, archive or git repository",
-        after_help = "Examples:\n  grana plugin install ./my-plugin\n  grana plugin install https://example.com/my-plugin.tar.gz --channel stable"
-    )]
+    #[command(about = "Install or replace a plugin from a path, url, archive or git repository")]
     Install {
         #[arg(help = "Plugin manifest, folder, tar.gz package, url or git+repository")]
         source: String,
@@ -1125,10 +1144,7 @@ pub(crate) enum PluginCommand {
         #[arg(long, help = "Release channel required by the package signature")]
         channel: Option<String>,
     },
-    #[command(
-        about = "Update installed plugins from their channel or an offline package",
-        after_help = "Examples:\n  grana plugin update my-plugin --dry-run\n  grana plugin update --channel stable\n  grana plugin update my-plugin --archive my-plugin.tar.gz"
-    )]
+    #[command(about = "Update installed plugins from their channel or an offline package")]
     Update {
         #[arg(help = "Plugin to update; omit to update every installed plugin")]
         name: Option<String>,
@@ -1150,60 +1166,39 @@ pub(crate) enum PluginCommand {
         )]
         dry_run: bool,
     },
-    #[command(
-        about = "Configure plugin update channel sources",
-        after_help = "Examples:\n  grana plugin channel add stable https://example.com/stable\n  grana plugin channel list"
-    )]
+    #[command(about = "Configure plugin update channel sources")]
     Channel {
         #[command(subcommand)]
         command: PluginChannelCommand,
     },
-    #[command(
-        about = "List, add and remove plugin version locks",
-        after_help = "Examples:\n  grana plugin lock list\n  grana plugin lock add my-plugin --version 2"
-    )]
+    #[command(about = "List, add and remove plugin version locks")]
     Lock {
         #[command(subcommand)]
         command: PluginLockCommand,
     },
-    #[command(
-        about = "Roll back an installed plugin to an archived version",
-        after_help = "Example:\n  grana plugin rollback my-plugin --version 1"
-    )]
+    #[command(about = "Roll back an installed plugin to an archived version")]
     Rollback {
         #[arg(help = "Plugin name")]
         name: String,
         #[arg(long, help = "Archived version to restore; previous when omitted")]
         version: Option<u32>,
     },
-    #[command(
-        about = "Remove an installed plugin",
-        after_help = "Example:\n  grana plugin remove my-plugin"
-    )]
+    #[command(about = "Remove an installed plugin")]
     Remove {
         #[arg(help = "Plugin name")]
         name: String,
     },
-    #[command(
-        about = "Manage trusted ed25519 plugin signing keys",
-        after_help = "Examples:\n  grana plugin trust add alice <public-key> --channels stable,beta\n  grana plugin trust list"
-    )]
+    #[command(about = "Manage trusted ed25519 plugin signing keys")]
     Trust {
         #[command(subcommand)]
         command: PluginTrustCommand,
     },
-    #[command(
-        about = "Generate an ed25519 plugin signing key pair file",
-        after_help = "Example:\n  grana plugin keygen signing-key.toml"
-    )]
+    #[command(about = "Generate an ed25519 plugin signing key pair file")]
     Keygen {
         #[arg(help = "Destination key file; keep the private key secret")]
         output: PathBuf,
     },
-    #[command(
-        about = "Sign a plugin package with an ed25519 key",
-        after_help = "Example:\n  grana plugin sign ./my-plugin --key signing-key.toml --channel stable"
-    )]
+    #[command(about = "Sign a plugin package with an ed25519 key")]
     Sign {
         #[arg(help = "Plugin manifest or folder")]
         source: PathBuf,
@@ -1216,10 +1211,7 @@ pub(crate) enum PluginCommand {
         )]
         channel: String,
     },
-    #[command(
-        about = "Sign a plugin repository index with an ed25519 key",
-        after_help = "Example:\n  grana plugin sign-index plugins.index.toml --key signing-key.toml --channel stable"
-    )]
+    #[command(about = "Sign a plugin repository index with an ed25519 key")]
     SignIndex {
         #[arg(help = "Plugin repository index ending in .index.toml")]
         source: PathBuf,
@@ -1232,20 +1224,14 @@ pub(crate) enum PluginCommand {
         )]
         channel: String,
     },
-    #[command(
-        about = "Export an installed plugin to an offline tar.gz package",
-        after_help = "Example:\n  grana plugin export my-plugin my-plugin.tar.gz"
-    )]
+    #[command(about = "Export an installed plugin to an offline tar.gz package")]
     Export {
         #[arg(help = "Installed plugin name")]
         name: String,
         #[arg(help = "Destination tar.gz package")]
         output: PathBuf,
     },
-    #[command(
-        about = "Import an offline plugin package after trust verification",
-        after_help = "Example:\n  grana plugin import my-plugin.tar.gz"
-    )]
+    #[command(about = "Import an offline plugin package after trust verification")]
     Import {
         #[arg(help = "Plugin tar.gz package")]
         archive: PathBuf,
@@ -1254,10 +1240,7 @@ pub(crate) enum PluginCommand {
         #[arg(long, help = "Release channel required by the package signature")]
         channel: Option<String>,
     },
-    #[command(
-        about = "Show recent plugin install, update, rollback and removal records",
-        after_help = "Example:\n  grana plugin audit --limit 50"
-    )]
+    #[command(about = "Show recent plugin install, update, rollback and removal records")]
     Audit {
         #[arg(long, default_value_t = 20, help = "Number of recent records to show")]
         limit: usize,
@@ -1266,52 +1249,34 @@ pub(crate) enum PluginCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum PluginChannelCommand {
-    #[command(
-        about = "Add or replace the source of a plugin update channel",
-        after_help = "Example:\n  grana plugin channel add stable https://example.com/stable"
-    )]
+    #[command(about = "Add or replace the source of a plugin update channel")]
     Add {
         #[arg(help = "Release channel name such as stable or beta")]
         name: String,
         #[arg(help = "Plugin folder, manifest, archive, url or git+repository")]
         source: String,
     },
-    #[command(
-        about = "Remove a plugin update channel",
-        after_help = "Example:\n  grana plugin channel remove beta"
-    )]
+    #[command(about = "Remove a plugin update channel")]
     Remove {
         #[arg(help = "Release channel name")]
         name: String,
     },
-    #[command(
-        about = "List configured plugin update channels",
-        after_help = "Example:\n  grana plugin channel list"
-    )]
+    #[command(about = "List configured plugin update channels")]
     List,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum PluginLockCommand {
-    #[command(
-        about = "List locked plugin versions",
-        after_help = "Example:\n  grana plugin lock list"
-    )]
+    #[command(about = "List locked plugin versions")]
     List,
-    #[command(
-        about = "Lock a plugin to a version",
-        after_help = "Examples:\n  grana plugin lock add my-plugin\n  grana plugin lock add my-plugin --version 2"
-    )]
+    #[command(about = "Lock a plugin to a version")]
     Add {
         #[arg(help = "Plugin name")]
         name: String,
         #[arg(long, help = "Version to lock; installed version when omitted")]
         version: Option<u32>,
     },
-    #[command(
-        about = "Remove a plugin version lock",
-        after_help = "Example:\n  grana plugin lock remove my-plugin"
-    )]
+    #[command(about = "Remove a plugin version lock")]
     Remove {
         #[arg(help = "Plugin name")]
         name: String,
@@ -1320,10 +1285,7 @@ pub(crate) enum PluginLockCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum PluginTrustCommand {
-    #[command(
-        about = "Trust an ed25519 public key and its release channels",
-        after_help = "Example:\n  grana plugin trust add alice <public-key> --channels stable,beta"
-    )]
+    #[command(about = "Trust an ed25519 public key and its release channels")]
     Add {
         #[arg(help = "Trusted key name")]
         name: String,
@@ -1336,18 +1298,12 @@ pub(crate) enum PluginTrustCommand {
         )]
         channels: Vec<String>,
     },
-    #[command(
-        about = "Remove a trusted ed25519 public key",
-        after_help = "Example:\n  grana plugin trust remove alice"
-    )]
+    #[command(about = "Remove a trusted ed25519 public key")]
     Remove {
         #[arg(help = "Trusted key name")]
         name: String,
     },
-    #[command(
-        about = "List trusted ed25519 public keys",
-        after_help = "Example:\n  grana plugin trust list"
-    )]
+    #[command(about = "List trusted ed25519 public keys")]
     List,
 }
 

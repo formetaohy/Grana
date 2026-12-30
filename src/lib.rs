@@ -34,6 +34,7 @@ mod spatial_overlay;
 mod stitch;
 mod surfaces;
 mod synthesize;
+mod transform;
 mod uninstall;
 mod update;
 mod validate;
@@ -328,6 +329,7 @@ fn execute(command: Command) -> Result<String, Error> {
         Command::Stitch(arguments) => stitch::run(arguments),
         Command::Deconvolve(arguments) => deconvolve::run(arguments),
         Command::Synthesize(arguments) => synthesize::run(arguments),
+        Command::Transform(arguments) => transform::run(arguments),
         Command::Verify(arguments) => verify::run(arguments),
         Command::Doctor => doctor::run(),
         Command::Cache { command } => cache::run(command),

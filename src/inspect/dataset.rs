@@ -1,7 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use grana_core::Spacing;
-use grana_image::{Image, Selection, Source};
+use grana_image::{Image, Selection, SliceStatistics, Source};
 
 use crate::format::Table;
 
@@ -30,27 +30,27 @@ pub(super) fn source(
         .with_time_pages(time_pages)
 }
 
-pub(super) fn summary(
-    input: &str,
-    series: usize,
-    group: Option<&str>,
-    selection: &Selection,
-    spacing: Option<Spacing>,
-    time_pages: bool,
-    stats: bool,
-) -> Result<String, String> {
-    let source = source(input, series, group, selection, spacing, time_pages);
+pub(super) fn summary(input: &str, options: &super::Options<'_>) -> Result<String, String> {
+    let source = source(
+        input,
+        options.series.unwrap_or(0),
+        options.group,
+        options.selection,
+        options.spacing,
+        options.time_pages,
+    );
     let inventory = grana_image::spatial_inventory(&source).map_err(|error| error.to_string())?;
     let image = match Image::open_metadata(&source) {
         Ok(image) => image,
         Err(error) => {
-            let image_group =
-                group.is_some_and(|group| group.trim_matches('/').starts_with("images/"));
+            let image_group = options
+                .group
+                .is_some_and(|group| group.trim_matches('/').starts_with("images/"));
             if inventory.is_some()
                 && (inventory
                     .as_ref()
                     .is_some_and(|held| held.images().is_empty())
-                    || (group.is_some() && !image_group))
+                    || (options.group.is_some() && !image_group))
             {
                 let mut output = format!("spatialdata {input}\n");
                 if let Some(inventory) = &inventory {
@@ -74,11 +74,20 @@ pub(super) fn summary(
         ));
     }
     image_summary(&mut output, &image);
-    if stats {
+    if options.stats {
         let summaries = image
             .exact_statistics()
             .map_err(|error| error.to_string())?;
         append_statistics(&mut output, &summaries);
+    }
+    if options.slices {
+        let rows = image
+            .slice_statistics()
+            .map_err(|error| error.to_string())?;
+        if let Some(path) = options.csv {
+            write_slice_csv(path, &rows)?;
+        }
+        append_slices(&mut output, &image, &rows);
     }
     if let Some(scene) = image.scene_info() {
         crate::scene::append(&mut output, "  ", &scene);
@@ -191,4 +200,68 @@ fn statistic(value: f64) -> String {
         true => "0".to_string(),
         false => value.to_string(),
     }
+}
+
+fn slice_values(row: SliceStatistics) -> [String; 10] {
+    let summary = row.summary();
+    let count = summary.count();
+    let zero = match count == 0 {
+        true => 0.0,
+        false => row.zero() as f64 / count as f64,
+    };
+    [
+        row.slice().to_string(),
+        count.to_string(),
+        statistic(summary.mean()),
+        statistic(summary.std()),
+        statistic(summary.min()),
+        statistic(summary.p01()),
+        statistic(summary.p50()),
+        statistic(summary.p99()),
+        statistic(summary.max()),
+        statistic(zero),
+    ]
+}
+
+fn append_slices(output: &mut String, image: &Image, rows: &[SliceStatistics]) {
+    if rows.is_empty() {
+        return;
+    }
+    let frames = image.pyramid().frame_count() > 1;
+    let channels = image.pyramid().channel_count() > 1;
+    let mut headers = Vec::new();
+    if frames {
+        headers.push("frame");
+    }
+    if channels {
+        headers.push("channel");
+    }
+    headers.extend([
+        "z", "count", "mean", "std", "min", "p01", "p50", "p99", "max", "zero",
+    ]);
+    let mut table = Table::new(&headers);
+    for row in rows {
+        let mut cells = Vec::with_capacity(headers.len());
+        if frames {
+            cells.push(row.frame().to_string());
+        }
+        if channels {
+            cells.push(row.channel().to_string());
+        }
+        cells.extend(slice_values(*row));
+        table.push(cells);
+    }
+    output.push_str("  slices\n");
+    output.push_str(&table.render_indented("    "));
+}
+
+fn write_slice_csv(path: &Path, rows: &[SliceStatistics]) -> Result<(), String> {
+    let mut text = String::from("frame,channel,z,count,mean,std,min,p01,p50,p99,max,zero\n");
+    for row in rows {
+        text.push_str(&format!("{},{},", row.frame(), row.channel()));
+        text.push_str(&slice_values(*row).join(","));
+        text.push('\n');
+    }
+    grana_file::write(path, text.as_bytes())
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))
 }

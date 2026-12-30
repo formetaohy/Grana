@@ -1,0 +1,18 @@
+[package]
+name = "grana-transform"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+grana-base = { workspace = true }
+grana-core = { workspace = true }
+grana-format = { workspace = true }
+grana-image = { workspace = true }
+grana-warp = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

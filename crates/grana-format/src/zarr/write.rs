@@ -460,7 +460,12 @@ pub(crate) fn staged(
     Ok(staged)
 }
 
-fn staged_into(target: &mut VoxelData, extent: [u32; 3], length: [u32; 3], data: &VoxelData) {
+pub(crate) fn staged_into(
+    target: &mut VoxelData,
+    extent: [u32; 3],
+    length: [u32; 3],
+    data: &VoxelData,
+) {
     for plane in 0..length[2] {
         target.blit(
             data,

@@ -33,6 +33,7 @@ pub use reader::{
 pub use series::Series;
 pub use slice::PlaneReuse;
 pub use source::Source;
+pub use stats::SliceStatistics;
 
 pub fn cache_root() -> Option<std::path::PathBuf> {
     slice::default_root()

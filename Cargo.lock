@@ -3854,6 +3854,7 @@ dependencies = [
  "grana-scene",
  "grana-stitch",
  "grana-store",
+ "grana-transform",
  "grana-video",
  "grana-warp",
  "hdf5-pure",
@@ -4502,6 +4503,18 @@ dependencies = [
  "rayon",
  "thiserror 2.0.21",
  "xxhash-rust",
+]
+
+[[package]]
+name = "grana-transform"
+version = "0.3.3"
+dependencies = [
+ "grana-base",
+ "grana-core",
+ "grana-format",
+ "grana-image",
+ "grana-warp",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
