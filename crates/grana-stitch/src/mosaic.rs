@@ -8,12 +8,15 @@ const MAX_PERPENDICULAR_SHIFT: f64 = 0.2;
 const MAX_OVERLAP_FRACTION: f64 = 1.0;
 const COARSE_STEP: i64 = 3;
 const FINE_RADIUS: i64 = 4;
-const CONFIDENT_SCORE: f64 = 0.5;
 const REGULARIZATION: f64 = 0.01;
-const ROUNDS: usize = 15;
-const EARLY_HALF: i64 = 4;
-const LATE_HALF: i64 = 2;
 const PCG_ITERATIONS: usize = 2000;
+const CONFIDENCE_RATIO: f64 = 0.7;
+const CONFIDENCE_FLOOR: f64 = 0.15;
+const CONFIDENCE_CEILING: f64 = 0.75;
+const PARALLEL_SPREAD: f64 = 6.0;
+const PARALLEL_FRACTION: f64 = 0.03;
+const PERPENDICULAR_SPREAD: f64 = 4.0;
+const TOLERANCE_FLOOR: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -35,8 +38,8 @@ impl Offset {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pair {
-    pub offset: Offset,
-    pub score: f64,
+    pub(crate) offset: Offset,
+    pub(crate) score: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -250,15 +253,6 @@ impl Overlap {
             },
         }
     }
-
-    pub(crate) fn refine(&self, offset: Offset, half: i64, penalty: f64) -> Pair {
-        self.local_window(
-            offset.x.round() as i64,
-            offset.y.round() as i64,
-            half,
-            penalty,
-        )
-    }
 }
 
 pub(crate) fn parallel_map<T, R, F>(items: &[T], work: F) -> Vec<R>
@@ -440,26 +434,157 @@ fn median(values: &mut [f64]) -> f64 {
     }
 }
 
-fn consensus(overlaps: &[Overlap], pairs: &[Pair], side: Side) -> Offset {
-    let all = overlaps
-        .iter()
-        .zip(pairs)
-        .filter(|(overlap, _)| overlap.side == side)
-        .map(|(_, pair)| pair.offset)
-        .collect::<Vec<_>>();
-    if all.is_empty() {
-        return Offset::default();
+fn median_value(values: &[f64]) -> f64 {
+    let mut sorted = values.to_vec();
+    median(&mut sorted)
+}
+
+fn spread(values: &[f64]) -> f64 {
+    if values.is_empty() {
+        return 0.0;
     }
-    let strong = overlaps
+    let center = median_value(values);
+    let residuals = values
         .iter()
-        .zip(pairs)
-        .filter(|(overlap, pair)| overlap.side == side && pair.score >= CONFIDENT_SCORE)
-        .map(|(_, pair)| pair.offset)
+        .map(|value| (value - center).abs())
         .collect::<Vec<_>>();
-    let chosen = if strong.is_empty() { &all } else { &strong };
-    let mut xs = chosen.iter().map(|offset| offset.x).collect::<Vec<_>>();
-    let mut ys = chosen.iter().map(|offset| offset.y).collect::<Vec<_>>();
-    Offset::new(median(&mut xs), median(&mut ys))
+    1.4826 * median_value(&residuals)
+}
+
+fn boundary_model(
+    rows: usize,
+    columns: usize,
+    overlaps: &[Overlap],
+    broad: &[Pair],
+    trusted: &mut [bool],
+    side: Side,
+) -> Vec<Offset> {
+    let boundaries = match side {
+        Side::Right => columns - 1,
+        Side::Below => rows - 1,
+    };
+    if boundaries == 0 {
+        return Vec::new();
+    }
+    let entries = overlaps
+        .iter()
+        .enumerate()
+        .filter(|(_, overlap)| overlap.side == side)
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    if entries.is_empty() {
+        return vec![Offset::default(); boundaries];
+    }
+    let best = entries
+        .iter()
+        .map(|&index| broad[index].score)
+        .filter(|score| score.is_finite())
+        .fold(f64::NEG_INFINITY, f64::max);
+    let floor = match best > 0.0 {
+        true => (CONFIDENCE_RATIO * best).clamp(CONFIDENCE_FLOOR, CONFIDENCE_CEILING),
+        false => 0.0,
+    };
+    let mut candidates = entries
+        .iter()
+        .copied()
+        .filter(|&index| broad[index].score >= floor)
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        candidates = entries;
+    }
+    let component = |index: usize, parallel: bool| match (side, parallel) {
+        (Side::Right, true) | (Side::Below, false) => broad[index].offset.x,
+        (Side::Right, false) | (Side::Below, true) => broad[index].offset.y,
+    };
+    let parallel_values = candidates
+        .iter()
+        .map(|&index| component(index, true))
+        .collect::<Vec<_>>();
+    let perpendicular_values = candidates
+        .iter()
+        .map(|&index| component(index, false))
+        .collect::<Vec<_>>();
+    let center_parallel = median_value(&parallel_values);
+    let center_perpendicular = median_value(&perpendicular_values);
+    let parallel_tolerance = (PARALLEL_SPREAD * spread(&parallel_values))
+        .max(PARALLEL_FRACTION * center_parallel.abs())
+        .max(TOLERANCE_FLOOR);
+    let perpendicular_tolerance =
+        (PERPENDICULAR_SPREAD * spread(&perpendicular_values)).max(TOLERANCE_FLOOR);
+    let selected = candidates
+        .iter()
+        .copied()
+        .filter(|&index| {
+            (component(index, true) - center_parallel).abs() <= parallel_tolerance
+                && (component(index, false) - center_perpendicular).abs() <= perpendicular_tolerance
+        })
+        .collect::<Vec<_>>();
+    let selected = match selected.is_empty() {
+        true => candidates,
+        false => selected,
+    };
+    for &index in &selected {
+        trusted[index] = true;
+    }
+    let fallback = match side {
+        Side::Right => Offset::new(center_parallel, center_perpendicular),
+        Side::Below => Offset::new(center_perpendicular, center_parallel),
+    };
+    (0..boundaries)
+        .map(|boundary| {
+            let mut xs = Vec::new();
+            let mut ys = Vec::new();
+            for &index in &selected {
+                let overlap = &overlaps[index];
+                let matches = match side {
+                    Side::Right => {
+                        overlap.first % columns == boundary && overlap.second == overlap.first + 1
+                    }
+                    Side::Below => {
+                        overlap.first / columns == boundary
+                            && overlap.second == overlap.first + columns
+                    }
+                };
+                if matches {
+                    xs.push(broad[index].offset.x);
+                    ys.push(broad[index].offset.y);
+                }
+            }
+            match xs.is_empty() {
+                true => fallback,
+                false => Offset::new(median_value(&xs), median_value(&ys)),
+            }
+        })
+        .collect()
+}
+
+fn nominal_grid(rows: usize, columns: usize, right: &[Offset], below: &[Offset]) -> Vec<Offset> {
+    let mut column_prefix = vec![Offset::default(); columns];
+    for column in 1..columns {
+        let step = right[column - 1];
+        column_prefix[column] = Offset::new(
+            column_prefix[column - 1].x + step.x,
+            column_prefix[column - 1].y + step.y,
+        );
+    }
+    let mut row_prefix = vec![Offset::default(); rows];
+    for row in 1..rows {
+        let step = below[row - 1];
+        row_prefix[row] = Offset::new(
+            row_prefix[row - 1].x + step.x,
+            row_prefix[row - 1].y + step.y,
+        );
+    }
+    let mut nominal = vec![Offset::default(); rows * columns];
+    for row in 0..rows {
+        for column in 0..columns {
+            nominal[row * columns + column] = Offset::new(
+                column_prefix[column].x + row_prefix[row].x,
+                column_prefix[column].y + row_prefix[row].y,
+            );
+        }
+    }
+    nominal
 }
 
 struct Constraint {
@@ -570,8 +695,6 @@ fn solve_positions(count: usize, constraints: &[Constraint], initial: &[Offset])
         .collect()
 }
 
-const PRIOR_PENALTY: f64 = 0.0005;
-
 pub fn solve(rows: usize, columns: usize, overlaps: &[Overlap]) -> Result<Vec<Offset>, Error> {
     let count = rows
         .checked_mul(columns)
@@ -606,65 +729,38 @@ pub fn solve(rows: usize, columns: usize, overlaps: &[Overlap]) -> Result<Vec<Of
     }
 
     let broad = parallel_map(overlaps, Overlap::broad);
-    let step_x = consensus(overlaps, &broad, Side::Right).x;
-    let step_y = consensus(overlaps, &broad, Side::Below).y;
-    let mut nominal = vec![Offset::default(); count];
+    let mut trusted = vec![false; overlaps.len()];
+    let right = boundary_model(rows, columns, overlaps, &broad, &mut trusted, Side::Right);
+    let below = boundary_model(rows, columns, overlaps, &broad, &mut trusted, Side::Below);
+    let nominal = nominal_grid(rows, columns, &right, &below);
+    let mut constraints = Vec::with_capacity(overlaps.len() + 2 * count);
+    for (index, overlap) in overlaps.iter().enumerate() {
+        if !trusted[index] {
+            continue;
+        }
+        let weight = broad[index].score.clamp(0.0, 1.0).powi(2);
+        if weight <= 0.0 {
+            continue;
+        }
+        constraints.push(Constraint {
+            first: overlap.first,
+            second: overlap.second,
+            target: broad[index].offset,
+            weight,
+        });
+    }
     for row in 0..rows {
         for column in 0..columns {
-            nominal[row * columns + column] =
-                Offset::new(column as f64 * step_x, row as f64 * step_y);
-        }
-    }
-    let mut positions = nominal.clone();
-
-    for round in 0..ROUNDS {
-        let half = if round < ROUNDS / 3 {
-            EARLY_HALF
-        } else {
-            LATE_HALF
-        };
-        let centers = overlaps
-            .iter()
-            .map(|overlap| {
-                Offset::new(
-                    positions[overlap.second].x - positions[overlap.first].x,
-                    positions[overlap.second].y - positions[overlap.first].y,
-                )
-            })
-            .collect::<Vec<_>>();
-        let jobs = overlaps
-            .iter()
-            .zip(&centers)
-            .map(|(overlap, center)| (overlap, *center))
-            .collect::<Vec<_>>();
-        let refined = parallel_map(&jobs, |job: &(&Overlap, Offset)| {
-            job.0.refine(job.1, half, PRIOR_PENALTY)
-        });
-        let mut constraints = Vec::with_capacity(overlaps.len() + 2 * count);
-        for (overlap, pair) in overlaps.iter().zip(&refined) {
-            if pair.score >= CONFIDENT_SCORE {
-                constraints.push(Constraint {
-                    first: overlap.first,
-                    second: overlap.second,
-                    target: pair.offset,
-                    weight: 1.0,
-                });
+            let tile = row * columns + column;
+            if column + 1 < columns {
+                constraints.push(spring(tile, tile + 1, &nominal));
+            }
+            if row + 1 < rows {
+                constraints.push(spring(tile, tile + columns, &nominal));
             }
         }
-        for row in 0..rows {
-            for column in 0..columns {
-                let tile = row * columns + column;
-                if column + 1 < columns {
-                    constraints.push(spring(tile, tile + 1, &nominal));
-                }
-                if row + 1 < rows {
-                    constraints.push(spring(tile, tile + columns, &nominal));
-                }
-            }
-        }
-        positions = solve_positions(count, &constraints, &positions);
     }
-    Ok(positions)
+    Ok(solve_positions(count, &constraints, &nominal))
 }
 
 fn spring(first: usize, second: usize, nominal: &[Offset]) -> Constraint {
