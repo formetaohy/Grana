@@ -73,6 +73,7 @@ pub mod annotation;
 pub mod assurance;
 pub mod batch;
 pub mod bytes;
+pub(crate) mod cache;
 pub mod cfb;
 pub mod diffraction;
 pub mod envelope;

@@ -949,7 +949,8 @@ const PROCESSING_WORDS: &[&str] = &[
 const FILE_EXTENSIONS: &[&str] = &[
     ".czi", ".lif", ".nd2", ".tif", ".tiff", ".btf", ".tf2", ".tf8", ".jdx", ".dx", ".fcs", ".lmd",
     ".mqd", ".raw", ".d", ".xlef", ".oir", ".vsi", ".ims", ".zvi", ".pic", ".ser", ".dm3", ".dm4",
-    ".emd", ".mrc", ".mha", ".mhd", ".svs", ".ndpi", ".qptiff", ".dcimg", ".stk", ".nd",
+    ".emd", ".mrc", ".mha", ".mhd", ".nii", ".nii.gz", ".svs", ".ndpi", ".qptiff", ".dcimg",
+    ".stk", ".nd",
 ];
 
 /// A software default rather than a sample's own name (`Plate 1`, `Specimen_001`,

@@ -93,7 +93,13 @@ pub fn extensions() -> &'static [String] {
 }
 
 pub fn dataset_name(path: &Path) -> String {
-    path.file_stem()
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let inner = crate::core::gzip::strip_gz(name);
+    Path::new(inner)
+        .file_stem()
         .and_then(|stem| stem.to_str())
         .filter(|stem| !stem.is_empty())
         .unwrap_or("dataset")

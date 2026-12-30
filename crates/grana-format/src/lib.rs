@@ -18,6 +18,7 @@ mod lzw;
 pub mod metaimage;
 pub mod mrc;
 pub mod nd2;
+pub mod nifti;
 pub mod oif;
 pub mod oir;
 pub mod ome;
