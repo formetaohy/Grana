@@ -22,10 +22,14 @@ pub fn related_paths(path: &Path) -> Result<Vec<String>, Error> {
     }
 }
 
-pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects), Error> {
+pub fn read_objects(
+    path: &Path,
+    fallback: [f32; 3],
+    extent: Option<[u32; 3]>,
+) -> Result<(Lineage, Objects), Error> {
     if path.is_dir() {
         crate::geff::read_objects(path, fallback)
     } else {
-        crate::trackmate::read_objects(path, fallback)
+        crate::trackmate::read_objects(path, fallback, extent)
     }
 }

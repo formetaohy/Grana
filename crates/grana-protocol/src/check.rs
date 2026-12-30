@@ -340,7 +340,10 @@ impl Protocol {
                     )));
                 }
             }
-            if !set.track_exports.is_empty() && set.track.is_none() {
+            if !set.track_exports.is_empty()
+                && set.track.is_none()
+                && !matches!(set.source, SourceSpec::External { .. })
+            {
                 return Err(ProtocolError::Invalid(format!(
                     "{} carries track exports without tracking",
                     set.name

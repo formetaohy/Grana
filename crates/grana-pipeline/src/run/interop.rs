@@ -44,15 +44,16 @@ pub fn interop(
     cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
 ) -> Result<(), Fault> {
-    let spacing = reader.pyramid().level(0).spacing();
-    let fallback = spacing.axes();
+    let level = reader.pyramid().level(0);
+    let fallback = level.spacing().axes();
+    let extent = level.extent();
+    let extent = [extent.x(), extent.y(), extent.z()];
     let (lineage, objects) =
-        grana_interop::tracks::read_objects(Path::new(&request.file), fallback).map_err(
-            |error| Fault::Read {
+        grana_interop::tracks::read_objects(Path::new(&request.file), fallback, Some(extent))
+            .map_err(|error| Fault::Read {
                 path: request.file.clone(),
                 detail: error.to_string(),
-            },
-        )?;
+            })?;
     let tracks = lineage
         .tracks(reader.pyramid().frame_interval())
         .map_err(|error| Fault::Read {

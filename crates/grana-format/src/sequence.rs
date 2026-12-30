@@ -126,7 +126,7 @@ fn frames(fs: &Fs, dir: &Path) -> Option<Layout> {
     found.sort_by_key(|frame| frame.number);
     if found
         .windows(2)
-        .any(|pair| pair[1].number != pair[0].number + 1)
+        .any(|pair| pair[1].number == pair[0].number)
     {
         return None;
     }
@@ -182,7 +182,7 @@ impl SequenceDataset {
                 format: FORMAT_ID,
                 feature: "a folder of numbered TIFF frames".into(),
                 hint: Some(
-                    "Name the files with one shared prefix and contiguous integer counters, such as t000.tif, t001.tif or 1.tif, 2.tif.".into(),
+                    "Name the files with one shared prefix and distinct integer counters, such as t000.tif, t001.tif or 1.tif, 2.tif.".into(),
                 ),
             }
         })?;
@@ -523,7 +523,7 @@ impl FormatReader for SequenceReader {
             can_write: false,
             confidence: crate::core::provenance::Confidence::Low,
             known_gaps: vec![
-                "Files named <prefix><digits> with one shared prefix and contiguous integer counters form a sequence; unpadded counters are ordered numerically".into(),
+                "Files named <prefix><digits> with one shared prefix and distinct integer counters form a sequence sorted by counter; gaps in the counters are kept in order without synthesizing missing frames".into(),
                 "Multi-page files and prefixed single-page files combine along time; unpadded or pure-numeric single-plane slices combine along z".into(),
                 "The frame interval is not recorded; a time axis uses one second per frame".into(),
             ],
@@ -659,7 +659,7 @@ mod tests {
     }
 
     #[test]
-    fn numbered_frames_form_one_time_axis() {
+    fn numbered_frames_with_gaps_form_one_time_axis() {
         let root = std::env::temp_dir().join(format!(
             "grana-sequence-{}-{}",
             std::process::id(),
@@ -670,7 +670,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         write_frame(&root.join("T00001C01Z001.tif"), 1);
-        write_frame(&root.join("T00002C01Z001.tif"), 2);
+        write_frame(&root.join("T00003C01Z001.tif"), 2);
         let mut dataset = SequenceReader.open(&root).unwrap();
         let info = dataset.info().unwrap();
         assert_eq!(info.images[0].size_t, 2);

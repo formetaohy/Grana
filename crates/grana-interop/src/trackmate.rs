@@ -51,11 +51,15 @@ pub fn related_paths(path: &Path) -> Result<Vec<String>, Error> {
     Ok(Vec::new())
 }
 
-pub fn read(path: &Path, fallback: [f32; 3]) -> Result<Lineage, Error> {
-    read_objects(path, fallback).map(|(lineage, _)| lineage)
+pub fn read(path: &Path, fallback: [f32; 3], extent: Option<[u32; 3]>) -> Result<Lineage, Error> {
+    read_objects(path, fallback, extent).map(|(lineage, _)| lineage)
 }
 
-pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects), Error> {
+pub fn read_objects(
+    path: &Path,
+    fallback: [f32; 3],
+    extent: Option<[u32; 3]>,
+) -> Result<(Lineage, Objects), Error> {
     assert!(
         fallback
             .iter()
@@ -163,13 +167,17 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
             detail: format!("{} holds no TrackMate element", path.display()),
         });
     }
+    if pixel_units && extent.is_none() {
+        return Err(Error::Format {
+            detail: "pixel coordinates need the image extent to place spots".to_string(),
+        });
+    }
     let scale = |position: [f32; 3]| -> [f32; 3] {
         if pixel_units {
-            [
-                position[0] * fallback[0],
-                position[1] * fallback[1],
-                position[2] * fallback[2],
-            ]
+            let extent = extent.expect("pixel units require an image extent");
+            std::array::from_fn(|axis| {
+                (position[axis] + 0.5 - 0.5 * extent[axis] as f32) * fallback[axis]
+            })
         } else {
             position
         }
@@ -631,13 +639,14 @@ mod tests {
   </Model>
 </TrackMate>"#;
         grana_file::write(&path, xml.as_bytes()).expect("the fixture is written");
-        let (lineage, objects) = read_objects(&path, [0.5, 0.25, 1.0]).expect("the fixture reads");
+        let (lineage, objects) =
+            read_objects(&path, [0.5, 0.25, 1.0], Some([20, 40, 4])).expect("the fixture reads");
         let _ = std::fs::remove_file(&path);
         assert_eq!(objects.kind(), Kind::Points);
         assert_eq!(lineage.len(), 4);
         let first = &lineage.detections()[0];
         assert_eq!(first.id(), 1);
-        assert_eq!(first.position(), [5.0, 5.0, 2.0]);
+        assert_eq!(first.position(), [0.25, 0.125, 0.5]);
         assert_eq!(first.radii(), [0.5; 3]);
         assert_eq!(first.time(), 0);
         assert_eq!(lineage.edges().len(), 3);
@@ -663,7 +672,8 @@ mod tests {
         let axes = Axes::new([0.2, 0.3, 0.5], 2.0);
         write(&path, &lineage, &axes).expect("the graph is written");
         let text = std::fs::read_to_string(&path).expect("the graph is readable");
-        let (back, objects) = read_objects(&path, [0.2, 0.3, 0.5]).expect("the graph reads back");
+        let (back, objects) =
+            read_objects(&path, [0.2, 0.3, 0.5], None).expect("the graph reads back");
         let _ = std::fs::remove_file(&path);
         assert_eq!(objects.kind(), Kind::Points);
         assert_eq!(back.len(), 5);

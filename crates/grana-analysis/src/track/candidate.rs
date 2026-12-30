@@ -54,11 +54,22 @@ pub(super) fn build(
             let reach = (frame - source_frame) as u32;
             for source in detections.span(source_frame) {
                 let steadiness = motion.steadiness(source);
-                let predicted = detections.centroid(source)
-                    + motion.velocity(source) * (reach as f32 * steadiness as f32);
+                let base = detections.centroid(source);
+                let predicted = base + motion.velocity(source) * (reach as f32 * steadiness as f32);
                 let gate = detections.gate(source, reach, step);
+                let mut candidates = BTreeMap::<usize, f32>::new();
+                grid.near(base, gate, |target, distance| {
+                    let entry = candidates.entry(target).or_insert(f32::INFINITY);
+                    *entry = entry.min(distance);
+                });
+                if predicted != base {
+                    grid.near(predicted, gate, |target, distance| {
+                        let entry = candidates.entry(target).or_insert(f32::INFINITY);
+                        *entry = entry.min(distance);
+                    });
+                }
                 let found = &mut generator.found;
-                grid.near(predicted, gate, |target, distance| {
+                for (target, distance) in candidates {
                     reachable
                         .entry(target)
                         .or_default()
@@ -72,7 +83,7 @@ pub(super) fn build(
                             gap_share(reach).ln(),
                         ));
                     }
-                });
+                }
                 if params.events().division() && reach == 1 {
                     generator.divisions(&grid, source, reach, predicted);
                 }
