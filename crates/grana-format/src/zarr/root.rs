@@ -196,30 +196,67 @@ impl Root {
                     detail: error.to_string(),
                 })
         };
+        let parse = |name: &str, bytes: &[u8]| -> Result<serde_json::Value, Error> {
+            serde_json::from_slice(bytes).map_err(|error| Error::Metadata {
+                path: self.tag(group),
+                detail: format!("the metadata of `{name}` is not JSON: {error}"),
+            })
+        };
         let v3 = format!("{base}zarr.json");
         if let Some(bytes) = read(&v3)? {
-            let document: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(|error| Error::Metadata {
-                    path: self.tag(group),
-                    detail: format!("the metadata of `{v3}` is not JSON: {error}"),
-                })?;
-            let attributes = document
-                .get("attributes")
-                .and_then(serde_json::Value::as_object)
-                .cloned()
-                .ok_or_else(|| Error::Metadata {
-                    path: self.tag(group),
-                    detail: format!("the metadata `{v3}` carries no attributes object"),
-                })?;
+            let document = parse(&v3, &bytes)?;
+            let array = document
+                .get("node_type")
+                .and_then(serde_json::Value::as_str)
+                == Some("array");
+            let attributes = match document.get("attributes") {
+                Some(serde_json::Value::Object(attributes)) => attributes.clone(),
+                Some(_) => {
+                    return Err(Error::Metadata {
+                        path: self.tag(group),
+                        detail: format!(
+                            "the metadata `{v3}` carries a non-object attributes field"
+                        ),
+                    });
+                }
+                None if array => serde_json::Map::new(),
+                None => {
+                    return Err(Error::Metadata {
+                        path: self.tag(group),
+                        detail: format!("the metadata `{v3}` carries no attributes object"),
+                    });
+                }
+            };
+            if array {
+                let shape = json_shape(document.get("shape"));
+                let names = dimension_names(document.get("dimension_names"));
+                return self.bare_attributes(group, attributes, names, shape, 3);
+            }
             return Ok(attributes);
+        }
+        let v2_array = format!("{base}.zarray");
+        if let Some(bytes) = read(&v2_array)? {
+            let document = parse(&v2_array, &bytes)?;
+            let shape = json_shape(document.get("shape"));
+            let v2_attrs = format!("{base}.zattrs");
+            let attributes = match read(&v2_attrs)? {
+                Some(bytes) => match parse(&v2_attrs, &bytes)? {
+                    serde_json::Value::Object(attributes) => attributes,
+                    _ => {
+                        return Err(Error::Metadata {
+                            path: self.tag(group),
+                            detail: format!("the metadata `{v2_attrs}` is not an object"),
+                        });
+                    }
+                },
+                None => serde_json::Map::new(),
+            };
+            let names = dimension_names(attributes.get("_ARRAY_DIMENSIONS"));
+            return self.bare_attributes(group, attributes, names, shape, 2);
         }
         let v2 = format!("{base}.zattrs");
         if let Some(bytes) = read(&v2)? {
-            let document: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(|error| Error::Metadata {
-                    path: self.tag(group),
-                    detail: format!("the metadata of `{v2}` is not JSON: {error}"),
-                })?;
+            let document = parse(&v2, &bytes)?;
             return document
                 .as_object()
                 .cloned()
@@ -236,6 +273,97 @@ impl Root {
             path: self.tag(group),
             detail: format!("the group holds neither {v3} nor {v2_group}"),
         })
+    }
+
+    fn bare_attributes(
+        &self,
+        group: &str,
+        mut attributes: serde_json::Map<String, serde_json::Value>,
+        names: Option<Vec<String>>,
+        shape: Option<Vec<u64>>,
+        format: u32,
+    ) -> Result<serde_json::Map<String, serde_json::Value>, Error> {
+        let tag = self.tag(group);
+        if ["multiscales", "ome", "spatialdata_attrs", "plate", "well"]
+            .iter()
+            .any(|key| attributes.contains_key(*key))
+        {
+            return Ok(attributes);
+        }
+        let shape = shape.ok_or_else(|| Error::Metadata {
+            path: tag.clone(),
+            detail: format!("the Zarr v{format} array metadata lists no shape"),
+        })?;
+        let axes = match names {
+            Some(names) if names.len() == shape.len() && names.iter().all(|name| !name.is_empty()) => {
+                names.iter().map(|name| axis_value(name)).collect::<Vec<_>>()
+            }
+            _ => default_axes(shape.len()).ok_or_else(|| Error::Unsupported {
+                path: tag.clone(),
+                detail: format!(
+                    "a bare Zarr array with {} dimensions needs dimension names in _ARRAY_DIMENSIONS or dimension_names",
+                    shape.len()
+                ),
+            })?,
+        };
+        attributes.insert(
+            "multiscales".to_string(),
+            serde_json::json!([{
+                "version": "0.4",
+                "axes": axes,
+                "datasets": [{ "path": "" }]
+            }]),
+        );
+        let grana = attributes
+            .entry("grana".to_string())
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(grana) = grana.as_object_mut()
+            && !grana.contains_key("calibration")
+        {
+            grana.insert("calibration".to_string(), serde_json::json!("uncalibrated"));
+        }
+        Ok(attributes)
+    }
+
+    pub fn array_format(&self) -> Result<Option<u32>, Error> {
+        self.bare_format("/")
+    }
+
+    pub(crate) fn bare_format(&self, group: &str) -> Result<Option<u32>, Error> {
+        let trimmed = group.trim_matches('/');
+        let base = if trimmed.is_empty() {
+            String::new()
+        } else {
+            format!("{trimmed}/")
+        };
+        let readable = self.readable();
+        let read = |name: String| -> Result<Option<Vec<u8>>, Error> {
+            let key = StoreKey::new(name).map_err(|error| Error::Open {
+                path: self.tag(group),
+                detail: error.to_string(),
+            })?;
+            readable
+                .get(&key)
+                .map(|value| value.map(|bytes| bytes.to_vec()))
+                .map_err(|error| Error::Read {
+                    array: self.tag(group),
+                    detail: error.to_string(),
+                })
+        };
+        let v3 = format!("{base}zarr.json");
+        if let Some(bytes) = read(v3.clone())? {
+            let document: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|error| Error::Metadata {
+                    path: self.tag(group),
+                    detail: format!("the metadata of `{v3}` is not JSON: {error}"),
+                })?;
+            let array = document
+                .get("node_type")
+                .and_then(serde_json::Value::as_str)
+                == Some("array");
+            return Ok(array.then_some(3));
+        }
+        Ok(read(format!("{base}.zarray"))?.map(|_| 2))
     }
 
     pub(crate) fn zarr_format(&self) -> Result<u32, Error> {
@@ -269,7 +397,7 @@ impl Root {
                 })?;
             return Ok(format);
         }
-        if read(".zgroup")?.is_some() {
+        if read(".zgroup")?.is_some() || read(".zarray")?.is_some() {
             return Ok(2);
         }
         Err(Error::Metadata {
@@ -1686,6 +1814,42 @@ fn add_relative_path(
             format!("{parent}/{component}")
         };
     }
+}
+
+fn json_shape(value: Option<&serde_json::Value>) -> Option<Vec<u64>> {
+    value?
+        .as_array()?
+        .iter()
+        .map(serde_json::Value::as_u64)
+        .collect()
+}
+
+fn dimension_names(value: Option<&serde_json::Value>) -> Option<Vec<String>> {
+    let entries = value?.as_array()?;
+    entries
+        .iter()
+        .map(|entry| entry.as_str().map(str::to_string))
+        .collect()
+}
+
+fn axis_value(name: &str) -> serde_json::Value {
+    let lower = name.to_ascii_lowercase();
+    let (name, kind) = match lower.as_str() {
+        "x" | "y" | "z" => (lower, "space"),
+        "t" | "time" => ("t".to_string(), "time"),
+        "c" | "channel" => ("c".to_string(), "channel"),
+        _ => (name.to_string(), "other"),
+    };
+    serde_json::json!({ "name": name, "type": kind })
+}
+
+fn default_axes(dimensions: usize) -> Option<Vec<serde_json::Value>> {
+    let names: &[&str] = match dimensions {
+        2 => &["y", "x"],
+        3 => &["z", "y", "x"],
+        _ => return None,
+    };
+    Some(names.iter().map(|name| axis_value(name)).collect())
 }
 
 fn json_u64_array(document: &serde_json::Value, name: &str, path: &str) -> Result<Vec<u64>, Error> {

@@ -330,7 +330,7 @@ fn is_zarr(path: &Path) -> bool {
         return true;
     }
     path.is_dir()
-        && ["zarr.json", ".zgroup", ".zattrs", ".zmetadata"]
+        && ["zarr.json", ".zgroup", ".zattrs", ".zarray", ".zmetadata"]
             .iter()
             .any(|marker| path.join(marker).is_file())
 }

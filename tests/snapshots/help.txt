@@ -62,6 +62,7 @@ Arguments:
 Options:
       --series <SERIES>  Zero-based series index
       --spacing <XYZ>    Voxel spacing in um
+      --stats            Compute exact intensity statistics over all voxels
       --group <GROUP>    Explicit zarr group path such as images/dapi
       --select <PATH>    Explicit element, table key or column path for an unlistable store;
                          repeatable

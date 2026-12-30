@@ -440,9 +440,15 @@ pub fn group_path(path: &Path) -> String {
 }
 
 pub(crate) fn join(group: &str, path: &str) -> String {
-    let path = path.trim_start_matches('/');
+    let path = path.trim_matches('/');
     let group = group.trim_end_matches('/');
-    if group.is_empty() {
+    if path.is_empty() {
+        if group.is_empty() {
+            "/".to_string()
+        } else {
+            group.to_string()
+        }
+    } else if group.is_empty() {
         format!("/{path}")
     } else {
         format!("{group}/{path}")

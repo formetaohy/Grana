@@ -11,6 +11,7 @@ use crate::zarr::{collection, consolidate, hcs, spatial};
 pub enum Kind {
     OmeZarr,
     SpatialData,
+    Array,
 }
 
 impl Kind {
@@ -18,6 +19,7 @@ impl Kind {
         match self {
             Self::OmeZarr => "ome-zarr",
             Self::SpatialData => "spatialdata",
+            Self::Array => "zarr-array",
         }
     }
 }
@@ -322,6 +324,34 @@ fn validate_root(root: &Root, consolidated: bool, measured: bool) -> Result<Vali
     }
     if spatial::legacy(root)? {
         return Err(spatial_legacy(root));
+    }
+    if let Some(format) = root.bare_format("/")? {
+        let image = open_group_image(root.clone(), "/", measured)?;
+        let mut summary = summarize(&image, &root.tag("/"))?;
+        summary.version = format!("v{format}");
+        return Ok(Validation {
+            kind: Kind::Array,
+            version: summary.version,
+            series: 1,
+            levels: summary.levels,
+            extent: summary.extent,
+            spacing: summary.spacing,
+            orientation: summary.orientation,
+            calibration: summary.calibration,
+            frame_interval: summary.frame_interval,
+            channels: summary.channels,
+            frames: summary.frames,
+            images: 1,
+            labels: 0,
+            shapes: 0,
+            points: 0,
+            tables: 0,
+            consolidated,
+            systems: 0,
+            transforms: 0,
+            scene: None,
+            notices: Vec::new(),
+        });
     }
     let label_names = crate::zarr::archive_names(root)?;
     if !label_names.is_empty() {
@@ -677,6 +707,30 @@ mod tests {
         std::fs::write(&metadata_path, serde_json::to_vec(&document).unwrap()).unwrap();
         let error = validate(&path).unwrap_err().to_string();
         assert!(error.contains("consolidated metadata"), "{error}");
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn bare_v2_zarr_array_validates_and_reads() {
+        let path =
+            std::env::temp_dir().join(format!("grana-zarr-bare-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(
+            path.join(".zarray"),
+            br#"{"chunks":[2,2,2],"compressor":null,"dimension_separator":".","dtype":"|u1","fill_value":0,"filters":null,"order":"C","shape":[2,2,2],"zarr_format":2}"#,
+        )
+        .unwrap();
+        std::fs::write(path.join("0.0.0"), [1u8, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+        let report = validate(&path).unwrap();
+        assert_eq!(report.kind(), Kind::Array);
+        assert_eq!(report.version(), "v2");
+        assert_eq!(report.extent(), [2, 2, 2]);
+        assert_eq!(report.channels(), 1);
+        assert_eq!(report.transforms(), 0);
+        let image = Image::open(&path).unwrap();
+        let data = image.read_region(0, 0, 0, 0..2, 0..2, 0..2).unwrap();
+        assert_eq!(data, VoxelData::U8(vec![1, 2, 3, 4, 5, 6, 7, 8]));
         let _ = std::fs::remove_dir_all(&path);
     }
 

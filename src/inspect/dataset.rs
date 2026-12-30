@@ -37,6 +37,7 @@ pub(super) fn summary(
     selection: &Selection,
     spacing: Option<Spacing>,
     time_pages: bool,
+    stats: bool,
 ) -> Result<String, String> {
     let source = source(input, series, group, selection, spacing, time_pages);
     let inventory = grana_image::spatial_inventory(&source).map_err(|error| error.to_string())?;
@@ -73,6 +74,12 @@ pub(super) fn summary(
         ));
     }
     image_summary(&mut output, &image);
+    if stats {
+        let summaries = image
+            .exact_statistics()
+            .map_err(|error| error.to_string())?;
+        append_statistics(&mut output, &summaries);
+    }
     if let Some(scene) = image.scene_info() {
         crate::scene::append(&mut output, "  ", &scene);
     }
@@ -153,4 +160,35 @@ pub(super) fn image_summary(output: &mut String, image: &Image) {
 
 fn number(value: f32) -> String {
     value.to_string()
+}
+
+fn append_statistics(output: &mut String, summaries: &[grana_core::DistributionSummary]) {
+    if summaries.is_empty() {
+        return;
+    }
+    output.push_str("  statistics\n");
+    let mut table = Table::new(&[
+        "#", "count", "mean", "std", "min", "p01", "p50", "p99", "max",
+    ]);
+    for (index, summary) in summaries.iter().enumerate() {
+        table.push(vec![
+            index.to_string(),
+            summary.count().to_string(),
+            statistic(summary.mean()),
+            statistic(summary.std()),
+            statistic(summary.min()),
+            statistic(summary.p01()),
+            statistic(summary.p50()),
+            statistic(summary.p99()),
+            statistic(summary.max()),
+        ]);
+    }
+    output.push_str(&table.render_indented("    "));
+}
+
+fn statistic(value: f64) -> String {
+    match value == 0.0 {
+        true => "0".to_string(),
+        false => value.to_string(),
+    }
 }

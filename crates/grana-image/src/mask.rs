@@ -140,6 +140,9 @@ pub struct MaskSource {
 impl MaskSource {
     pub fn open(path: &Path, label: Option<&str>, extent: Option<[u32; 3]>) -> Result<Self, Error> {
         if path.is_dir() {
+            if is_zarr_array(path)? {
+                return image(path, extent);
+            }
             if ["zarr.json", ".zgroup"]
                 .iter()
                 .any(|name| path.join(name).is_file())
@@ -389,6 +392,22 @@ fn store(path: &Path, label: Option<&str>, extent: Option<[u32; 3]>) -> Result<M
         frames,
         extent,
     })
+}
+
+fn is_zarr_array(path: &Path) -> Result<bool, Error> {
+    if !path.join(".zarray").is_file() && !path.join("zarr.json").is_file() {
+        return Ok(false);
+    }
+    let root = grana_format::zarr::Root::local(path).map_err(|error| Error::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    root.array_format()
+        .map(|format| format.is_some())
+        .map_err(|error| Error::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })
 }
 
 fn image(path: &Path, _extent: Option<[u32; 3]>) -> Result<MaskSource, Error> {

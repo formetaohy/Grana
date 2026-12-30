@@ -12,6 +12,7 @@ mod region;
 mod series;
 mod slice;
 mod source;
+mod stats;
 pub mod synth;
 
 pub use error::Error;

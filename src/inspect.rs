@@ -27,6 +27,7 @@ pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
         &selection,
         spacing,
         time_pages,
+        arguments.stats,
     )
     .map_err(|detail| Error::hinted(detail, INSPECT_HINT).coded(Code::Input))
 }
@@ -38,34 +39,53 @@ fn describe(
     selection: &grana_image::Selection,
     spacing: Option<grana_core::Spacing>,
     time_pages: bool,
+    stats: bool,
 ) -> Result<String, String> {
     let path = Path::new(input);
     if grana_project::is_project(path) {
         if spacing.is_some() {
             return Err("--spacing applies to a dataset, not a project".to_string());
         }
+        if stats {
+            return Err("--stats applies to a dataset, not a project".to_string());
+        }
         return project::summary(path);
     }
     if path.is_file() {
         match path.file_name().and_then(|name| name.to_str()) {
             Some("run.toml") => {
+                if stats {
+                    return Err("--stats applies to a dataset, not a batch".to_string());
+                }
                 return results::batch(path.parent().unwrap_or_else(|| Path::new(".")));
             }
             Some("result.toml") => {
+                if stats {
+                    return Err("--stats applies to a dataset, not a result".to_string());
+                }
                 return results::result(path.parent().unwrap_or_else(|| Path::new(".")));
             }
             _ => {}
         }
     }
     if path.is_dir() && path.join("run.toml").is_file() {
+        if stats {
+            return Err("--stats applies to a dataset, not a batch".to_string());
+        }
         return results::batch(path);
     }
     if path.is_dir() && path.join("result.toml").is_file() {
+        if stats {
+            return Err("--stats applies to a dataset, not a result".to_string());
+        }
         return results::result(path);
     }
     if let Some(project) = grana_project::package_project(path) {
         if spacing.is_some() {
             return Err("--spacing applies to a dataset, not a project".to_string());
+        }
+        if stats {
+            return Err("--stats applies to a dataset, not a project".to_string());
         }
         return project::summary(&project);
     }
@@ -78,11 +98,17 @@ fn describe(
         if spacing.is_some() {
             return Err("--spacing applies to a dataset, not a csv table".to_string());
         }
+        if stats {
+            return Err("--stats applies to a dataset, not a csv table".to_string());
+        }
         return csv_summary(path);
     }
     if series.is_none() && group.is_none() && selection.is_empty() {
         let source = dataset::source(input, 0, None, selection, spacing, time_pages);
         if let Some(plate) = grana_image::plate(&source).map_err(|error| error.to_string())? {
+            if stats {
+                return Err("--stats applies to a dataset, not a plate".to_string());
+            }
             return plate::summary(&plate);
         }
     }
@@ -93,6 +119,7 @@ fn describe(
         selection,
         spacing,
         time_pages,
+        stats,
     )
 }
 

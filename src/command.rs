@@ -241,6 +241,8 @@ pub(crate) struct InspectArgs {
     pub series: Option<usize>,
     #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
     pub spacing: Option<String>,
+    #[arg(long, help = "Compute exact intensity statistics over all voxels")]
+    pub stats: bool,
     #[command(flatten)]
     pub selection: SelectionArgs,
 }
