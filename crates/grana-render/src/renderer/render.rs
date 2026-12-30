@@ -817,6 +817,7 @@ impl Renderer {
             region: view.region,
             exposure: frame.exposure,
             transparent: *transparent,
+            direct: frame.scene.direct_color(),
         });
     }
 }

@@ -206,17 +206,27 @@ impl Image {
             let index = view.source as usize;
             let pixel = selected.pixels[index];
             let format = pixel.format();
+            let color = matches!(
+                pixel,
+                PixelType::Bgr24 | PixelType::Bgr48 | PixelType::Bgr96Float | PixelType::Bgra32
+            );
             let display = metadata.display.get(index);
-            let embedded = display.and_then(|display| window(display.low, display.high, format));
-            let sampled = probe(
-                &document.store,
-                path,
-                identity,
-                base,
-                format,
-                view,
-                selected.frames,
-            )?;
+            let embedded = (!color)
+                .then(|| display.and_then(|display| window(display.low, display.high, format)))
+                .flatten();
+            let sampled = (!color)
+                .then(|| {
+                    probe(
+                        &document.store,
+                        path,
+                        identity,
+                        base,
+                        format,
+                        view,
+                        selected.frames,
+                    )
+                })
+                .transpose()?;
             let source = metadata.channels.get(index);
             let base_name = display
                 .and_then(|display| display.name.clone())
@@ -241,19 +251,33 @@ impl Image {
                     channel.acquisition_mode.as_deref(),
                 ])
             });
-            let info = match embedded {
-                Some(embedded) => {
-                    let noise = sampled.noise_at(embedded.span());
-                    ChannelInfo::new(
-                        name,
-                        tint,
-                        Statistics::declared(embedded, VoxelSemantics::Scalar).with_noise(noise),
-                        format,
-                    )
-                    .with_window(embedded)
-                    .with_measured(sampled)
+            let info = if color {
+                let range = Intensity::new(0.0, format.display_maximum());
+                ChannelInfo::new(
+                    name,
+                    tint,
+                    Statistics::declared(range, VoxelSemantics::Scalar),
+                    format,
+                )
+                .with_window(range)
+                .with_color()
+            } else {
+                let sampled = sampled.expect("a scalar channel was probed");
+                match embedded {
+                    Some(embedded) => {
+                        let noise = sampled.noise_at(embedded.span());
+                        ChannelInfo::new(
+                            name,
+                            tint,
+                            Statistics::declared(embedded, VoxelSemantics::Scalar)
+                                .with_noise(noise),
+                            format,
+                        )
+                        .with_window(embedded)
+                        .with_measured(sampled)
+                    }
+                    None => ChannelInfo::measured(name, tint, sampled, format),
                 }
-                None => ChannelInfo::measured(name, tint, sampled, format),
             };
             channels.push(info.with_illumination(illumination));
         }

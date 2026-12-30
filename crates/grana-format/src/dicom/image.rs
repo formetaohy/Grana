@@ -107,12 +107,23 @@ fn channel_info(header: &Header, channel: usize, measured: grana_core::Measured)
     }
 }
 
+fn declared_channel_info(header: &Header, channel: usize) -> ChannelInfo {
+    let range = Intensity::new(0.0, header.format.display_maximum());
+    let info = ChannelInfo::declared(
+        header.channel_names[channel].clone(),
+        header.tint(channel),
+        range,
+        header.format,
+    );
+    if header.samples > 1 {
+        info.with_color().with_window(range)
+    } else {
+        info
+    }
+}
+
 fn associated(header: &Header) -> bool {
-    header.image_type.iter().any(|kind| {
-        kind.eq_ignore_ascii_case("LABEL")
-            || kind.eq_ignore_ascii_case("OVERVIEW")
-            || kind.eq_ignore_ascii_case("THUMBNAIL")
-    })
+    crate::dicom::metadata::associated_type(&header.image_type)
 }
 
 pub fn is_dicom(path: &Path) -> bool {
@@ -336,43 +347,65 @@ fn load_file(path: &Path) -> Result<(Arc<Source>, Arc<Header>), Error> {
     Ok((source, Arc::new(header)))
 }
 
-fn directory_groups(path: &Path) -> Result<Vec<Vec<MemberFile>>, Error> {
-    let files = match dicomdir_path(path) {
-        Some(_) => dicomdir_files(path)?,
-        None => {
-            let entries = std::fs::read_dir(path).map_err(|error| {
-                Error::open(
-                    Format::Dicom,
-                    path,
-                    format!("the directory cannot be read: {error}"),
-                )
-            })?;
-            let mut files = Vec::new();
-            for entry in entries {
-                let entry = entry.map_err(|error| {
-                    Error::open(
-                        Format::Dicom,
-                        path,
-                        format!("the directory cannot be read: {error}"),
-                    )
-                })?;
-                let candidate = entry.path();
-                if entry.file_type().is_ok_and(|kind| kind.is_file()) && extension_dicom(&candidate)
-                {
-                    files.push(candidate);
-                }
-            }
-            files.sort();
-            if files.is_empty() {
-                return Err(Error::unsupported(
-                    Format::Dicom,
-                    path,
-                    "the folder holds no DICOM file",
-                ));
-            }
-            files
+fn scan_dicom_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), Error> {
+    let entries = std::fs::read_dir(directory).map_err(|error| {
+        Error::open(
+            Format::Dicom,
+            directory,
+            format!("the directory cannot be read: {error}"),
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            Error::open(
+                Format::Dicom,
+                directory,
+                format!("the directory cannot be read: {error}"),
+            )
+        })?;
+        let candidate = entry.path();
+        let kind = entry.file_type().map_err(|error| {
+            Error::open(
+                Format::Dicom,
+                &candidate,
+                format!("the entry type cannot be read: {error}"),
+            )
+        })?;
+        if kind.is_dir() {
+            scan_dicom_files(&candidate, files)?;
+        } else if kind.is_file()
+            && !candidate
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("DICOMDIR"))
+            && (extension_dicom(&candidate) || is_dicom(&candidate))
+        {
+            files.push(candidate);
         }
+    }
+    Ok(())
+}
+
+fn directory_groups(path: &Path) -> Result<Vec<Vec<MemberFile>>, Error> {
+    let mut files = match dicomdir_path(path) {
+        Some(_) => dicomdir_files(path)?,
+        None => Vec::new(),
     };
+    let mut scanned = Vec::new();
+    scan_dicom_files(path, &mut scanned)?;
+    scanned.sort();
+    for file in scanned {
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
+    if files.is_empty() {
+        return Err(Error::unsupported(
+            Format::Dicom,
+            path,
+            "the folder holds no DICOM file",
+        ));
+    }
     let mut groups: Vec<(Option<String>, Vec<MemberFile>)> = Vec::new();
     for file in files {
         let (source, header) = load_file(&file)?;
@@ -1142,8 +1175,18 @@ impl Image {
     ) -> Result<Self, Error> {
         let extent = levels[0].extent;
         let frames = Arc::new(Pages::new(256 << 20, |frame: &Vec<u8>| frame.len() as u64));
+        let defer_color = header.samples > 1
+            && u64::from(extent.x()) * u64::from(extent.y()) > (32 << 20)
+            && !matches!(
+                header.format,
+                grana_core::VoxelFormat::F32 | grana_core::VoxelFormat::F64
+            );
         let mut channels = Vec::with_capacity(header.channels);
         for channel in 0..header.channels {
+            if defer_color {
+                channels.push(declared_channel_info(&header, channel));
+                continue;
+            }
             let mut census = Census::of(extent, 1);
             let reader = SlideReader {
                 location: &location,

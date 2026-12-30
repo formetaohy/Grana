@@ -114,6 +114,19 @@ pub struct Scene {
 }
 
 impl Scene {
+    pub fn direct_color(&self) -> bool {
+        let mut visible = false;
+        for channel in &self.channels {
+            if channel.enabled && channel.opacity > 0.0 {
+                visible = true;
+                if channel.projection() != grana_core::Projection::Additive {
+                    return false;
+                }
+            }
+        }
+        visible
+    }
+
     pub fn new(dataset: Dataset) -> Self {
         let channels = dataset
             .channels()

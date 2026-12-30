@@ -26,6 +26,7 @@ pub(super) struct Present<'a> {
     pub(super) region: [u32; 4],
     pub(super) exposure: f32,
     pub(super) transparent: bool,
+    pub(super) direct: bool,
 }
 
 pub(super) fn accumulate(stage: Accumulate<'_>) {
@@ -62,6 +63,7 @@ pub(super) fn present(stage: Present<'_>) {
         region,
         exposure,
         transparent,
+        direct,
     } = stage;
     let current = target
         .camera
@@ -74,6 +76,7 @@ pub(super) fn present(stage: Present<'_>) {
         exposure,
         transparent,
         coverage(region, target.size),
+        direct,
     );
     pass.present(encoder, surface, &target.present_group, region);
 }

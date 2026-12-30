@@ -54,11 +54,14 @@ pub fn scene_count(path: &Path) -> Result<usize, Error> {
 }
 
 pub fn is_supported(path: &Path) -> bool {
-    !plain_tiff(path) && open::registry().detect(path).is_ok()
+    if plain_tiff(path) && !crate::tiff::family::is_slide_tiff(path) {
+        return false;
+    }
+    open::registry().detect(path).is_ok()
 }
 
 pub fn has_extension(path: &Path) -> bool {
-    if plain_tiff(path) {
+    if plain_tiff(path) && !crate::tiff::family::is_slide_tiff(path) {
         return false;
     }
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {

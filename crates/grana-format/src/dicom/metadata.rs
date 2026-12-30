@@ -89,6 +89,16 @@ pub(crate) struct Header {
     pub(crate) orientations: [Option<Orientation>; 3],
 }
 
+pub(crate) fn associated_type(image_type: &[String]) -> bool {
+    image_type.iter().any(|kind| {
+        kind.eq_ignore_ascii_case("LABEL")
+            || kind.eq_ignore_ascii_case("OVERVIEW")
+            || kind.eq_ignore_ascii_case("THUMBNAIL")
+            || kind.eq_ignore_ascii_case("LOCALIZER")
+            || kind.eq_ignore_ascii_case("REGIONLOCALIZER")
+    })
+}
+
 pub(crate) fn parse(
     source: &Source,
     elements: &[Element],
@@ -286,7 +296,11 @@ pub(crate) fn parse(
     let image_type = find(elements, 0x0008, 0x0008)
         .map(texts)
         .unwrap_or_default();
-    let matrix = slide_matrix(source, elements, big_endian, columns, rows, frames)?;
+    let matrix = if associated_type(&image_type) {
+        None
+    } else {
+        slide_matrix(source, elements, big_endian, columns, rows, frames)?
+    };
     if matrix.is_some() {
         times = 1;
         depths = 1;

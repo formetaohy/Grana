@@ -59,6 +59,12 @@ pub struct PageLayout {
     /// Byte every sample of a sparse (never written) chunk takes: 0, or 255 where the writer
     /// renders unscanned tiles white (Philips TIFF).
     pub sparse_fill: u8,
+    /// Full stored width and height of the page before overlapping tiles are cropped.
+    pub stored_width: u32,
+    pub stored_height: u32,
+    /// Visible tile advance (Trestle overlapping tiles); 0 uses the tile size.
+    pub step_width: u32,
+    pub step_height: u32,
 }
 
 /// How stored samples become the samples we return (`docs/formats/tiff.md` § Sample formats).
@@ -314,6 +320,10 @@ impl PageLayout {
                 ifd,
             ),
             sparse_fill: 0,
+            stored_width: width,
+            stored_height: height,
+            step_width: 0,
+            step_height: 0,
         })
     }
 
@@ -376,10 +386,27 @@ impl PageLayout {
     }
 
     pub fn chunks_across(&self) -> u32 {
-        self.width.div_ceil(self.chunk_width.max(1))
+        self.stored_width.div_ceil(self.chunk_width.max(1))
     }
     pub fn chunks_down(&self) -> u32 {
-        self.height.div_ceil(self.chunk_height.max(1))
+        self.stored_height.div_ceil(self.chunk_height.max(1))
+    }
+    pub fn step_x(&self) -> u32 {
+        if self.step_width == 0 {
+            self.chunk_width.max(1)
+        } else {
+            self.step_width
+        }
+    }
+    pub fn step_y(&self) -> u32 {
+        if self.step_height == 0 {
+            self.chunk_height.max(1)
+        } else {
+            self.step_height
+        }
+    }
+    pub fn overlaps(&self) -> bool {
+        self.step_x() != self.chunk_width.max(1) || self.step_y() != self.chunk_height.max(1)
     }
     /// Chunks per sample plane.
     pub fn chunks_per_plane(&self) -> u64 {
@@ -555,6 +582,15 @@ pub fn read_page(
         let t = crate::tiff::family::ndpi::tiled_layout(src, layout, starts)?;
         return read_page(src, &t, select);
     }
+    if layout.overlaps() {
+        return read_region(
+            src,
+            layout,
+            select,
+            Region::new(0, 0, layout.width, layout.height),
+            None,
+        );
+    }
     let out_spp = match select {
         SampleSelect::All => spp,
         SampleSelect::One(_) => 1,
@@ -685,6 +721,7 @@ struct Piece {
     by: usize,
     bw: usize,
     bh: usize,
+    stride: usize,
     data: Arc<Vec<u8>>,
 }
 
@@ -748,10 +785,13 @@ pub fn read_region(
         ry1: region.bottom() as usize,
         out_row: region.width as usize * out_spp * bps,
     };
-    let (h, cw, chunk_spp) = (g.h, g.cw, g.chunk_spp);
+    let (cw, chunk_spp) = (g.cw, g.chunk_spp);
     let ch = layout.chunk_height.max(1) as usize;
+    let (step_x, step_y) = (layout.step_x() as usize, layout.step_y() as usize);
     let per_plane = layout.chunks_per_plane();
-    let across = u64::from(layout.chunks_across());
+    let across_u32 = layout.chunks_across();
+    let down_u32 = layout.chunks_down();
+    let across = u64::from(across_u32);
     let sample_planes: Vec<usize> = if layout.planar == 2 {
         match select {
             SampleSelect::All => (0..spp).collect(),
@@ -766,17 +806,42 @@ pub fn read_region(
         && layout.coding()?.1 == SampleCoding::Native;
     let mut pieces: Vec<Piece> = Vec::new();
     let mut pending: Vec<Pending> = Vec::new();
+    let across_count = across_u32 as usize;
+    let down_count = down_u32 as usize;
     for &sp in &sample_planes {
-        for cy in ry0 / ch..=(ry1 - 1) / ch {
-            for cx in rx0 / cw..=(rx1 - 1) / cw {
+        let first_row = (ry0 / step_y).min(down_count.saturating_sub(1));
+        let last_row = ((ry1 - 1) / step_y).min(down_count.saturating_sub(1));
+        let first_col = (rx0 / step_x).min(across_count.saturating_sub(1));
+        let last_col = ((rx1 - 1) / step_x).min(across_count.saturating_sub(1));
+        for cy in first_row..=last_row {
+            for cx in first_col..=last_col {
                 let i = cy as u64 * across + cx as u64;
                 let idx = if layout.planar == 2 {
                     sp as u64 * per_plane + i
                 } else {
                     i
                 };
-                let (x0, y0) = (cx * cw, cy * ch);
-                let rows = if layout.tiled { ch } else { ch.min(h - y0) };
+                let (x0, y0) = (cx * step_x, cy * step_y);
+                let cell_end_x = if cx + 1 == across_count {
+                    g.w
+                } else {
+                    (cx + 1) * step_x
+                };
+                let cell_end_y = if cy + 1 == down_count {
+                    g.h
+                } else {
+                    (cy + 1) * step_y
+                };
+                let bw = cell_end_x.saturating_sub(x0);
+                let bh = cell_end_y.saturating_sub(y0);
+                if bw == 0 || bh == 0 {
+                    continue;
+                }
+                let rows = if layout.tiled {
+                    ch
+                } else {
+                    ch.min(layout.stored_height as usize - y0)
+                };
                 let ui = usize::try_from(idx).unwrap_or(usize::MAX);
                 let (Some(&off), Some(&count)) =
                     (layout.offsets.get(ui), layout.byte_counts.get(ui))
@@ -787,8 +852,9 @@ pub fn read_region(
                     sp,
                     bx: x0,
                     by: y0,
-                    bw: cw,
-                    bh: rows,
+                    bw,
+                    bh,
+                    stride: cw,
                     data: Arc::new(Vec::new()),
                 };
                 if raw_rows {
@@ -906,12 +972,12 @@ fn read_raw_rows(
     off: u64,
     count: u64,
 ) -> Result<Piece> {
-    let (cw, rows, chunk_spp, bps) = (g.cw, chunk.bh, g.chunk_spp, g.bps);
+    let (chunk_spp, bps) = (g.chunk_spp, g.bps);
     let (x0, y0) = (chunk.bx, chunk.by);
-    let (ox0, ox1) = (x0.max(g.rx0), (x0 + cw).min(g.rx1).min(g.w));
-    let (oy0, oy1) = (y0.max(g.ry0), (y0 + rows).min(g.ry1).min(g.h));
+    let (ox0, ox1) = (x0.max(g.rx0), (x0 + chunk.bw).min(g.rx1).min(g.w));
+    let (oy0, oy1) = (y0.max(g.ry0), (y0 + chunk.bh).min(g.ry1).min(g.h));
     let bw = ox1 - ox0;
-    let row_bytes = cw * chunk_spp * bps;
+    let row_bytes = chunk.stride * chunk_spp * bps;
     let seg = bw * chunk_spp * bps;
     let mut data = vec![0u8; seg * (oy1 - oy0)];
     if off != 0 && count != 0 {
@@ -922,7 +988,8 @@ fn read_raw_rows(
                     FORMAT_ID,
                     off,
                     format!(
-                        "uncompressed chunk {idx} holds {count} bytes, fewer than its {cw}x{rows} geometry"
+                        "uncompressed chunk {idx} holds {count} bytes, fewer than its {}x{} geometry",
+                        chunk.stride, chunk.bh
                     ),
                 ));
             }
@@ -941,6 +1008,7 @@ fn read_raw_rows(
         by: oy0,
         bw,
         bh: oy1 - oy0,
+        stride: bw,
         data: Arc::new(data),
     })
 }
@@ -958,7 +1026,7 @@ fn paste_pieces(
     let (rx0, ry0, rx1, ry1) = (g.rx0, g.ry0, g.rx1, g.ry1);
     let out_row = g.out_row;
     for p in pieces {
-        let row = p.bw * chunk_spp * bps;
+        let row = p.stride * chunk_spp * bps;
         let (ox0, ox1) = (p.bx.max(rx0), (p.bx + p.bw).min(rx1).min(g.w));
         let (oy0, oy1) = (p.by.max(ry0), (p.by + p.bh).min(ry1).min(g.h));
         if ox1 <= ox0 || oy1 <= oy0 {
@@ -1117,7 +1185,7 @@ pub(crate) fn verify_page(src: &mut ByteSource, layout: &PageLayout) -> Result<(
     } else {
         vec![0]
     };
-    let h = layout.height as usize;
+    let h = layout.stored_height as usize;
     for sp in planes {
         for i in 0..per_plane {
             let idx = if layout.planar == 2 {

@@ -106,7 +106,8 @@ impl TransferFunction {
             (0..=steps)
                 .map(|index| {
                     let position = index as f32 / steps as f32;
-                    let color = [0, 1, 2].map(|axis| linear_to_srgb(linear[axis] * position));
+                    let decoded = srgb_component_to_linear(position);
+                    let color = [0, 1, 2].map(|axis| linear_to_srgb(linear[axis] * decoded));
                     Stop::new(position, color, 0.0)
                 })
                 .collect(),

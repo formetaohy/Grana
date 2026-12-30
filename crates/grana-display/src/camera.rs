@@ -150,9 +150,10 @@ impl Camera {
             half_width > 0.0 && half_height > 0.0,
             "a slice view fits a positive plane"
         );
+        let tan_vertical = (self.fov_y * 0.5).tan();
         let reach = half_height.max(half_width / aspect);
         self.pivot = center;
-        self.distance = (reach / (self.fov_y * 0.5).tan() * 1.06).max(1.0e-4);
+        self.distance = (reach / tan_vertical).max(1.0e-4);
     }
 
     pub fn place_slice(&mut self, center: Vec3) {

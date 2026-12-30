@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use crate::app::recipe::RenderParams;
 use crate::app::workspace::{Command, Workspace};
+use glam::Vec3;
 use grana_base::fault::Fault;
 use grana_core::{Convention, Projection, Spacing};
 use grana_display::{Camera, OutputSize};
@@ -445,6 +446,17 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
             camera.restore(view.camera);
             timeline = view.timeline.clone();
         }
+        let pyramid = workspace
+            .scene()
+            .expect("the opened workspace holds a scene")
+            .dataset
+            .pyramid();
+        let single_plane = pyramid.level(0).extent().z() == 1;
+        let default_slice = saved_view.is_none() && single_plane && params.slice.is_none();
+        let plane_aspect = default_slice.then(|| {
+            let frame = pyramid.slice_frame(2, convention);
+            frame.half_width() / frame.half_height()
+        });
         let width = request
             .width
             .or(params.width)
@@ -461,24 +473,47 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
                         height: OutputSize::MIN,
                     });
                 }
-                let height = ((u64::from(width) * u64::from(OutputSize::ASPECT[1])
-                    / u64::from(OutputSize::ASPECT[0])) as u32)
-                    .clamp(OutputSize::MIN, OutputSize::MAX);
+                let height = match plane_aspect {
+                    Some(aspect) => (f64::from(width) / f64::from(aspect)).round() as u32,
+                    None => width * OutputSize::ASPECT[1] / OutputSize::ASPECT[0],
+                };
+                let height = height.clamp(OutputSize::MIN, OutputSize::MAX);
                 OutputSize::of(width, height)
             }
         };
         let size = if even { size.even() } else { size };
         if saved_view.is_none() {
-            camera
-                .fit(
-                    workspace
-                        .scene()
-                        .expect("the opened workspace holds a scene")
-                        .dataset
-                        .world_size(),
+            if default_slice {
+                let frame = pyramid.slice_frame(2, convention);
+                let level = pyramid.level(0);
+                camera.set_slice(grana_display::Slice::new(
+                    2,
+                    frame.right(),
+                    frame.up(),
+                    frame.step(),
+                ));
+                camera.fit_slice(
+                    Vec3::from(level.slice_center(2, 0)),
+                    frame.half_width(),
+                    frame.half_height(),
                     aspect(size.to_array()),
-                )
-                .map_err(Fault::external)?;
+                );
+            } else if params
+                .slice
+                .as_ref()
+                .is_none_or(|slice| slice.clear == Some(true))
+            {
+                camera
+                    .fit(
+                        workspace
+                            .scene()
+                            .expect("the opened workspace holds a scene")
+                            .dataset
+                            .world_size(),
+                        aspect(size.to_array()),
+                    )
+                    .map_err(Fault::external)?;
+            }
         }
         params
             .apply_camera(&workspace, &mut camera, aspect(size.to_array()))

@@ -371,6 +371,7 @@ pub struct Renderer {
 
     atlas_sampler: Sampler,
     times: HashMap<SlotId, u32>,
+    direct: bool,
     budget: u64,
     residency_target: u64,
     total: u64,
@@ -471,6 +472,7 @@ impl Renderer {
             dummy_ao,
             atlas_sampler,
             times: HashMap::new(),
+            direct: false,
             budget: 0,
             residency_target: 0,
             total: budget::DEFAULT_BUDGET,
@@ -1189,6 +1191,7 @@ impl Renderer {
             return Err("a frame renders the full target surface".to_string());
         }
         self.current = frame.slot;
+        self.direct = frame.scene.direct_color();
         self.declared.insert(frame.slot);
         let size = frame.size;
         let mut worst_march = None;
@@ -1457,8 +1460,13 @@ impl Renderer {
             label: Some("grana.picture"),
         });
         self.transfer.encode(&mut encoder);
-        self.present
-            .write_wide(&mut self.transfer, &mut encoder, exposure, transparent);
+        self.present.write_wide(
+            &mut self.transfer,
+            &mut encoder,
+            exposure,
+            transparent,
+            self.direct,
+        );
         self.present.quantize(
             &mut encoder,
             picture,

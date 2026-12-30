@@ -380,6 +380,21 @@ pub struct SceneFrame<'a> {
 }
 
 impl<'a> SceneFrame<'a> {
+    pub(crate) fn direct_color(&self) -> bool {
+        let mut visible = false;
+        for row in self.channels {
+            if row.visible && row.opacity > 0.0 {
+                visible = true;
+                if row.projection != grana_core::Projection::Additive {
+                    return false;
+                }
+            }
+        }
+        visible
+    }
+}
+
+impl<'a> SceneFrame<'a> {
     pub fn new(
         versions: Versions,
         channels: &'a [ChannelRow],

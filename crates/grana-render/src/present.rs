@@ -25,6 +25,7 @@ const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 struct Uniforms {
     flags: [f32; 4],
     source: [f32; 4],
+    options: [f32; 4],
 }
 
 #[derive(Clone, Copy)]
@@ -156,6 +157,7 @@ impl Present {
         exposure: f32,
         transparent: bool,
         source: [f32; 4],
+        direct: bool,
     ) {
         let tone = Tone {
             encode: self.encode,
@@ -165,7 +167,7 @@ impl Present {
             encoder,
             &self.uniforms,
             0,
-            bytemuck::bytes_of(&screen(tone, exposure, transparent, source)),
+            bytemuck::bytes_of(&screen(tone, exposure, transparent, source, direct)),
         );
     }
 
@@ -175,6 +177,7 @@ impl Present {
         encoder: &mut CommandEncoder,
         exposure: f32,
         transparent: bool,
+        direct: bool,
     ) {
         let tone = Tone {
             encode: true,
@@ -184,7 +187,7 @@ impl Present {
             encoder,
             &self.uniforms,
             0,
-            bytemuck::bytes_of(&screen(tone, exposure, transparent, WHOLE)),
+            bytemuck::bytes_of(&screen(tone, exposure, transparent, WHOLE, direct)),
         );
     }
 
@@ -228,7 +231,13 @@ impl Present {
     }
 }
 
-fn screen(tone: Tone, exposure: f32, transparent: bool, source: [f32; 4]) -> Uniforms {
+fn screen(
+    tone: Tone,
+    exposure: f32,
+    transparent: bool,
+    source: [f32; 4],
+    direct: bool,
+) -> Uniforms {
     assert!(
         exposure.is_finite() && exposure > 0.0,
         "an exposure scales radiance by a positive factor"
@@ -241,6 +250,7 @@ fn screen(tone: Tone, exposure: f32, transparent: bool, source: [f32; 4]) -> Uni
             if tone.grained { 1.0 } else { 0.0 },
         ],
         source,
+        options: [if direct { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
     }
 }
 

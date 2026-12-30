@@ -1,6 +1,7 @@
 struct ScreenUniforms {
     flags: vec4<f32>,
     source: vec4<f32>,
+    options: vec4<f32>,
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -33,14 +34,16 @@ fn fs_present(input: VertexOutput) -> @location(0) vec4<f32> {
     let resolved = textureSampleLevel(source, screen_sampler, uv, 0.0);
     let coverage = clamp(resolved.a, 0.0, 1.0);
     let straight = resolved.rgb / max(resolved.a, 1.0e-4);
+    let radiance = straight * screen.flags.y;
+    let mapped = select(aces(radiance), radiance, screen.options.x > 0.5);
     if (screen.flags.z > 0.5) {
-        let encoded = clamp(srgb_encode(aces(straight * screen.flags.y)), vec3<f32>(0.0), vec3<f32>(1.0));
+        let encoded = clamp(srgb_encode(mapped), vec3<f32>(0.0), vec3<f32>(1.0));
         let grained = select((blue_noise(vec2<i32>(pixel)) - 0.5) / 255.0, 0.0, coverage <= 0.0 || screen.flags.w < 0.5);
         let value = clamp(encoded + vec3<f32>(grained), vec3<f32>(0.0), vec3<f32>(1.0));
         return vec4<f32>(select(srgb_decode(value), value, screen.flags.x > 0.5), coverage);
     }
-    let mapped = aces(straight * screen.flags.y) * coverage;
-    let encoded = clamp(srgb_encode(mapped), vec3<f32>(0.0), vec3<f32>(1.0));
+    let premultiplied = mapped * coverage;
+    let encoded = clamp(srgb_encode(premultiplied), vec3<f32>(0.0), vec3<f32>(1.0));
     let grained = select((blue_noise(vec2<i32>(pixel)) - 0.5) / 255.0, 0.0, coverage <= 0.0 || screen.flags.w < 0.5);
     let value = clamp(encoded + vec3<f32>(grained), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(select(srgb_decode(value), value, screen.flags.x > 0.5), 1.0);

@@ -57,6 +57,8 @@
 //! tests and fuzz targets can reach them: they are hidden from this documentation and may change
 //! in any release.
 
+#[doc(hidden)]
+pub mod argos;
 pub mod assurance;
 #[doc(hidden)]
 pub mod bif;
@@ -93,6 +95,8 @@ pub mod philips;
 #[doc(hidden)]
 pub mod scn;
 pub mod tags;
+#[doc(hidden)]
+pub mod trestle;
 
 use std::io::Read;
 use std::path::Path;
@@ -180,6 +184,26 @@ fn looks_like_ome_xml(head: &[u8]) -> bool {
     let s = String::from_utf8_lossy(&head[..head.len().min(4096)]);
     let s = s.trim_start_matches('\u{feff}').trim_start();
     s.starts_with('<') && (s.contains("<OME ") || s.contains("<OME>") || s.contains(":OME "))
+}
+
+pub fn is_slide_tiff(path: &Path) -> bool {
+    let Ok((tiff, _)) = container::TiffFile::open(path) else {
+        return false;
+    };
+    let Some(page) = tiff.ifds.first() else {
+        return false;
+    };
+    let software = page.text(tags::SOFTWARE).unwrap_or_default();
+    let make = page.text(tags::MAKE).unwrap_or_default();
+    let desc = page.text(tags::IMAGE_DESCRIPTION).unwrap_or_default();
+    software.starts_with("MedScan")
+        || software.starts_with("Philips")
+        || make.starts_with("Huron")
+        || software.starts_with("MACROscan")
+        || desc.starts_with("Aperio")
+        || page
+            .text(65000)
+            .is_some_and(|xml| xml.contains("Argos.Scan.Metadata"))
 }
 
 impl FormatReader for TiffReader {

@@ -576,14 +576,7 @@ fn position(context: &Context<'_>, start: i32, low: i32, scale: u32) -> Result<u
             "a resolution level lies before the base bounding box",
         ));
     }
-    if offset % i64::from(scale) != 0 {
-        return Err(crate::error::Error::metadata(
-            crate::error::Format::Czi,
-            context.path,
-            "a resolution level tile is not aligned to the level grid",
-        ));
-    }
-    u32::try_from(offset / i64::from(scale)).map_err(|_| {
+    u32::try_from(offset.div_euclid(i64::from(scale))).map_err(|_| {
         crate::error::Error::metadata(
             crate::error::Format::Czi,
             context.path,

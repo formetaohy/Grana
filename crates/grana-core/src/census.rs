@@ -9,7 +9,7 @@ use crate::{Extent, Histogram, Intensity, Measured, NoData, Statistics, VoxelDat
 
 const VOXEL_BUDGET: u64 = 4 << 20;
 
-const THIN_VOXEL_BUDGET: u64 = 64 << 20;
+const THIN_VOXEL_BUDGET: u64 = 8 << 20;
 
 const BLOCK_SIDE: u32 = 32;
 
@@ -385,13 +385,13 @@ mod tests {
     }
 
     #[test]
-    fn a_large_thin_plane_is_sampled_whole_until_the_thin_budget() {
+    fn a_large_thin_plane_is_sampled_beyond_the_thin_budget() {
         let extent = Extent::new(4096, 4096, 1);
         let census = Census::of(extent, 4);
         let blocks: usize = census.bands.iter().map(|band| band.blocks.len()).sum();
         let expected =
             extent.x().div_ceil(BLOCK_SIDE) as usize * extent.y().div_ceil(BLOCK_SIDE) as usize;
-        assert_eq!(blocks, expected);
+        assert!(blocks < expected);
     }
 
     #[test]

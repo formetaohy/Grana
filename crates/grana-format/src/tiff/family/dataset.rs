@@ -47,6 +47,12 @@ pub enum Flavor {
     VentanaBif,
     /// Philips TIFF whole-slide exports.
     PhilipsTiff,
+    /// Trestle MedScan whole-slide TIFFs with overlapping tiles.
+    Trestle,
+    /// Argos AVS whole-slide TIFFs.
+    Argos,
+    /// Huron Digital Pathology whole-slide TIFFs.
+    Huron,
     MetamorphStk,
     MetaSeries,
     MetamorphNd,
@@ -78,6 +84,9 @@ impl Flavor {
             Flavor::LeicaScn => "leica-scn",
             Flavor::VentanaBif => "ventana-bif",
             Flavor::PhilipsTiff => "philips-tiff",
+            Flavor::Trestle => "trestle-tiff",
+            Flavor::Argos => "argos-avs",
+            Flavor::Huron => "huron-tiff",
             Flavor::MetamorphStk => "metamorph-stk",
             Flavor::MetaSeries => "metaseries",
             Flavor::MetamorphNd => "metamorph-nd",
@@ -180,6 +189,10 @@ pub struct TiffDataset {
     pub(crate) md_gel: Option<crate::tiff::family::mdgel::MdGel>,
     /// Settings of a gel or blot imager or an Incucyte export, for the experiment.
     pub(crate) imager: Option<crate::tiff::family::imagers::ImagerSettings>,
+    /// Trestle TIFF overlap and background metadata.
+    pub(crate) trestle: Option<crate::tiff::family::trestle::Trestle>,
+    /// Argos AVS metadata.
+    pub(crate) argos: Option<crate::tiff::family::argos::Argos>,
 }
 
 const NUMERIC_KEY_LIMIT: usize = 64;
@@ -308,6 +321,8 @@ impl TiffDataset {
             chunks: ChunkCache::new(REGION_CHUNK_CACHE_BYTES),
             md_gel: None,
             imager: None,
+            trestle: None,
+            argos: None,
         })
     }
 
@@ -426,6 +441,29 @@ impl TiffDataset {
         {
             self.flavor = Flavor::PhilipsTiff;
             return self.build_philips(&ph);
+        }
+        if let Some(argos) = page0
+            .text(65000)
+            .and_then(crate::tiff::family::argos::parse)
+        {
+            self.flavor = Flavor::Argos;
+            self.argos = Some(argos);
+            return self.build_argos();
+        }
+        if software.starts_with("MedScan")
+            && let Some(trestle) = crate::tiff::family::trestle::parse(&desc)
+        {
+            self.flavor = Flavor::Trestle;
+            self.trestle = Some(trestle);
+            return self.build_trestle();
+        }
+        if page0
+            .text(tags::MAKE)
+            .is_some_and(|make| make.trim_start().starts_with("Huron"))
+            || software.starts_with("MACROscan")
+        {
+            self.flavor = Flavor::Huron;
+            return self.build_huron();
         }
         if let Some(iscan) = self.bif_iscan() {
             self.flavor = Flavor::VentanaBif;
@@ -567,6 +605,9 @@ impl TiffDataset {
         if self.flavor == Flavor::PhilipsTiff {
             // Unscanned tiles are white in the scanner's own downsampled levels.
             l.sparse_fill = 255;
+        }
+        if self.flavor == Flavor::Trestle {
+            self.apply_trestle(page, &mut l);
         }
         Ok(l)
     }
@@ -786,14 +827,13 @@ impl TiffDataset {
         channel_pages: &[usize],
         levels: Vec<Level>,
     ) -> Result<ImageInfo> {
-        let t = self.main();
-        let order = t.header.byte_order;
         let base = z_pages
             .first()
             .or(channel_pages.first())
             .copied()
             .unwrap_or(0);
-        let l = PageLayout::from_ifd(&t.ifds[base], order)?;
+        let l = self.layout(0, base)?;
+        let t = self.main();
         let pt = l.pixel_type()?;
         let mut info = ImageInfo::new(self.series.len() as u32, l.width, l.height, pt);
         info.name = name;
@@ -1033,6 +1073,46 @@ impl PageKey {
             planar: l.planar,
             photometric: l.photometric,
         }
+    }
+}
+
+impl TiffDataset {
+    pub(crate) fn build_huron(&mut self) -> Result<()> {
+        let ifds = self.main().ifds.clone();
+        let mut base = None;
+        let mut levels = Vec::new();
+        for (page, ifd) in ifds.iter().enumerate() {
+            if ifd.field(tags::TILE_WIDTH).is_none() {
+                self.attachments.push(Attachment {
+                    role: "associated".into(),
+                    page,
+                });
+                continue;
+            }
+            let layout = self.layout(0, page)?;
+            if base.is_none() {
+                base = Some(page);
+            } else {
+                levels.push(Level {
+                    width: layout.width,
+                    height: layout.height,
+                    page: Some(page),
+                    sub_ifd: None,
+                    pages: Vec::new(),
+                });
+            }
+        }
+        let Some(base) = base else {
+            return Err(Error::unsupported(
+                FORMAT_ID,
+                "Huron TIFF holds no tiled page",
+                "Huron whole-slide images store tiled pyramid pages.",
+            ));
+        };
+        let mut info = self.push_slide(None, &[base], &[], levels)?;
+        info.instrument = instrument_from_tags(&ifds[base]);
+        self.replace_last(info);
+        Ok(())
     }
 }
 

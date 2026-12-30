@@ -97,18 +97,27 @@ impl Image {
                 .collect::<Vec<_>>(),
             _ => vec![true; views.len()],
         };
-        let probes = probe::measure(
-            &mut *dataset,
-            probe::Probe {
-                path,
-                info: image,
-                views: &views,
-                source,
-                frames,
-                regional,
-                selected: &selected,
-            },
-        )?;
+        let defer_color = color_components(image)
+            && u64::from(image.size_x) * u64::from(image.size_y) > (32 << 20)
+            && views
+                .iter()
+                .all(|view| integer_range(view.format).is_some());
+        let probes = if defer_color {
+            vec![None; views.len()]
+        } else {
+            probe::measure(
+                &mut *dataset,
+                probe::Probe {
+                    path,
+                    info: image,
+                    views: &views,
+                    source,
+                    frames,
+                    regional,
+                    selected: &selected,
+                },
+            )?
+        };
         let channels = probes
             .into_iter()
             .zip(&views)
