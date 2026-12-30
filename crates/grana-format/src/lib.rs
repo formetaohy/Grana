@@ -15,6 +15,7 @@ mod jpeg2000;
 pub mod jpegxr;
 pub mod lif;
 mod lzw;
+pub mod metaimage;
 pub mod mrc;
 pub mod nd2;
 pub mod oif;

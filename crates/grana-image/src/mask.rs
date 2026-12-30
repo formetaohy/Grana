@@ -165,12 +165,15 @@ impl MaskSource {
                     extent,
                 })
             }
-            "tif" | "tiff" | "bmp" => image(path, extent),
             "ozx" => store(path, label, extent),
+            "tif" | "tiff" | "bmp" if !grana_format::readout::is_supported(path) => {
+                image(path, extent)
+            }
+            _ if grana_format::readout::is_supported(path) => image(path, extent),
             _ => Err(Error::Unsupported {
                 path: path.display().to_string(),
                 detail:
-                    "mask inputs are png, bmp, tif, tiff, mask folders, or OME-Zarr label stores"
+                    "mask inputs are png, bmp, tif, tiff, MetaImage and other readout image files, mask folders, or OME-Zarr label stores"
                         .to_string(),
             }),
         }
@@ -456,14 +459,19 @@ fn directory(path: &Path) -> Result<MaskSource, Error> {
             .and_then(|value| value.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if matches!(extension.as_str(), "png" | "tif" | "tiff" | "bmp") {
+        if matches!(extension.as_str(), "png" | "tif" | "tiff" | "bmp")
+            || grana_format::readout::is_supported(&entry.path())
+        {
             files.push((name, extension, entry.path()));
         }
     }
     files.sort_by(|left, right| natural_order(&left.0, &right.0));
     if files.is_empty() {
         return Err(Error::Invalid {
-            detail: format!("{} holds no png, bmp or tif mask files", path.display()),
+            detail: format!(
+                "{} holds no png, bmp, tif or readout mask files",
+                path.display()
+            ),
         });
     }
     let mut entries = Vec::with_capacity(files.len());

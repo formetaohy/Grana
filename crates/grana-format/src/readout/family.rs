@@ -9,6 +9,7 @@ pub enum Family {
     Plate,
     Sequence,
     Raster,
+    Volume,
 }
 
 impl Family {
@@ -36,6 +37,7 @@ impl Family {
             | crate::hcs::CELLVOYAGER_FORMAT_ID => Some(Self::Plate),
             crate::sequence::FORMAT_ID => Some(Self::Sequence),
             crate::raster::FORMAT_ID | crate::bmp::FORMAT_ID => Some(Self::Raster),
+            crate::metaimage::FORMAT_ID => Some(Self::Volume),
             _ => None,
         }
     }

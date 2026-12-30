@@ -24,6 +24,7 @@ pub(crate) fn registry() -> Registry {
         .with(Box::new(crate::em::EmdReader))
         .with(Box::new(crate::em::MrcReader))
         .with(Box::new(crate::em::SerReader))
+        .with(Box::new(crate::metaimage::MetaImageReader))
         .with(Box::new(crate::wsi::MiraxReader))
         .with(Box::new(crate::wsi::IsyntaxReader))
         .with(Box::new(crate::wsi::VmsReader))
