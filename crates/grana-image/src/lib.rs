@@ -27,7 +27,7 @@ pub use plate::{Field, Plate, Well};
 pub use reader::{
     Format, dataset_name, is_image, is_remote, plate, plate_at, remote_digest, remote_series_count,
     remote_series_group, remote_series_names, resolve_series, series_count, series_group,
-    series_names, spatial_inventory, supported_extensions,
+    series_names, spatial_inventory, spatial_tables, supported_extensions,
 };
 pub use series::Series;
 pub use slice::PlaneReuse;

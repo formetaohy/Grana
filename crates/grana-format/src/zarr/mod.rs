@@ -67,6 +67,10 @@ pub use spatial_write::{
     TableSpec, TableUns,
 };
 pub use tables::{Cell, DataFrame, Embed, Matrix, Raw, Table, Tables, Uns};
+
+pub fn spatial_tables(root: &Root) -> Result<Tables, Error> {
+    tables::read_at(root, "/")
+}
 pub use tile::{Decode, clear as clear_decode_cache, drain as drain_decode};
 pub use validate::{
     Kind as ValidationKind, Validation, calibration_name, validate as validate_store,

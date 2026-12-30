@@ -647,12 +647,32 @@ mod tests {
         let metadata_path = path.join("zarr.json");
         let mut document: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
+        document["consolidated_metadata"]["metadata"]
+            .as_object_mut()
+            .unwrap()
+            .iter_mut()
+            .next()
+            .unwrap()
+            .1["consolidated_metadata"] = serde_json::json!({
+            "kind": "inline",
+            "must_understand": false,
+            "metadata": {},
+        });
+        std::fs::write(&metadata_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        assert!(validate(&path).unwrap().consolidated());
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
         let entry = document["consolidated_metadata"]["metadata"]
             .as_object_mut()
             .unwrap()
             .iter_mut()
             .next()
             .unwrap();
+        entry
+            .1
+            .as_object_mut()
+            .unwrap()
+            .remove("consolidated_metadata");
         entry.1["attributes"] = serde_json::json!({"stale": true});
         std::fs::write(&metadata_path, serde_json::to_vec(&document).unwrap()).unwrap();
         let error = validate(&path).unwrap_err().to_string();

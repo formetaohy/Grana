@@ -50,7 +50,7 @@ pub(super) fn append(output: &mut String, inventory: &SpatialInventory) {
         for entry in tables {
             if entry.estimated_bytes() > SPATIAL_TABLE_MEMORY_HINT {
                 output.push_str(&format!(
-                    "    notice table {} is {} (limit {}); use --columns/--limit\n",
+                    "    notice table {} is {} (limit {}); query obs with --columns/--limit\n",
                     entry.name(),
                     crate::format::bytes(entry.estimated_bytes()),
                     crate::format::bytes(SPATIAL_TABLE_MEMORY_HINT)

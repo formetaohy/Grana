@@ -5,7 +5,6 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use zarrs::array::data_type::string;
 use zarrs::array::{Array, ArraySubset};
-use zarrs::group::Group;
 use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::zarr::Error;
@@ -991,13 +990,7 @@ fn present_in(store: &Arc<dyn ReadableStorageTraits>, group: &str) -> Result<boo
 }
 
 pub(crate) fn attributes(root: &Root, group: &str) -> Result<Map<String, Value>, Error> {
-    let origin = root.tag(group);
-    Group::open(root.listable(), group)
-        .map(|opened| opened.attributes().clone())
-        .map_err(|error| Error::Open {
-            path: origin,
-            detail: error.to_string(),
-        })
+    root.attributes(group)
 }
 
 pub(crate) fn children(root: &Root, group: &str) -> Result<Option<Vec<String>>, Error> {

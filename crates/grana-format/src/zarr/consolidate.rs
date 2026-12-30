@@ -85,7 +85,15 @@ pub(crate) fn verify(root: &Path) -> Result<bool, String> {
                 "the consolidated metadata misses `{relative}`; re-run the command that wrote the dataset to refresh consolidated metadata"
             ));
         };
-        if held != actual {
+        let content = match held {
+            Value::Object(object) if object.contains_key("consolidated_metadata") => {
+                let mut copy = object.clone();
+                copy.remove("consolidated_metadata");
+                Value::Object(copy)
+            }
+            other => other.clone(),
+        };
+        if &content != actual {
             return Err(format!(
                 "the consolidated metadata entry `{relative}` differs from {relative}/zarr.json; re-run the command that wrote the dataset to refresh consolidated metadata"
             ));

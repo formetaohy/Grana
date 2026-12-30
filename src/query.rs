@@ -21,7 +21,7 @@ pub(crate) fn run(arguments: QueryArgs) -> Result<String, Error> {
         let names = crate::app::query::tables(&arguments.input).map_err(|detail| {
             Error::hinted(
                 detail,
-                "pass a csv table, result folder or batch output folder",
+                "pass a csv table, result folder, batch output folder or SpatialData store",
             )
             .coded(Code::Input)
         })?;

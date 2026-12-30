@@ -1277,7 +1277,7 @@ fn series_group_at(
     Ok(Some(entry.path().to_string()))
 }
 
-pub fn spatial_inventory(source: &Source) -> Result<Option<grana_format::zarr::Inventory>, Error> {
+fn spatial_root(source: &Source) -> Result<Option<grana_format::zarr::Root>, Error> {
     let root = match source {
         Source::File {
             path, selection, ..
@@ -1299,7 +1299,21 @@ pub fn spatial_inventory(source: &Source) -> Result<Option<grana_format::zarr::I
     if grana_format::zarr::group_kind(&root)? != grana_format::zarr::GroupKind::Spatial {
         return Ok(None);
     }
+    Ok(Some(root))
+}
+
+pub fn spatial_inventory(source: &Source) -> Result<Option<grana_format::zarr::Inventory>, Error> {
+    let Some(root) = spatial_root(source)? else {
+        return Ok(None);
+    };
     Ok(grana_format::zarr::spatial_inventory(&root)?)
+}
+
+pub fn spatial_tables(source: &Source) -> Result<Option<grana_format::zarr::Tables>, Error> {
+    let Some(root) = spatial_root(source)? else {
+        return Ok(None);
+    };
+    Ok(Some(grana_format::zarr::spatial_tables(&root)?))
 }
 
 pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {

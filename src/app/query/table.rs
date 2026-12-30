@@ -68,9 +68,84 @@ impl TableData {
     }
 }
 
+fn spatial_tables(path: &Path) -> Result<Option<grana_image::Tables>, String> {
+    grana_image::spatial_tables(&grana_image::Source::file(path.to_path_buf()))
+        .map_err(|error| error.to_string())
+}
+
+fn spatial_names(tables: &grana_image::Tables) -> Vec<String> {
+    tables
+        .tables()
+        .iter()
+        .map(|table| table.name.clone())
+        .collect()
+}
+
+fn cell_text(cell: &grana_image::Cell) -> String {
+    match cell {
+        grana_image::Cell::Number(value) => grana_measure::format::significant(*value, 9),
+        grana_image::Cell::Text(text) => text.clone(),
+        grana_image::Cell::Missing => String::new(),
+    }
+}
+
+fn spatial_table(table: &grana_image::Table) -> Result<TableData, String> {
+    let frame = table
+        .read_obs(None, 0..table.row_count())
+        .map_err(|error| error.to_string())?;
+    let mut columns = Vec::with_capacity(frame.columns.len() + 1);
+    columns.push(frame.index_name.clone());
+    columns.extend(frame.columns.iter().map(|(name, _)| name.clone()));
+    let mut rows = Vec::with_capacity(frame.rows());
+    for index in 0..frame.rows() {
+        let mut row = Vec::with_capacity(columns.len());
+        row.push(cell_text(&frame.index[index]));
+        row.extend(
+            frame
+                .columns
+                .iter()
+                .map(|(_, values)| cell_text(&values[index])),
+        );
+        rows.push(row);
+    }
+    Ok(TableData { columns, rows })
+}
+
+fn spatial_names_or_empty(
+    path: &Path,
+    tables: &grana_image::Tables,
+) -> Result<Vec<String>, String> {
+    let names = spatial_names(tables);
+    if names.is_empty() {
+        return Err(format!("{} holds no SpatialData table", path.display()));
+    }
+    Ok(names)
+}
+
+fn choose_spatial(
+    path: &Path,
+    tables: grana_image::Tables,
+    table: Option<&str>,
+    input: &str,
+) -> Result<TableData, String> {
+    let names = spatial_names_or_empty(path, &tables)?;
+    let name = table.ok_or_else(|| missing_table(input))?;
+    let found = tables.get(name).ok_or_else(|| {
+        format!(
+            "{} holds no table {name}; available: {}",
+            path.display(),
+            names.join(", ")
+        )
+    })?;
+    spatial_table(found)
+}
+
 pub(crate) fn tables(input: &str) -> Result<Vec<String>, String> {
     let path = Path::new(input);
     if path.is_file() {
+        if let Some(tables) = spatial_tables(path)? {
+            return spatial_names_or_empty(path, &tables);
+        }
         return path
             .file_name()
             .map(|name| vec![name.to_string_lossy().into_owned()])
@@ -78,6 +153,9 @@ pub(crate) fn tables(input: &str) -> Result<Vec<String>, String> {
     }
     if !path.is_dir() {
         return Err(format!("{} is not a folder or csv table", path.display()));
+    }
+    if let Some(tables) = spatial_tables(path)? {
+        return spatial_names_or_empty(path, &tables);
     }
     let mut names = Vec::new();
     let run_dir = path.join("run.toml").is_file();
@@ -126,13 +204,19 @@ fn with_csv(name: &str) -> String {
 fn load(input: &str, table: Option<&str>) -> Result<TableData, String> {
     let path = Path::new(input);
     if path.is_file() {
+        if let Some(tables) = spatial_tables(path)? {
+            return choose_spatial(path, tables, table, input);
+        }
         return TableData::load(path);
     }
     if !path.is_dir() {
         return Err(format!(
-            "{} is not a csv table, result folder or batch output folder",
+            "{} is not a csv table, result folder, batch output folder or SpatialData store",
             path.display()
         ));
+    }
+    if let Some(tables) = spatial_tables(path)? {
+        return choose_spatial(path, tables, table, input);
     }
     if path.join("run.toml").is_file() {
         let name = table.ok_or_else(|| missing_table(input))?;

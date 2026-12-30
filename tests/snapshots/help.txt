@@ -5,7 +5,7 @@ Usage: grana <COMMAND>
 
 Commands:
   inspect     Describe a dataset, plate, project, results or csv table
-  query       Query rows or list tables in a csv, results or batch output
+  query       Query rows or list tables in csv, results, batch or SpatialData
   render      Render a dataset or project to an image, movie or frame sequence
   project     Build a grana project from a dataset and a recipe script
   analyze     Run an analysis protocol across datasets
@@ -32,7 +32,7 @@ Options:
   -V, --version  Print version
 
 Output:
-  summaries: <kind> <name> with indented facts and tables.
+  summaries: <kind> <name> with facts and tables.
   checks: ok|failed <kind> <subject> with indented facts and findings.
   writes: written path first, then optional indented facts.
   lists: aligned tables; empty lists print nothing.
@@ -73,15 +73,15 @@ Examples:
   grana inspect results/
   grana inspect summary.csv
 === grana query --help ===
-Query rows or list tables in a csv, results or batch output
+Query rows or list tables in csv, results, batch or SpatialData
 
 Usage: grana query [OPTIONS] <INPUT>
 
 Arguments:
-  <INPUT>  Csv table, result folder or batch output folder
+  <INPUT>  Csv table, result folder, batch output folder or SpatialData store
 
 Options:
-      --table <TABLE>        Csv table in a batch output or result folder
+      --table <TABLE>        Csv table in a batch output or result folder, or SpatialData table
       --where <EXPR>         Row filter such as diameter_um>2
       --columns <COLUMNS>    Comma separated columns to keep
       --group-by <GROUP_BY>  Column to group rows by
@@ -89,13 +89,13 @@ Options:
       --sort <SORT>          Sort rows by COLUMN or COLUMN:desc
       --limit <LIMIT>        Keep at most this many rows
       --csv <CSV>            Write queried rows to a csv file
-      --tables               List csv tables in a batch output or result folder
+      --tables               List csv tables or SpatialData tables
   -h, --help                 Print help
 
 Examples:
   grana query results/ --tables
   grana query results/ --table summary --where objects>10 --columns dataset,objects --limit 5
-  grana query results/ --table molecules-objects --csv molecules.csv
+  grana query store.zarr --table table --group-by annotation
 === grana render --help ===
 Render a dataset or project to an image, movie or frame sequence
 
@@ -204,7 +204,7 @@ Arguments:
   <TRUTH>       Ground-truth label masks or CTC truth folder
 
 Options:
-      --label <LABEL>      Label image name inside an OME-Zarr store
+      --label <LABEL>      Label image name inside an OME-Zarr or SpatialData store
       --iou <IOU>          IoU threshold for object matching [default: 0.5]
       --csv <CSV>          Write metrics to a csv file
       --no-penalize-extra  Ignore extra detections in DET (CTC)

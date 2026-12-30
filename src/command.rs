@@ -4,7 +4,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 const GUIDE: &str = "\
 Output:
-  summaries: <kind> <name> with indented facts and tables.
+  summaries: <kind> <name> with facts and tables.
   checks: ok|failed <kind> <subject> with indented facts and findings.
   writes: written path first, then optional indented facts.
   lists: aligned tables; empty lists print nothing.
@@ -45,8 +45,8 @@ pub(crate) enum Command {
     )]
     Inspect(InspectArgs),
     #[command(
-        about = "Query rows or list tables in a csv, results or batch output",
-        after_help = "Examples:\n  grana query results/ --tables\n  grana query results/ --table summary --where objects>10 --columns dataset,objects --limit 5\n  grana query results/ --table molecules-objects --csv molecules.csv"
+        about = "Query rows or list tables in csv, results, batch or SpatialData",
+        after_help = "Examples:\n  grana query results/ --tables\n  grana query results/ --table summary --where objects>10 --columns dataset,objects --limit 5\n  grana query store.zarr --table table --group-by annotation"
     )]
     Query(QueryArgs),
     #[command(
@@ -247,9 +247,12 @@ pub(crate) struct InspectArgs {
 
 #[derive(Args)]
 pub(crate) struct QueryArgs {
-    #[arg(help = "Csv table, result folder or batch output folder")]
+    #[arg(help = "Csv table, result folder, batch output folder or SpatialData store")]
     pub input: String,
-    #[arg(long, help = "Csv table in a batch output or result folder")]
+    #[arg(
+        long,
+        help = "Csv table in a batch output or result folder, or SpatialData table"
+    )]
     pub table: Option<String>,
     #[arg(
         long = "where",
@@ -273,7 +276,7 @@ pub(crate) struct QueryArgs {
     pub limit: Option<usize>,
     #[arg(long = "csv", help = "Write queried rows to a csv file")]
     pub csv: Option<PathBuf>,
-    #[arg(long, help = "List csv tables in a batch output or result folder")]
+    #[arg(long, help = "List csv tables or SpatialData tables")]
     pub tables: bool,
 }
 
@@ -422,7 +425,10 @@ pub(crate) struct EvaluateArgs {
     pub prediction: String,
     #[arg(help = "Ground-truth label masks or CTC truth folder")]
     pub truth: String,
-    #[arg(long, help = "Label image name inside an OME-Zarr store")]
+    #[arg(
+        long,
+        help = "Label image name inside an OME-Zarr or SpatialData store"
+    )]
     pub label: Option<String>,
     #[arg(
         long,

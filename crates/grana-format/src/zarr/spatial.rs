@@ -613,6 +613,8 @@ pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
             estimated_bytes: summary.estimated_bytes,
         });
     }
+    let mut unique = HashSet::new();
+    notices.retain(|notice| unique.insert(notice.clone()));
     Ok(Some(Inventory {
         images,
         labels,
