@@ -10,7 +10,8 @@ pub(crate) fn run(arguments: QueryArgs) -> Result<String, Error> {
         || !arguments.aggregates.is_empty()
         || arguments.sort.is_some()
         || arguments.limit.is_some()
-        || arguments.csv.is_some();
+        || arguments.csv.is_some()
+        || arguments.var;
     if arguments.tables {
         if querying {
             return Err(Error::invalid_hint(
@@ -59,6 +60,7 @@ pub(crate) fn run(arguments: QueryArgs) -> Result<String, Error> {
         aggregates: arguments.aggregates,
         sort: arguments.sort,
         limit: arguments.limit,
+        var: arguments.var,
     };
     let table = crate::app::query::query(&arguments.input, &query).map_err(|detail| {
         Error::hinted(

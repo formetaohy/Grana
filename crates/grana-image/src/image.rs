@@ -171,6 +171,22 @@ impl Image {
         self.vault.reader().elements()
     }
 
+    pub fn is_spatial(&self) -> Result<bool, Error> {
+        self.vault.reader().is_spatial()
+    }
+
+    pub fn spatial_system(&self) -> Option<&str> {
+        self.vault.reader().spatial_system()
+    }
+
+    pub fn spatial_shapes(&self, name: &str) -> Result<grana_format::zarr::Shapes, Error> {
+        self.vault.reader().spatial_shapes(name)
+    }
+
+    pub fn spatial_points(&self, name: &str) -> Result<Vec<[f64; 3]>, Error> {
+        self.vault.reader().spatial_points(name)
+    }
+
     pub fn format(&self) -> Option<Format> {
         self.vault.reader().format()
     }

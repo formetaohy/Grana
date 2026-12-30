@@ -29,6 +29,8 @@ pub(crate) struct Request {
     pub selection: Selection,
     pub time_pages: bool,
     pub spacing: Option<Spacing>,
+    pub shapes: Option<String>,
+    pub points: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub frame: Option<u32>,
@@ -156,6 +158,8 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         selection,
         time_pages,
         spacing,
+        shapes: arguments.shapes,
+        points: arguments.points,
         width: arguments.width,
         height: arguments.height,
         frame: arguments.frame,
@@ -276,6 +280,11 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
             None
         };
     if request.layout.is_some() || plate.is_some() {
+        if request.shapes.is_some() || request.points.is_some() {
+            return Err(Fault::external(
+                "SpatialData element overlays apply to a single image render".to_string(),
+            ));
+        }
         return crate::overview::run(request, plate);
     }
     if request.resume && !matches!(kind, DestinationKind::Sequence | DestinationKind::Movie) {
@@ -357,6 +366,11 @@ pub(crate) fn run_measured_with(request: &Request) -> Result<RenderRun, Fault> {
     if let Some(fault) = workspace.take_error() {
         return Err(fault);
     }
+    crate::spatial_overlay::install(
+        &mut workspace,
+        request.shapes.as_deref(),
+        request.points.as_deref(),
+    )?;
     workspace
         .scene()
         .expect("the opened workspace holds a scene")

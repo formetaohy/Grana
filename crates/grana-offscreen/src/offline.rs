@@ -234,6 +234,21 @@ impl Offline {
             Ok(allowance) => allowance,
             Err(detail) => return Outcome::Failed { detail },
         };
+        let overlay_plan = {
+            let overlays = crate::overlays(&scene);
+            match overlays.is_empty() {
+                true => 0,
+                false => {
+                    64 + overlays
+                        .iter()
+                        .map(|overlay| {
+                            let [width, height] = overlay.size();
+                            u64::from(width) * u64::from(height) * 4 + 512
+                        })
+                        .sum::<u64>()
+                }
+            }
+        };
         let mut limit: Option<usize> = None;
         let mut attempts = 0usize;
         let metadata = crate::export::movie_metadata(&plan, &scene);
@@ -247,7 +262,8 @@ impl Offline {
             let room = match self.renderer.capacity(
                 &self.device,
                 &pyramid,
-                grana_render::Placement::new(allowance, capacity_detail, frame, 0),
+                grana_render::Placement::new(allowance, capacity_detail, frame, 0)
+                    .with_overlays(overlay_plan),
             ) {
                 Ok(room) => room,
                 Err(error) => {
@@ -320,7 +336,7 @@ impl Offline {
                 detail = held.detail;
                 levels = held.levels;
             }
-            if let Err(error) = self.reserve(&pyramid, allowance, detail, frame) {
+            if let Err(error) = self.reserve(&pyramid, allowance, detail, frame, overlay_plan) {
                 self.renderer.release();
                 evict_decode_cache();
                 let next = (room / 2)
@@ -623,11 +639,12 @@ impl Offline {
         allowance: u64,
         detail: grana_render::Detail,
         frame: FrameBudget,
+        overlays: u64,
     ) -> Result<(), String> {
         self.renderer.reserve(
             &self.device,
             pyramid,
-            grana_render::Placement::new(allowance, detail, frame, 0),
+            grana_render::Placement::new(allowance, detail, frame, 0).with_overlays(overlays),
         )
     }
 

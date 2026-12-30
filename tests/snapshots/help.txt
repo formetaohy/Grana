@@ -78,10 +78,10 @@ Query rows or list tables in csv, results, batch or SpatialData
 Usage: grana query [OPTIONS] <INPUT>
 
 Arguments:
-  <INPUT>  Csv table, result folder, batch output folder or SpatialData store
+  <INPUT>  Csv table, result or batch folder or SpatialData store
 
 Options:
-      --table <TABLE>        Csv table in a batch output or result folder, or SpatialData table
+      --table <TABLE>        Table in a result, batch folder or SpatialData store
       --where <EXPR>         Row filter such as diameter_um>2
       --columns <COLUMNS>    Comma separated columns to keep
       --group-by <GROUP_BY>  Column to group rows by
@@ -90,6 +90,7 @@ Options:
       --limit <LIMIT>        Keep at most this many rows
       --csv <CSV>            Write queried rows to a csv file
       --tables               List csv tables or SpatialData tables
+      --var                  Query the var table
   -h, --help                 Print help
 
 Examples:
@@ -103,7 +104,7 @@ Usage: grana render [OPTIONS] <INPUT> <OUTPUT>
 
 Arguments:
   <INPUT>   Dataset, plate, remote url or project to render
-  <OUTPUT>  Destination: .png, .tif, .svg, .pdf, .mp4, .mov or a folder for frames
+  <OUTPUT>  Destination: .png, .tif, .svg, .pdf, .mp4, .mov or frame folder
 
 Options:
       --layout <LAYOUT>              Plate overview: per well or per field [possible values: well,
@@ -112,8 +113,10 @@ Options:
       --field <N>                    Zero-based field within each well
       --series <SERIES>              Zero-based series index
       --spacing <XYZ>                Voxel spacing in um
-      --width <WIDTH>                Output width; plate overviews fit the sheet
-      --height <HEIGHT>              Output height; plate overviews fit the sheet
+      --shapes <SHAPES>              SpatialData shapes element to overlay
+      --points <POINTS>              SpatialData points element to overlay
+      --width <WIDTH>                Output width; plate overviews fit sheet
+      --height <HEIGHT>              Output height; plate overviews fit sheet
       --frame <FRAME>                Zero-based frame to render
       --view <VIEW>                  Named view saved in the project
       --lineage <LINEAGE>            Render the lineage page of this object set
@@ -123,13 +126,12 @@ Options:
       --convention <CONVENTION>      Anatomical display convention [possible values: neurological,
                                      radiological]
       --params <PARAMS>              Toml file overriding render parameters
-      --write-params <WRITE_PARAMS>  Write effective render parameters to a toml file
-      --save-view <SAVE_VIEW>        Save the effective view in the project input
+      --write-params <WRITE_PARAMS>  Write effective render parameters to toml
+      --save-view <SAVE_VIEW>        Save the effective view in the project
       --gpu-budget <MIB>             Graphics memory budget in MiB
       --memory-budget <MIB>          Host memory budget in MiB
       --jobs <N>                     Maximum concurrent workers (1 to 16)
-      --resume                       Resume a frame sequence or movie from verified frame
-                                     checkpoints
+      --resume                       Resume a frame sequence or movie from checkpoints
       --dry-run                      Print the validated plan and fingerprint without writing
       --group <GROUP>                Explicit zarr group path such as images/dapi
       --select <PATH>                Explicit element, table key or column path for an unlistable
@@ -223,14 +225,12 @@ Arguments:
   <OUTPUT>  Output folder for velocity fields and kymograph
 
 Options:
-      --roi <ROI>           Binary ROI mask marking the cell region
+      --roi <ROI>           Binary ROI mask of the region
       --window <PX>         Optical flow window in pixels [default: 25]
       --patch <UM>          Spatial bin width from the wound edge in um [default: 15]
-      --distance <PX>       Maximum distance from the edge in pixels [default: 300]
-      --smooth <FRAMES>     Temporal moving average width of the kymograph in frames (odd) [default:
-                            1]
-      --background <PX>     Background box radius subtracted before flow estimation; 0 disables
-                            [default: 16]
+      --distance <PX>       Maximum distance from edge in pixels [default: 300]
+      --smooth <FRAMES>     Kymograph moving average width in frames (odd) [default: 1]
+      --background <PX>     Background radius before flow; 0 disables [default: 16]
       --spacing <XYZ>       Voxel spacing in um
       --interval <SECONDS>  Frame interval in seconds
       --channel <CHANNEL>   Channel the flow tracks
@@ -306,7 +306,7 @@ Arguments:
 Options:
       --channel <CHANNEL>    Channel index to stitch [default: 0]
       --series <SERIES>      Series index to stitch [default: 0]
-      --scene                Write an OME-Zarr 0.6 scene with each tile as a placed member
+      --scene                Write an OME-Zarr 0.6 scene placing each tile
       --memory-budget <MIB>  Host memory budget in MiB
       --resume               Resume from verified chunk checkpoints
       --dry-run              Print the validated plan and fingerprint without writing
@@ -325,40 +325,23 @@ Arguments:
   <OUTPUT>  Destination ome-zarr folder or .ozx archive
 
 Options:
-      --psf <FILE|CHANNEL=FILE>
-          PSF .toml or image; repeat as CHANNEL=FILE for channels
-      --na <VALUE>
-          Numerical aperture; repeat or CHANNEL=VALUE per channel
-      --wavelength <VALUE>
-          Emission wavelength in micrometres; repeat or CHANNEL=VALUE per channel
-      --timepoint <TIMEPOINT>
-          Zero-based timepoint [default: 0]
-      --channel <CHANNEL>
-          BDV channel id, comma separated; use all for every channel [default: 0]
-      --iterations <ITERATIONS>
-          Richardson-Lucy iterations (1 to 1000) [default: 10]
-      --tikhonov <TIKHONOV>
-          Tikhonov damping (finite, non-negative) [default: 0]
-      --immersion <VALUE|CHANNEL=VALUE>
-          Immersion refractive index; repeat or CHANNEL=VALUE per channel (default 1.33)
-      --sample <VALUE|CHANNEL=VALUE>
-          Sample refractive index; repeat or CHANNEL=VALUE per channel (default 1.33)
-      --depth <VALUE|CHANNEL=VALUE>
-          Imaging depth in micrometres; repeat or CHANNEL=VALUE per channel (default 0)
-      --gpu-budget <MIB>
-          Graphics memory budget in MiB
-      --memory-budget <MIB>
-          Host memory budget in MiB
-      --jobs <N>
-          Maximum concurrent workers (1 to 16)
-      --scene
-          Write an OME-Zarr 0.6 scene with views and restored members
-      --resume
-          Resume from verified chunk and iteration checkpoints
-      --dry-run
-          Print the validated plan and fingerprint without writing
-  -h, --help
-          Print help
+      --psf <FILE|CHANNEL=FILE>          PSF toml or image; repeat as CHANNEL=FILE
+      --na <VALUE>                       Numerical aperture; repeat or CHANNEL=VALUE
+      --wavelength <VALUE>               Emission wavelength in um; repeat or CHANNEL=VALUE
+      --timepoint <TIMEPOINT>            Zero-based timepoint [default: 0]
+      --channel <CHANNEL>                BDV channel id; comma separated or all [default: 0]
+      --iterations <ITERATIONS>          Richardson-Lucy iterations (1 to 1000) [default: 10]
+      --tikhonov <TIKHONOV>              Tikhonov damping (finite, non-negative) [default: 0]
+      --immersion <VALUE|CHANNEL=VALUE>  Immersion index; repeat or CHANNEL=VALUE (default 1.33)
+      --sample <VALUE|CHANNEL=VALUE>     Sample index; repeat or CHANNEL=VALUE (default 1.33)
+      --depth <VALUE|CHANNEL=VALUE>      Imaging depth in um; repeat or CHANNEL=VALUE (default 0)
+      --gpu-budget <MIB>                 Graphics memory budget in MiB
+      --memory-budget <MIB>              Host memory budget in MiB
+      --jobs <N>                         Maximum concurrent workers (1 to 16)
+      --scene                            Write an OME-Zarr 0.6 scene of views
+      --resume                           Resume from verified chunk and iteration checkpoints
+      --dry-run                          Print the validated plan and fingerprint without writing
+  -h, --help                             Print help
 
 Examples:
   grana deconvolve data.xml out.ome.zarr --na 1.4 --wavelength 0.52

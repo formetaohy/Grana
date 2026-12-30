@@ -30,6 +30,7 @@ mod render;
 mod resources;
 mod scene;
 mod selection;
+mod spatial_overlay;
 mod stitch;
 mod surfaces;
 mod synthesize;

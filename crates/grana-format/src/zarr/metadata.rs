@@ -131,6 +131,7 @@ pub(crate) struct Metadata {
     pub name: Option<String>,
     pub version: String,
     pub minor: u32,
+    pub system: Option<String>,
     pub axes: Vec<Axis>,
     pub datasets: Vec<Dataset>,
     pub source: Intrinsic,
@@ -304,6 +305,7 @@ pub(crate) fn parse(
             )
         };
     let axes = frame.source.clone();
+    let system = frame.system.clone();
     let spatial_raster = version == DRAFT_VERSION || attributes.contains_key("spatialdata_attrs");
     let mut channels = channels(path, fields.get("omero"), spatial_raster)?;
     for (channel, color_table) in color_tables(path, attributes)? {
@@ -360,6 +362,7 @@ pub(crate) fn parse(
             .map(str::to_owned),
         version,
         minor,
+        system,
         axes,
         datasets,
         source,
@@ -513,6 +516,7 @@ fn spatial_draft_layout(
         schema: Schema::Direct,
         source: axes,
         target: target_axes,
+        system: Some(chosen.output_name.clone()),
         display: true,
         placed: true,
         global: chosen.affine.clone(),
@@ -662,6 +666,7 @@ struct Frame {
     schema: Schema,
     source: Vec<Axis>,
     target: Vec<Axis>,
+    system: Option<String>,
     display: bool,
     placed: bool,
     global: Affine,
@@ -686,6 +691,7 @@ fn direct(
         schema,
         source: axes.clone(),
         target: axes,
+        system: None,
         display: false,
         placed: declared,
         global,
@@ -802,11 +808,13 @@ fn named(
         })?;
     let (global, target, shown, field, links) =
         display(path, multiscale, systems, &intrinsic, matrices)?;
+    let system = target.name.clone();
     Ok((
         Frame {
             schema,
             source: source.axes.clone(),
             target: target.axes,
+            system: Some(system),
             display: shown,
             placed: true,
             global,
@@ -928,6 +936,7 @@ fn intrinsic_frame(schema: Schema, system: &System) -> Frame {
         schema,
         source: system.axes.clone(),
         target: system.axes.clone(),
+        system: None,
         display: false,
         placed: true,
         global: Affine::identity(system.axes.len()),

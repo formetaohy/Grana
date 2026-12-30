@@ -12,6 +12,7 @@ pub struct Query {
     pub aggregates: Vec<String>,
     pub sort: Option<String>,
     pub limit: Option<usize>,
+    pub var: bool,
 }
 
 pub struct TableData {
@@ -81,7 +82,7 @@ fn spatial_names(tables: &grana_image::Tables) -> Vec<String> {
         .collect()
 }
 
-fn cell_text(cell: &grana_image::Cell) -> String {
+pub(crate) fn cell_text(cell: &grana_image::Cell) -> String {
     match cell {
         grana_image::Cell::Number(value) => grana_measure::format::significant(*value, 9),
         grana_image::Cell::Text(text) => text.clone(),
@@ -349,7 +350,20 @@ pub(crate) fn run(input: &str, query: &Query) -> Result<TableData, String> {
     if query.limit == Some(0) {
         return Err("--limit counts at least one row".to_string());
     }
+    let path = Path::new(input);
+    if (path.is_file() || path.is_dir())
+        && let Some(tables) = spatial_tables(path)?
+    {
+        return super::spatial::run(path, tables, query);
+    }
+    if query.var {
+        return Err(format!("{} holds no SpatialData table", input));
+    }
     let table = load(input, query.table.as_deref())?;
+    execute(table, query)
+}
+
+pub(crate) fn execute(table: TableData, query: &Query) -> Result<TableData, String> {
     let TableData {
         mut columns,
         mut rows,
@@ -366,7 +380,11 @@ pub(crate) fn run(input: &str, query: &Query) -> Result<TableData, String> {
         let (header, grouped_rows) = group(&columns, &rows, query)?;
         columns = header;
         rows = grouped_rows;
-    } else if let Some(selected) = &query.columns {
+    }
+    if let Some(raw) = &query.sort {
+        sort_rows(&columns, &mut rows, raw)?;
+    }
+    if !grouped && let Some(selected) = &query.columns {
         let indices = selected
             .iter()
             .map(|name| {
@@ -381,9 +399,6 @@ pub(crate) fn run(input: &str, query: &Query) -> Result<TableData, String> {
             .into_iter()
             .map(|row| indices.iter().map(|index| row[*index].clone()).collect())
             .collect();
-    }
-    if let Some(raw) = &query.sort {
-        sort_rows(&columns, &mut rows, raw)?;
     }
     if let Some(limit) = query.limit {
         rows.truncate(limit);
@@ -527,26 +542,16 @@ struct Aggregate {
 
 impl Aggregate {
     fn parse(raw: &str, columns: &[String]) -> Result<Self, String> {
-        let (kind, column) = match raw.split_once(':') {
-            Some((kind, column)) => {
-                let kind = AggregateKind::parse(kind.trim())
-                    .ok_or_else(|| format!("`{raw}` names an unknown aggregate"))?;
-                let column = column.trim();
-                let index = columns
+        let (kind, column) = parse_aggregate(raw)?;
+        let column = column
+            .map(|column| {
+                columns
                     .iter()
                     .position(|candidate| candidate == column)
-                    .ok_or_else(|| format!("the table holds no column {column}"))?;
-                (kind, Some((index, column)))
-            }
-            None => {
-                let kind = AggregateKind::parse(raw.trim())
-                    .ok_or_else(|| format!("`{raw}` names an unknown aggregate"))?;
-                (kind, None)
-            }
-        };
-        if column.is_none() && !matches!(kind, AggregateKind::Count) {
-            return Err(format!("`{raw}` needs a column after the colon"));
-        }
+                    .map(|index| (index, column))
+                    .ok_or_else(|| format!("the table holds no column {column}"))
+            })
+            .transpose()?;
         let header = match column {
             Some((_, name)) => format!("{}_{}", kind.name(), name),
             None => kind.name().to_string(),
@@ -599,6 +604,50 @@ impl Aggregate {
                 grana_measure::format::significant(value, 6)
             }
         }
+    }
+}
+
+fn parse_aggregate(raw: &str) -> Result<(AggregateKind, Option<&str>), String> {
+    let (kind, column) = match raw.split_once(':') {
+        Some((kind, column)) => {
+            let kind = AggregateKind::parse(kind.trim())
+                .ok_or_else(|| format!("`{raw}` names an unknown aggregate"))?;
+            let column = column.trim();
+            if column.is_empty() {
+                return Err(format!("`{raw}` needs a column after the colon"));
+            }
+            (kind, Some(column))
+        }
+        None => {
+            let kind = AggregateKind::parse(raw.trim())
+                .ok_or_else(|| format!("`{raw}` names an unknown aggregate"))?;
+            (kind, None)
+        }
+    };
+    if column.is_none() && !matches!(kind, AggregateKind::Count) {
+        return Err(format!("`{raw}` needs a column after the colon"));
+    }
+    Ok((kind, column))
+}
+
+pub(crate) fn filter_column(raw: &str) -> Result<&str, String> {
+    split_filter(raw)
+        .map(|(column, _, _)| column.trim())
+        .ok_or_else(|| format!("`{raw}` is not a column comparison such as diameter_um>2"))
+}
+
+pub(crate) fn aggregate_column(raw: &str) -> Result<Option<&str>, String> {
+    Ok(parse_aggregate(raw)?.1)
+}
+
+pub(crate) fn sort_column(raw: &str) -> &str {
+    match raw.rsplit_once(':') {
+        Some((name, order))
+            if order.eq_ignore_ascii_case("desc") || order.eq_ignore_ascii_case("asc") =>
+        {
+            name
+        }
+        _ => raw,
     }
 }
 
@@ -661,11 +710,11 @@ fn group(
 }
 
 fn sort_rows(columns: &[String], rows: &mut [Vec<String>], raw: &str) -> Result<(), String> {
-    let (name, descending) = match raw.rsplit_once(':') {
-        Some((name, order)) if order.eq_ignore_ascii_case("desc") => (name, true),
-        Some((name, order)) if order.eq_ignore_ascii_case("asc") => (name, false),
-        _ => (raw, false),
-    };
+    let name = sort_column(raw);
+    let descending = matches!(
+        raw.rsplit_once(':'),
+        Some((_, order)) if order.eq_ignore_ascii_case("desc")
+    );
     let index = columns
         .iter()
         .position(|column| column == name)

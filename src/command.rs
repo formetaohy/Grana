@@ -247,12 +247,9 @@ pub(crate) struct InspectArgs {
 
 #[derive(Args)]
 pub(crate) struct QueryArgs {
-    #[arg(help = "Csv table, result folder, batch output folder or SpatialData store")]
+    #[arg(help = "Csv table, result or batch folder or SpatialData store")]
     pub input: String,
-    #[arg(
-        long,
-        help = "Csv table in a batch output or result folder, or SpatialData table"
-    )]
+    #[arg(long, help = "Table in a result, batch folder or SpatialData store")]
     pub table: Option<String>,
     #[arg(
         long = "where",
@@ -278,6 +275,8 @@ pub(crate) struct QueryArgs {
     pub csv: Option<PathBuf>,
     #[arg(long, help = "List csv tables or SpatialData tables")]
     pub tables: bool,
+    #[arg(long, help = "Query the var table")]
+    pub var: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -311,7 +310,7 @@ pub(crate) struct PlateFilterArgs {
 pub(crate) struct RenderArgs {
     #[arg(help = "Dataset, plate, remote url or project to render")]
     pub input: String,
-    #[arg(help = "Destination: .png, .tif, .svg, .pdf, .mp4, .mov or a folder for frames")]
+    #[arg(help = "Destination: .png, .tif, .svg, .pdf, .mp4, .mov or frame folder")]
     pub output: PathBuf,
     #[arg(long, value_enum, help = "Plate overview: per well or per field")]
     pub layout: Option<PlateLayoutArg>,
@@ -321,9 +320,13 @@ pub(crate) struct RenderArgs {
     pub series: Option<usize>,
     #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
     pub spacing: Option<String>,
-    #[arg(long, help = "Output width; plate overviews fit the sheet")]
+    #[arg(long, help = "SpatialData shapes element to overlay")]
+    pub shapes: Option<String>,
+    #[arg(long, help = "SpatialData points element to overlay")]
+    pub points: Option<String>,
+    #[arg(long, help = "Output width; plate overviews fit sheet")]
     pub width: Option<u32>,
-    #[arg(long, help = "Output height; plate overviews fit the sheet")]
+    #[arg(long, help = "Output height; plate overviews fit sheet")]
     pub height: Option<u32>,
     #[arg(long, help = "Zero-based frame to render")]
     pub frame: Option<u32>,
@@ -341,20 +344,14 @@ pub(crate) struct RenderArgs {
     pub params: Option<PathBuf>,
     #[arg(
         long = "write-params",
-        help = "Write effective render parameters to a toml file"
+        help = "Write effective render parameters to toml"
     )]
     pub write_params: Option<PathBuf>,
-    #[arg(
-        long = "save-view",
-        help = "Save the effective view in the project input"
-    )]
+    #[arg(long = "save-view", help = "Save the effective view in the project")]
     pub save_view: Option<String>,
     #[command(flatten)]
     pub resources: ResourceArgs,
-    #[arg(
-        long,
-        help = "Resume a frame sequence or movie from verified frame checkpoints"
-    )]
+    #[arg(long, help = "Resume a frame sequence or movie from checkpoints")]
     pub resume: bool,
     #[command(flatten)]
     pub execution: ExecutionArgs,
@@ -451,7 +448,7 @@ pub(crate) struct FlowArgs {
     pub input: String,
     #[arg(help = "Output folder for velocity fields and kymograph")]
     pub output: PathBuf,
-    #[arg(long, help = "Binary ROI mask marking the cell region")]
+    #[arg(long, help = "Binary ROI mask of the region")]
     pub roi: PathBuf,
     #[arg(
         long,
@@ -471,21 +468,21 @@ pub(crate) struct FlowArgs {
         long,
         value_name = "PX",
         default_value_t = 300,
-        help = "Maximum distance from the edge in pixels"
+        help = "Maximum distance from edge in pixels"
     )]
     pub distance: usize,
     #[arg(
         long,
         value_name = "FRAMES",
         default_value_t = 1,
-        help = "Temporal moving average width of the kymograph in frames (odd)"
+        help = "Kymograph moving average width in frames (odd)"
     )]
     pub smooth: usize,
     #[arg(
         long,
         value_name = "PX",
         default_value_t = 16,
-        help = "Background box radius subtracted before flow estimation; 0 disables"
+        help = "Background radius before flow; 0 disables"
     )]
     pub background: usize,
     #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
@@ -684,10 +681,7 @@ pub(crate) struct StitchArgs {
     pub channel: usize,
     #[arg(long, default_value_t = 0, help = "Series index to stitch")]
     pub series: usize,
-    #[arg(
-        long,
-        help = "Write an OME-Zarr 0.6 scene with each tile as a placed member"
-    )]
+    #[arg(long, help = "Write an OME-Zarr 0.6 scene placing each tile")]
     pub scene: bool,
     #[command(flatten)]
     pub memory: MemoryArgs,
@@ -706,19 +700,19 @@ pub(crate) struct DeconvolveArgs {
     #[arg(
         long,
         value_name = "FILE|CHANNEL=FILE",
-        help = "PSF .toml or image; repeat as CHANNEL=FILE for channels"
+        help = "PSF toml or image; repeat as CHANNEL=FILE"
     )]
     pub psf: Vec<String>,
     #[arg(
         long,
         value_name = "VALUE",
-        help = "Numerical aperture; repeat or CHANNEL=VALUE per channel"
+        help = "Numerical aperture; repeat or CHANNEL=VALUE"
     )]
     pub na: Vec<String>,
     #[arg(
         long,
         value_name = "VALUE",
-        help = "Emission wavelength in micrometres; repeat or CHANNEL=VALUE per channel"
+        help = "Emission wavelength in um; repeat or CHANNEL=VALUE"
     )]
     pub wavelength: Vec<String>,
     #[arg(long, default_value_t = 0, help = "Zero-based timepoint")]
@@ -727,7 +721,7 @@ pub(crate) struct DeconvolveArgs {
         long,
         value_delimiter = ',',
         default_value = "0",
-        help = "BDV channel id, comma separated; use all for every channel"
+        help = "BDV channel id; comma separated or all"
     )]
     pub channel: Vec<String>,
     #[arg(
@@ -745,27 +739,24 @@ pub(crate) struct DeconvolveArgs {
     #[arg(
         long,
         value_name = "VALUE|CHANNEL=VALUE",
-        help = "Immersion refractive index; repeat or CHANNEL=VALUE per channel (default 1.33)"
+        help = "Immersion index; repeat or CHANNEL=VALUE (default 1.33)"
     )]
     pub immersion: Vec<String>,
     #[arg(
         long,
         value_name = "VALUE|CHANNEL=VALUE",
-        help = "Sample refractive index; repeat or CHANNEL=VALUE per channel (default 1.33)"
+        help = "Sample index; repeat or CHANNEL=VALUE (default 1.33)"
     )]
     pub sample: Vec<String>,
     #[arg(
         long,
         value_name = "VALUE|CHANNEL=VALUE",
-        help = "Imaging depth in micrometres; repeat or CHANNEL=VALUE per channel (default 0)"
+        help = "Imaging depth in um; repeat or CHANNEL=VALUE (default 0)"
     )]
     pub depth: Vec<String>,
     #[command(flatten)]
     pub resources: ResourceArgs,
-    #[arg(
-        long,
-        help = "Write an OME-Zarr 0.6 scene with views and restored members"
-    )]
+    #[arg(long, help = "Write an OME-Zarr 0.6 scene of views")]
     pub scene: bool,
     #[arg(long, help = "Resume from verified chunk and iteration checkpoints")]
     pub resume: bool,

@@ -6,12 +6,31 @@ use crate::object_set::ObjectSetId;
 #[derive(Clone, Default)]
 pub struct Overlays {
     entries: Vec<(ObjectSetId, Overlay)>,
+    free: Vec<Overlay>,
 }
 
 impl Overlays {
     pub fn get(&self, set: ObjectSetId) -> Option<&Overlay> {
         let index = self.index(set).ok()?;
         Some(&self.entries[index].1)
+    }
+
+    pub fn push(&mut self, overlay: Overlay) {
+        self.free.push(overlay);
+    }
+
+    pub fn free(&self) -> &[Overlay] {
+        &self.free
+    }
+
+    pub fn has_free(&self) -> bool {
+        !self.free.is_empty()
+    }
+
+    pub fn clear_free(&mut self) -> bool {
+        let held = !self.free.is_empty();
+        self.free.clear();
+        held
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (ObjectSetId, &Overlay)> + '_ {
@@ -77,6 +96,11 @@ impl Overlays {
                 .entries
                 .iter()
                 .map(|(set, overlay)| (*set, overlay.scaled(stretch)))
+                .collect(),
+            free: self
+                .free
+                .iter()
+                .map(|overlay| overlay.scaled(stretch))
                 .collect(),
         }
     }

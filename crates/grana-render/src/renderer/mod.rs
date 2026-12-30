@@ -321,6 +321,7 @@ pub struct Placement {
     pub(crate) detail: crate::Detail,
     pub(crate) frame: budget::FrameBudget,
     pub(crate) surface: u64,
+    pub(crate) overlays: u64,
 }
 
 impl Placement {
@@ -335,7 +336,13 @@ impl Placement {
             detail,
             frame,
             surface,
+            overlays: 0,
         }
+    }
+
+    pub fn with_overlays(mut self, overlays: u64) -> Self {
+        self.overlays = overlays;
+        self
     }
 }
 
@@ -391,6 +398,7 @@ pub struct Renderer {
     sections: Sections,
     sliced: HashMap<SlotId, bool>,
     overlay: Overlays,
+    overlay_plan: u64,
     viewports: HashMap<SlotId, [u32; 4]>,
     regions: HashMap<SlotId, [u32; 4]>,
     sequence: u64,
@@ -490,6 +498,7 @@ impl Renderer {
             sections,
             sliced: HashMap::new(),
             overlay,
+            overlay_plan: 0,
             viewports: HashMap::new(),
             regions: HashMap::new(),
             sequence: 0,
@@ -592,8 +601,8 @@ impl Renderer {
         self.resources.as_ref().map_or(0, Resources::first_level)
     }
 
-    fn support_budget(&self, budget: u64) -> Result<u64, String> {
-        let support = self.support();
+    fn support_budget(&self, budget: u64, overlays: u64) -> Result<u64, String> {
+        let support = self.support_with(overlays);
         if budget <= support {
             return Err(format!(
                 "a renderer needs {:.1} MiB for its presentation buffers, above the {:.1} MiB texture budget",
@@ -602,6 +611,10 @@ impl Renderer {
             ));
         }
         Ok(budget - support)
+    }
+
+    fn support_with(&self, overlays: u64) -> u64 {
+        self.present.bytes() + self.overlay.bytes().max(overlays) + self.sections.bytes()
     }
 
     pub fn capacity(
@@ -615,8 +628,9 @@ impl Renderer {
             detail,
             frame,
             surface,
+            overlays,
         } = placement;
-        let budget = self.support_budget(budget)?;
+        let budget = self.support_budget(budget, overlays)?;
         let (_, _, residency) = export_budget(budget, frame, surface)?;
         let plan = reserve::Plan::export(
             pyramid,
@@ -640,8 +654,10 @@ impl Renderer {
             detail,
             frame,
             surface,
+            overlays,
         } = placement;
-        let budget = self.support_budget(budget)?;
+        let budget = self.support_budget(budget, overlays)?;
+        self.overlay_plan = overlays;
         let (frames, _, residency) = export_budget(budget, frame, surface)?;
         let requested = detail.bricks() + 1;
         let plan = reserve::Plan::export(
@@ -993,7 +1009,7 @@ impl Renderer {
     }
 
     fn support(&self) -> u64 {
-        self.present.bytes() + self.overlay.bytes() + self.sections.bytes()
+        self.support_with(self.overlay_plan)
     }
 
     fn labels_capacity(&self, pyramid: &Pyramid) -> usize {
@@ -1070,7 +1086,7 @@ impl Renderer {
         if budget == 0 {
             return Err("a renderer needs a positive texture budget".to_string());
         }
-        let budget = self.support_budget(budget)?;
+        let budget = self.support_budget(budget, self.overlay_plan)?;
         let wanted = mask.capacity(pyramid);
         let labels = self.labels_capacity(pyramid);
         let least = reserve::least(pyramid, reserve::slot_bytes(pyramid), labels);

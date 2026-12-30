@@ -1,3 +1,4 @@
+mod spatial;
 mod table;
 
 pub use table::{Query, TableData};

@@ -98,6 +98,7 @@ pub struct GroupImage {
     name: String,
     version: String,
     minor: u32,
+    system: Option<String>,
     levels: Vec<LevelArray>,
     warp: grana_warp::Warp,
     pyramid: Pyramid,
@@ -253,6 +254,40 @@ impl Image {
         match &self.kind {
             Kind::Group(image) => image.labels(),
             Kind::Scene(_) => Ok(crate::zarr::Labels::empty()),
+        }
+    }
+
+    pub fn is_spatial(&self) -> Result<bool, Error> {
+        match &self.kind {
+            Kind::Group(image) => image.is_spatial(),
+            Kind::Scene(_) => Ok(false),
+        }
+    }
+
+    pub fn spatial_system(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Group(image) => image.spatial_system(),
+            Kind::Scene(_) => None,
+        }
+    }
+
+    pub fn spatial_shapes(&self, name: &str) -> Result<crate::zarr::Shapes, Error> {
+        match &self.kind {
+            Kind::Group(image) => image.spatial_shapes(name),
+            Kind::Scene(_) => Err(Error::Unsupported {
+                path: "/".to_string(),
+                detail: "the dataset is not a SpatialData store".to_string(),
+            }),
+        }
+    }
+
+    pub fn spatial_points(&self, name: &str) -> Result<Vec<[f64; 3]>, Error> {
+        match &self.kind {
+            Kind::Group(image) => image.spatial_points(name),
+            Kind::Scene(_) => Err(Error::Unsupported {
+                path: "/".to_string(),
+                detail: "the dataset is not a SpatialData store".to_string(),
+            }),
         }
     }
 
@@ -576,6 +611,7 @@ impl GroupImage {
             name,
             version: metadata.version,
             minor: metadata.minor,
+            system: metadata.system.clone(),
             levels,
             warp,
             pyramid: Pyramid::placed(
@@ -733,6 +769,56 @@ impl GroupImage {
 
     pub fn elements(&self) -> Result<crate::zarr::Elements, Error> {
         crate::zarr::spatial::read_at(&self.root, &self.base)
+    }
+
+    pub fn is_spatial(&self) -> Result<bool, Error> {
+        Ok(crate::zarr::group_kind(&self.root)? == crate::zarr::GroupKind::Spatial)
+    }
+
+    pub fn spatial_system(&self) -> Option<&str> {
+        self.system.as_deref()
+    }
+
+    fn spatial_element(&self, kind: &str, name: &str) -> Result<String, Error> {
+        let group = crate::zarr::hcs::join(&self.base, kind);
+        let element = crate::zarr::hcs::join(&group, name);
+        if zarrs::group::Group::open(self.root.listable(), &element).is_err() {
+            let mut available = self.root.children_optional(&group)?.unwrap_or_default();
+            available.sort();
+            let available = match available.is_empty() {
+                true => String::new(),
+                false => format!("; available: {}", available.join(", ")),
+            };
+            return Err(Error::Unsupported {
+                path: self.root.tag(&element),
+                detail: format!(
+                    "the SpatialData store holds no {kind} element `{name}`{available}"
+                ),
+            });
+        }
+        Ok(element)
+    }
+
+    pub fn spatial_shapes(&self, name: &str) -> Result<crate::zarr::Shapes, Error> {
+        if !self.is_spatial()? {
+            return Err(Error::Unsupported {
+                path: self.root.tag(&self.group),
+                detail: "the dataset is not a SpatialData store".to_string(),
+            });
+        }
+        let element = self.spatial_element("shapes", name)?;
+        crate::zarr::spatial::shape_element(&self.root, &element, name, self.spatial_system())
+    }
+
+    pub fn spatial_points(&self, name: &str) -> Result<Vec<[f64; 3]>, Error> {
+        if !self.is_spatial()? {
+            return Err(Error::Unsupported {
+                path: self.root.tag(&self.group),
+                detail: "the dataset is not a SpatialData store".to_string(),
+            });
+        }
+        let element = self.spatial_element("points", name)?;
+        crate::zarr::spatial::point_positions(&self.root, &element, name, self.spatial_system())
     }
 
     pub fn pyramid(&self) -> &Pyramid {

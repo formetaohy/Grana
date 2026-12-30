@@ -54,7 +54,8 @@ impl History {
             SCENE_FORMAT,
             TextureUsages::TEXTURE_BINDING
                 | TextureUsages::STORAGE_BINDING
-                | TextureUsages::COPY_SRC,
+                | TextureUsages::COPY_SRC
+                | TextureUsages::RENDER_ATTACHMENT,
         );
         Self {
             mean,

@@ -7,7 +7,8 @@ use arrow_array::types::{
     UInt32Type, UInt64Type,
 };
 use arrow_array::{
-    Array, DictionaryArray, FixedSizeListArray, LargeListArray, ListArray, RecordBatch, StructArray,
+    Array, DictionaryArray, FixedSizeListArray, LargeListArray, ListArray, RecordBatch,
+    RecordBatchReader, StructArray,
 };
 use arrow_buffer::ArrowNativeType;
 use arrow_schema::DataType;
@@ -367,7 +368,7 @@ pub(crate) fn validate_with_notices(root: &Root) -> Result<Vec<String>, Error> {
                 notices.push(skipped("shapes", &name, &attributes));
                 continue;
             }
-            match read_shapes(root, &group, &name) {
+            match read_shapes(root, &group, &name, None) {
                 Ok(_) => {}
                 Err(Error::Unsupported { detail, .. }) => {
                     notices.push(format!("the shapes element `{name}` was skipped: {detail}"));
@@ -387,7 +388,7 @@ pub(crate) fn validate_with_notices(root: &Root) -> Result<Vec<String>, Error> {
                 notices.push(skipped("points", &name, &attributes));
                 continue;
             }
-            match read_points(root, &group, &name) {
+            match read_points(root, &group, &name, None, true) {
                 Ok(_) => {}
                 Err(Error::Unsupported { detail, .. }) => {
                     notices.push(format!("the points element `{name}` was skipped: {detail}"));
@@ -846,7 +847,7 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Elements, Error> {
                 notices.push(skipped("shapes", &name, &attributes));
                 continue;
             }
-            match read_shapes(root, &element, &name) {
+            match read_shapes(root, &element, &name, None) {
                 Ok(shape) => shapes.push(shape),
                 Err(Error::Unsupported { detail, .. }) => {
                     notices.push(format!("the shapes element `{name}` was skipped: {detail}"));
@@ -865,7 +866,7 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Elements, Error> {
                 notices.push(skipped("points", &name, &attributes));
                 continue;
             }
-            match read_points(root, &element, &name) {
+            match read_points(root, &element, &name, None, true) {
                 Ok(point) => points.push(point),
                 Err(Error::Unsupported { detail, .. }) => {
                     notices.push(format!("the points element `{name}` was skipped: {detail}"));
@@ -943,13 +944,67 @@ struct GeometryMap {
     affine: Affine,
 }
 
+struct GeometryCandidate {
+    name: String,
+    map: GeometryMap,
+}
+
 impl GeometryMap {
-    fn legacy(
+    fn select(
         root: &Root,
         group: &str,
         attributes: &Map<String, Value>,
         axes: &[String],
+        target: Option<&str>,
     ) -> Result<Self, Error> {
+        let candidates = match Container::of_root(root)? {
+            Some(Container::Storage05) => Self::named_candidates(root, group, attributes, axes)?,
+            Some(Container::Storage04) => Self::draft_candidates(root, group, attributes, axes)?,
+            _ => Self::legacy_candidates(root, group, attributes, axes)?,
+        };
+        if let Some(target) = target {
+            if let Some(index) = candidates
+                .iter()
+                .position(|candidate| candidate.name == target)
+            {
+                return Ok(candidates
+                    .into_iter()
+                    .nth(index)
+                    .expect("the selected candidate exists")
+                    .map);
+            }
+            let names = candidates
+                .iter()
+                .map(|candidate| candidate.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(Error::Metadata {
+                path: root.tag(group),
+                detail: format!(
+                    "the spatial element maps to coordinate systems [{names}], not `{target}`"
+                ),
+            });
+        }
+        let index = candidates
+            .iter()
+            .position(|candidate| candidate.name == "global")
+            .unwrap_or(0);
+        let chosen = candidates
+            .into_iter()
+            .nth(index)
+            .ok_or_else(|| Error::Metadata {
+                path: root.tag(group),
+                detail: "the element maps into no spatial coordinate system".to_string(),
+            })?;
+        Ok(chosen.map)
+    }
+
+    fn legacy_candidates(
+        root: &Root,
+        group: &str,
+        attributes: &Map<String, Value>,
+        axes: &[String],
+    ) -> Result<Vec<GeometryCandidate>, Error> {
         let origin = root.tag(group);
         let list = attributes
             .get("coordinateTransformations")
@@ -959,30 +1014,35 @@ impl GeometryMap {
                 path: origin.clone(),
                 detail: "the element lists no coordinate transformations".to_string(),
             })?;
-        let global = list.iter().find(|entry| {
-            entry
+        let matrices = crate::zarr::matrix::Source::new(root, group);
+        let mut candidates = Vec::with_capacity(list.len());
+        for entry in list {
+            let name = entry
                 .get("output")
                 .and_then(Value::as_object)
                 .and_then(|output| output.get("name"))
                 .and_then(Value::as_str)
-                == Some("global")
-        });
-        let chosen = global.unwrap_or(&list[0]);
-        let matrices = crate::zarr::matrix::Source::new(root, group);
-        let affine = transform::parse(&origin, chosen, axes.len(), axes.len(), &matrices)?;
-        Ok(Self {
-            input: axes.to_vec(),
-            output: axes.to_vec(),
-            affine,
-        })
+                .unwrap_or_default()
+                .to_string();
+            let affine = transform::parse(&origin, entry, axes.len(), axes.len(), &matrices)?;
+            candidates.push(GeometryCandidate {
+                name,
+                map: Self {
+                    input: axes.to_vec(),
+                    output: axes.to_vec(),
+                    affine,
+                },
+            });
+        }
+        Ok(candidates)
     }
 
-    fn draft(
+    fn draft_candidates(
         root: &Root,
         group: &str,
         attributes: &Map<String, Value>,
         axes: &[String],
-    ) -> Result<Self, Error> {
+    ) -> Result<Vec<GeometryCandidate>, Error> {
         let origin = root.tag(group);
         let specs = draft::specs_from_attributes(&origin, attributes.get("axes"))?;
         if specs
@@ -1011,27 +1071,33 @@ impl GeometryMap {
                         .any(|axis| !axis.channel && axis.name == *name)
                 })
         };
-        let chosen = transforms
+        let candidates = transforms
             .iter()
-            .find(|entry| entry.output_name == "global" && suitable(entry))
-            .or_else(|| transforms.iter().find(|entry| suitable(entry)))
-            .ok_or_else(|| Error::Unsupported {
+            .filter(|entry| suitable(entry))
+            .map(|entry| GeometryCandidate {
+                name: entry.output_name.clone(),
+                map: Self {
+                    input: entry.input.iter().map(|axis| axis.name.clone()).collect(),
+                    output: entry.output.iter().map(|axis| axis.name.clone()).collect(),
+                    affine: entry.affine.clone(),
+                },
+            })
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return Err(Error::Unsupported {
                 path: origin,
                 detail: "the spatial element maps into no spatial coordinate system".to_string(),
-            })?;
-        Ok(Self {
-            input: chosen.input.iter().map(|axis| axis.name.clone()).collect(),
-            output: chosen.output.iter().map(|axis| axis.name.clone()).collect(),
-            affine: chosen.affine.clone(),
-        })
+            });
+        }
+        Ok(candidates)
     }
 
-    fn named(
+    fn named_candidates(
         root: &Root,
         group: &str,
         attributes: &Map<String, Value>,
         axes: &[String],
-    ) -> Result<Self, Error> {
+    ) -> Result<Vec<GeometryCandidate>, Error> {
         let origin = root.tag(group);
         let systems_value = Value::Object(Map::from_iter([(
             "coordinateSystems".to_string(),
@@ -1056,7 +1122,7 @@ impl GeometryMap {
                 detail: "the element lists no coordinate transformations".to_string(),
             })?;
         let matrices = crate::zarr::matrix::Source::new(root, group);
-        let mut chosen: Option<(String, Vec<String>, Affine, Vec<String>)> = None;
+        let mut candidates = Vec::with_capacity(transforms.len());
         for transform in transforms {
             let endpoint = |key: &str| -> Result<&str, Error> {
                 transform
@@ -1124,24 +1190,22 @@ impl GeometryMap {
                 .iter()
                 .map(|axis| axis.name().to_string())
                 .collect::<Vec<_>>();
-            let entry = (output_name.to_string(), output_names, scaled, input_names);
-            if output_name == "global" {
-                chosen = Some(entry);
-                break;
-            }
-            if chosen.is_none() {
-                chosen = Some(entry);
-            }
+            candidates.push(GeometryCandidate {
+                name: output_name.to_string(),
+                map: Self {
+                    input: input_names,
+                    output: output_names,
+                    affine: scaled,
+                },
+            });
         }
-        let (_, output, affine, input) = chosen.ok_or_else(|| Error::Metadata {
-            path: origin,
-            detail: "the element maps into no spatial coordinate system".to_string(),
-        })?;
-        Ok(Self {
-            input,
-            output,
-            affine,
-        })
+        if candidates.is_empty() {
+            return Err(Error::Metadata {
+                path: origin,
+                detail: "the element maps into no spatial coordinate system".to_string(),
+            });
+        }
+        Ok(candidates)
     }
 
     fn input_column(&self, name: &str) -> Result<usize, String> {
@@ -1212,7 +1276,12 @@ impl GeometryMap {
     }
 }
 
-fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
+pub(crate) fn read_shapes(
+    root: &Root,
+    group: &str,
+    name: &str,
+    target: Option<&str>,
+) -> Result<Shapes, Error> {
     let origin = root.tag(group);
     let attributes = attributes(root, group)?;
     let encoding = encoding(root, group, &attributes)?;
@@ -1230,11 +1299,7 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
             detail: format!("the shapes element axes are {axes:?}, not x and y"),
         });
     }
-    let map = match Container::of_root(root)? {
-        Some(Container::Storage05) => GeometryMap::named(root, group, &attributes, &axes)?,
-        Some(Container::Storage04) => GeometryMap::draft(root, group, &attributes, &axes)?,
-        _ => GeometryMap::legacy(root, group, &attributes, &axes)?,
-    };
+    let map = GeometryMap::select(root, group, &attributes, &axes, target)?;
     let payload = hcs::join(group, "shapes.parquet");
     let bytes = read_payload(root, &payload)?.ok_or_else(|| Error::Unsupported {
         path: origin.clone(),
@@ -1600,7 +1665,13 @@ fn transform_rings(
         .collect()
 }
 
-fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
+fn read_points(
+    root: &Root,
+    group: &str,
+    name: &str,
+    target: Option<&str>,
+    attributes_present: bool,
+) -> Result<Points, Error> {
     let origin = root.tag(group);
     let attributes = attributes(root, group)?;
     let encoding = encoding(root, group, &attributes)?;
@@ -1612,7 +1683,8 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
     }
     require_version(root, group, &attributes, "0.2", "0.3")?;
     let mut named_columns = Vec::new();
-    if spatial_standard(root)?
+    if attributes_present
+        && spatial_standard(root)?
         && let Some(attrs) = attributes
             .get("spatialdata_attrs")
             .and_then(Value::as_object)
@@ -1645,11 +1717,7 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
             });
         }
     };
-    let map = match Container::of_root(root)? {
-        Some(Container::Storage05) => GeometryMap::named(root, group, &attributes, &axes)?,
-        Some(Container::Storage04) => GeometryMap::draft(root, group, &attributes, &axes)?,
-        _ => GeometryMap::legacy(root, group, &attributes, &axes)?,
-    };
+    let map = GeometryMap::select(root, group, &attributes, &axes, target)?;
     let payload = hcs::join(group, "points.parquet");
     let mut parts = root.children(&payload)?;
     parts.retain(|entry| part_number(entry).is_some());
@@ -1670,23 +1738,34 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
             path: root.tag(&path),
             detail: "a points parquet part listed by the group is missing".to_string(),
         })?;
-        let parquet = ParquetFile::open(&root.tag(&path), bytes)?;
-        if dims == 2 && parquet.column("z").is_some() {
-            return Err(Error::Metadata {
-                path: origin.clone(),
-                detail: "a two-dimensional points element carries a `z` column".to_string(),
-            });
-        }
-        let part_schema = parquet.schema_fields();
-        if let Some(expected) = &schema {
-            if expected != &part_schema {
+        let parquet = match attributes_present {
+            true => ParquetFile::open(&root.tag(&path), bytes)?,
+            false => {
+                let projection: Vec<&str> = match dims {
+                    3 => vec!["x", "y", "z"],
+                    _ => vec!["x", "y"],
+                };
+                ParquetFile::open_projected(&root.tag(&path), bytes, Some(&projection))?
+            }
+        };
+        if attributes_present {
+            if dims == 2 && parquet.column("z").is_some() {
                 return Err(Error::Metadata {
                     path: origin.clone(),
-                    detail: "the points parquet parts do not share one schema".to_string(),
+                    detail: "a two-dimensional points element carries a `z` column".to_string(),
                 });
             }
-        } else {
-            schema = Some(part_schema);
+            let part_schema = parquet.schema_fields();
+            if let Some(expected) = &schema {
+                if expected != &part_schema {
+                    return Err(Error::Metadata {
+                        path: origin.clone(),
+                        detail: "the points parquet parts do not share one schema".to_string(),
+                    });
+                }
+            } else {
+                schema = Some(part_schema);
+            }
         }
         let rows = parquet.rows();
         if (positions.len() as u64).saturating_add(rows as u64) > ELEMENT_LIMIT {
@@ -1725,63 +1804,92 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
             }
             positions.push(mapped);
         }
-        let (part_ids, excluded) = parquet.row_ids(&origin)?;
-        row_ids.extend(part_ids);
-        let reserved = |name: &str| {
-            name == "x" || name == "y" || (dims == 3 && name == "z") || excluded.contains(name)
-        };
-        let names = parquet.column_names();
-        if let Some(existing) = columns.as_mut() {
-            let expected = existing.len();
-            let extras = names.iter().filter(|name| !reserved(name)).count();
-            if extras != expected {
-                return Err(Error::Metadata {
-                    path: origin.clone(),
-                    detail: "the points parquet parts do not share one schema".to_string(),
-                });
-            }
-            for name in names {
-                if reserved(&name) {
-                    continue;
-                }
-                let values = parquet.cells(&origin, &name)?;
-                let target = existing
-                    .iter_mut()
-                    .find(|(held, _)| held == &name)
-                    .ok_or_else(|| Error::Metadata {
+        if attributes_present {
+            let (part_ids, excluded) = parquet.row_ids(&origin)?;
+            row_ids.extend(part_ids);
+            let reserved = |name: &str| {
+                name == "x" || name == "y" || (dims == 3 && name == "z") || excluded.contains(name)
+            };
+            let names = parquet.column_names();
+            if let Some(existing) = columns.as_mut() {
+                let expected = existing.len();
+                let extras = names.iter().filter(|name| !reserved(name)).count();
+                if extras != expected {
+                    return Err(Error::Metadata {
                         path: origin.clone(),
                         detail: "the points parquet parts do not share one schema".to_string(),
-                    })?;
-                target.1.extend(values);
-            }
-        } else {
-            let mut held = Vec::new();
-            for name in names {
-                if reserved(&name) {
-                    continue;
+                    });
                 }
-                let values = parquet.cells(&origin, &name)?;
-                held.push((name, values));
+                for name in names {
+                    if reserved(&name) {
+                        continue;
+                    }
+                    let values = parquet.cells(&origin, &name)?;
+                    let target = existing
+                        .iter_mut()
+                        .find(|(held, _)| held == &name)
+                        .ok_or_else(|| Error::Metadata {
+                            path: origin.clone(),
+                            detail: "the points parquet parts do not share one schema".to_string(),
+                        })?;
+                    target.1.extend(values);
+                }
+            } else {
+                let mut held = Vec::new();
+                for name in names {
+                    if reserved(&name) {
+                        continue;
+                    }
+                    let values = parquet.cells(&origin, &name)?;
+                    held.push((name, values));
+                }
+                columns = Some(held);
             }
-            columns = Some(held);
         }
     }
-    check_row_ids(&origin, &row_ids, false)?;
-    let columns = columns.unwrap_or_default();
-    for (key, column) in &named_columns {
-        if !columns.iter().any(|(name, _)| name == column) {
-            return Err(Error::Metadata {
-                path: origin.clone(),
-                detail: format!("the points `{key}` names the missing column `{column}`"),
-            });
+    if attributes_present {
+        check_row_ids(&origin, &row_ids, false)?;
+        let columns = columns.unwrap_or_default();
+        for (key, column) in &named_columns {
+            if !columns.iter().any(|(name, _)| name == column) {
+                return Err(Error::Metadata {
+                    path: origin.clone(),
+                    detail: format!("the points `{key}` names the missing column `{column}`"),
+                });
+            }
         }
+        return Ok(Points {
+            name: name.to_string(),
+            positions,
+            row_ids,
+            columns,
+        });
     }
+    let columns = Vec::new();
     Ok(Points {
         name: name.to_string(),
         positions,
-        row_ids,
+        row_ids: Vec::new(),
         columns,
     })
+}
+
+pub(crate) fn shape_element(
+    root: &Root,
+    group: &str,
+    name: &str,
+    target: Option<&str>,
+) -> Result<Shapes, Error> {
+    read_shapes(root, group, name, target)
+}
+
+pub(crate) fn point_positions(
+    root: &Root,
+    group: &str,
+    name: &str,
+    target: Option<&str>,
+) -> Result<Vec<[f64; 3]>, Error> {
+    Ok(read_points(root, group, name, target, false)?.positions)
 }
 
 fn part_number(name: &str) -> Option<u64> {
@@ -1812,7 +1920,15 @@ struct ParquetFile {
 
 impl ParquetFile {
     fn open(origin: &str, bytes: Vec<u8>) -> Result<Self, Error> {
-        let builder =
+        Self::open_projected(origin, bytes, None)
+    }
+
+    fn open_projected(
+        origin: &str,
+        bytes: Vec<u8>,
+        columns: Option<&[&str]>,
+    ) -> Result<Self, Error> {
+        let mut builder =
             ParquetRecordBatchReaderBuilder::try_new(Bytes::from(bytes)).map_err(|error| {
                 Error::Metadata {
                     path: origin.to_string(),
@@ -1830,11 +1946,28 @@ impl ParquetFile {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let schema = builder.schema().clone();
+        if let Some(columns) = columns {
+            let schema = builder.schema();
+            let indices = columns
+                .iter()
+                .map(|name| {
+                    schema.index_of(name).map_err(|_| Error::Metadata {
+                        path: origin.to_string(),
+                        detail: format!("the parquet file carries no `{name}` column"),
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let mask = parquet::arrow::ProjectionMask::roots(
+                builder.metadata().file_metadata().schema_descr(),
+                indices,
+            );
+            builder = builder.with_projection(mask);
+        }
         let reader = builder.build().map_err(|error| Error::Metadata {
             path: origin.to_string(),
             detail: format!("the parquet reader failed: {error}"),
         })?;
+        let schema = reader.schema().clone();
         let mut batches = Vec::new();
         for batch in reader {
             let batch = batch.map_err(|error| Error::Read {

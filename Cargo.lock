@@ -3843,6 +3843,7 @@ dependencies = [
  "grana-object",
  "grana-offscreen",
  "grana-optics",
+ "grana-page",
  "grana-pipeline",
  "grana-plugin-api",
  "grana-plugin-host",

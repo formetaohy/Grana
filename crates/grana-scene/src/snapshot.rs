@@ -9,6 +9,7 @@ pub struct Snapshot {
     dataset: Dataset,
     state: SceneState,
     overlays: Vec<(ObjectSetId, Overlay)>,
+    free_overlays: Vec<Overlay>,
 }
 
 impl Scene {
@@ -17,6 +18,7 @@ impl Scene {
             dataset: self.stored_dataset(),
             state: self.state(),
             overlays: self.overlays.snapshot(),
+            free_overlays: self.overlays.free().to_vec(),
         }
     }
 }
@@ -29,6 +31,9 @@ impl Snapshot {
             .expect("a scene snapshot matches the dataset it captured");
         for (set, overlay) in self.overlays {
             scene.overlays.set(set, overlay);
+        }
+        for overlay in self.free_overlays {
+            scene.overlays.push(overlay);
         }
         scene
     }

@@ -419,6 +419,72 @@ impl Reader {
         }
     }
 
+    pub(crate) fn is_spatial(&self) -> Result<bool, Error> {
+        match self {
+            Self::Zarr(image) => Ok(image.is_spatial()?),
+            Self::Tiff(_)
+            | Self::Bdv(_)
+            | Self::Czi(_)
+            | Self::Nd2(_)
+            | Self::Lif(_)
+            | Self::Mrc(_)
+            | Self::Ims(_)
+            | Self::Dicom(_)
+            | Self::Readout(_) => Ok(false),
+        }
+    }
+
+    pub(crate) fn spatial_system(&self) -> Option<&str> {
+        match self {
+            Self::Zarr(image) => image.spatial_system(),
+            Self::Tiff(_)
+            | Self::Bdv(_)
+            | Self::Czi(_)
+            | Self::Nd2(_)
+            | Self::Lif(_)
+            | Self::Mrc(_)
+            | Self::Ims(_)
+            | Self::Dicom(_)
+            | Self::Readout(_) => None,
+        }
+    }
+
+    pub(crate) fn spatial_shapes(&self, name: &str) -> Result<grana_format::zarr::Shapes, Error> {
+        match self {
+            Self::Zarr(image) => Ok(image.spatial_shapes(name)?),
+            Self::Tiff(_)
+            | Self::Bdv(_)
+            | Self::Czi(_)
+            | Self::Nd2(_)
+            | Self::Lif(_)
+            | Self::Mrc(_)
+            | Self::Ims(_)
+            | Self::Dicom(_)
+            | Self::Readout(_) => Err(Error::Unsupported {
+                path: PathBuf::new(),
+                detail: "the dataset is not a SpatialData store".to_string(),
+            }),
+        }
+    }
+
+    pub(crate) fn spatial_points(&self, name: &str) -> Result<Vec<[f64; 3]>, Error> {
+        match self {
+            Self::Zarr(image) => Ok(image.spatial_points(name)?),
+            Self::Tiff(_)
+            | Self::Bdv(_)
+            | Self::Czi(_)
+            | Self::Nd2(_)
+            | Self::Lif(_)
+            | Self::Mrc(_)
+            | Self::Ims(_)
+            | Self::Dicom(_)
+            | Self::Readout(_) => Err(Error::Unsupported {
+                path: PathBuf::new(),
+                detail: "the dataset is not a SpatialData store".to_string(),
+            }),
+        }
+    }
+
     pub(crate) fn decode(&self) -> Option<grana_format::zarr::Decode> {
         match self {
             Self::Zarr(image) => Some(image.decode()),
