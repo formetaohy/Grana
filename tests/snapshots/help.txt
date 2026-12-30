@@ -266,6 +266,7 @@ Arguments:
 Options:
       --headers-only   Validate headers and structure only, skipping pixel decoding
       --spacing <XYZ>  Voxel spacing in um
+      --time-pages     Read numbered TIFF frames as time frames
   -h, --help           Print help
 
 Examples:

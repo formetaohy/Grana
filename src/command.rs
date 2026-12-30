@@ -529,6 +529,8 @@ pub(crate) struct ValidateArgs {
     pub headers_only: bool,
     #[arg(long, value_name = "XYZ", help = "Voxel spacing in um")]
     pub spacing: Option<String>,
+    #[arg(long = "time-pages", help = "Read numbered TIFF frames as time frames")]
+    pub time_pages: bool,
 }
 
 #[derive(Subcommand)]

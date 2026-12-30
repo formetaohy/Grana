@@ -23,6 +23,9 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         if spacing.is_some() {
             return Err(spacing_target());
         }
+        if arguments.time_pages {
+            return Err(time_pages_target());
+        }
         if arguments.headers_only {
             return Err(headers_only_target());
         }
@@ -35,6 +38,9 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         if spacing.is_some() {
             return Err(spacing_target());
         }
+        if arguments.time_pages {
+            return Err(time_pages_target());
+        }
         if arguments.headers_only {
             return Err(headers_only_target());
         }
@@ -43,6 +49,9 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
     if is_zarr(target) {
         if spacing.is_some() {
             return Err(spacing_target());
+        }
+        if arguments.time_pages {
+            return Err(time_pages_target());
         }
         if arguments.headers_only {
             return Err(headers_only_target());
@@ -56,6 +65,7 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
                 true => grana_format::validate::Depth::HeadersOnly,
                 false => grana_format::validate::Depth::Full,
             },
+            arguments.time_pages,
         )
         .map_err(|error| Error::hinted(error.to_string(), RAW_HINT).coded(Code::Input))?
     {
@@ -63,6 +73,9 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
     }
     if spacing.is_some() {
         return Err(spacing_target());
+    }
+    if arguments.time_pages {
+        return Err(time_pages_target());
     }
     match grana_artifact::locate(target) {
         Ok(located) => {
@@ -318,6 +331,13 @@ fn spacing_target() -> Error {
     Error::invalid_hint(
         "--spacing applies to raw microscopy files",
         "pass --spacing with a raw microscopy file",
+    )
+}
+
+fn time_pages_target() -> Error {
+    Error::invalid_hint(
+        "--time-pages applies to raw microscopy files",
+        "pass --time-pages with a numbered TIFF folder",
     )
 }
 

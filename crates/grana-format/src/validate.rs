@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::core::live;
 use crate::core::model::{CheckReport, FileInfo, Finding, Severity};
+use crate::core::reader::Dataset;
 use crate::{Error, Format};
 
 const PER_CODE_LIMIT: usize = 20;
@@ -307,7 +308,69 @@ fn summary_of(info: &FileInfo) -> Option<Summary> {
     })
 }
 
-fn check_core(path: &Path, depth: Depth) -> Result<Option<Report>, Error> {
+fn finish_report(
+    path: &Path,
+    format: String,
+    name: String,
+    info: crate::core::Result<FileInfo>,
+    depth: Depth,
+    dataset: &mut dyn Dataset,
+) -> Report {
+    let summary = info.as_ref().ok().and_then(summary_of);
+    let checked = match depth {
+        Depth::Full => dataset.check(),
+        Depth::HeadersOnly => dataset.check_headers(),
+    };
+    let mut check = match checked {
+        Ok(report) => report,
+        Err(error) => failed_core_report(path, &format, &error),
+    };
+    if let Ok(info) = &info {
+        check.format = info.format.id.clone();
+    }
+    if let Some(acquisition) = live::assess_dataset(dataset, path) {
+        live::apply_to_check(&mut check, &acquisition);
+    }
+    check.assurance = dataset.file_assurance();
+    Report {
+        format,
+        name,
+        summary,
+        check,
+    }
+}
+
+fn check_sequence_time_pages(path: &Path, depth: Depth) -> Result<Option<Report>, Error> {
+    match crate::sequence::open_time_sequence(path) {
+        Ok(Some((info, mut dataset))) => Ok(Some(finish_report(
+            path,
+            crate::sequence::FORMAT_ID.to_string(),
+            "Numbered TIFF frame sequence".to_string(),
+            Ok(info),
+            depth,
+            dataset.as_mut(),
+        ))),
+        Ok(None) => Ok(None),
+        Err(error) => {
+            let check = failed_format_report(
+                path,
+                crate::sequence::FORMAT_ID,
+                &Error::open(Format::Readout, path, error.to_string()),
+            );
+            Ok(Some(Report {
+                format: crate::sequence::FORMAT_ID.to_string(),
+                name: "Numbered TIFF frame sequence".to_string(),
+                summary: None,
+                check,
+            }))
+        }
+    }
+}
+
+fn check_core(path: &Path, depth: Depth, time_pages: bool) -> Result<Option<Report>, Error> {
+    if time_pages && let Some(report) = check_sequence_time_pages(path, depth)? {
+        return Ok(Some(report));
+    }
     let registry = crate::readout::registry();
     let (reader, detection) = match registry.detect(path) {
         Ok(found) => found,
@@ -331,36 +394,22 @@ fn check_core(path: &Path, depth: Depth) -> Result<Option<Report>, Error> {
         }
     };
     let info = dataset.info();
-    let summary = info.as_ref().ok().and_then(summary_of);
-    let checked = match depth {
-        Depth::Full => dataset.check(),
-        Depth::HeadersOnly => dataset.check_headers(),
-    };
-    let mut check = match checked {
-        Ok(report) => report,
-        Err(error) => failed_core_report(path, &format, &error),
-    };
-    if let Ok(info) = &info {
-        check.format = info.format.id.clone();
-    }
-    if let Some(acquisition) = live::assess_dataset(dataset.as_ref(), path) {
-        live::apply_to_check(&mut check, &acquisition);
-    }
-    check.assurance = dataset.file_assurance();
-    Ok(Some(Report {
+    Ok(Some(finish_report(
+        path,
         format,
         name,
-        summary,
-        check,
-    }))
+        info,
+        depth,
+        dataset.as_mut(),
+    )))
 }
 
 pub fn check(path: &Path) -> Result<Option<Report>, Error> {
-    check_depth(path, Depth::Full)
+    check_depth(path, Depth::Full, false)
 }
 
-pub fn check_depth(path: &Path, depth: Depth) -> Result<Option<Report>, Error> {
-    if let Some(report) = check_core(path, depth)? {
+pub fn check_depth(path: &Path, depth: Depth, time_pages: bool) -> Result<Option<Report>, Error> {
+    if let Some(report) = check_core(path, depth, time_pages)? {
         return Ok(Some(report));
     }
     let (format, name, report) = if crate::czi::is_czi(path) {

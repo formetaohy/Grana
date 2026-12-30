@@ -339,9 +339,9 @@ impl Protocol {
             let cells_params = SurfaceParams::new(
                 settings.threshold,
                 grana_core::Reach::voxels(spacing, 3.0),
-                0.2,
+                settings.split,
                 cell_minimum_volume,
-                SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+                SurfaceFilter::new(0.0, 0.0, 0.0, settings.min_mean_intensity),
             )
             .with_polarity(match settings.background {
                 Some(_) => grana_object::Polarity::Bright,
@@ -698,6 +698,8 @@ struct CellTrackingSettings {
     seeded: bool,
     diameter: Option<f32>,
     background: Option<BackgroundContrast>,
+    split: f32,
+    min_mean_intensity: f32,
 }
 
 fn cell_tracking_settings(
@@ -729,14 +731,16 @@ fn cell_tracking_settings(
         let pixel = spacing.x().min(spacing.y());
         let object = 18.0 * pixel;
         return CellTrackingSettings {
-            threshold: Threshold::absolute(0.012 * span),
+            threshold: Threshold::local(0.2),
             contrast: 0.4,
-            seeded: true,
+            seeded: false,
             diameter: None,
             background: Some(BackgroundContrast {
                 radius: 1.1 * object,
                 ceiling: span,
             }),
+            split: 0.3,
+            min_mean_intensity: 0.015,
         };
     }
     if let Some(histogram) = histogram
@@ -752,6 +756,8 @@ fn cell_tracking_settings(
             seeded: true,
             diameter: Some(32.0),
             background: None,
+            split: 0.2,
+            min_mean_intensity: 0.0,
         };
     }
     if saturation >= 0.9 {
@@ -761,6 +767,8 @@ fn cell_tracking_settings(
             seeded: true,
             diameter: None,
             background: None,
+            split: 0.2,
+            min_mean_intensity: 0.0,
         };
     }
     if dark_below {
@@ -770,6 +778,8 @@ fn cell_tracking_settings(
             seeded: true,
             diameter: Some(32.0),
             background: None,
+            split: 0.2,
+            min_mean_intensity: 0.0,
         };
     }
     if volume {
@@ -790,6 +800,8 @@ fn cell_tracking_settings(
                 seeded: false,
                 diameter: None,
                 background: None,
+                split: 0.2,
+                min_mean_intensity: 0.0,
             };
         }
         return CellTrackingSettings {
@@ -798,6 +810,8 @@ fn cell_tracking_settings(
             seeded: true,
             diameter: None,
             background: None,
+            split: 0.2,
+            min_mean_intensity: 0.0,
         };
     }
     let faint = histogram.is_some_and(|histogram| {
@@ -815,6 +829,8 @@ fn cell_tracking_settings(
         seeded: true,
         diameter,
         background: None,
+        split: 0.2,
+        min_mean_intensity: 0.0,
     }
 }
 
