@@ -77,43 +77,59 @@ impl Image {
         let extent = pyramid.level(0).extent();
         let frames = pyramid.frame_count();
         let regions = tiles(extent);
-        let mut summaries = Vec::with_capacity(pyramid.channel_count());
-        for channel in 0..pyramid.channel_count() {
-            let info = &pyramid.channels()[channel];
-            let no_data = info.no_data();
-            let mut distribution = Distribution::new(info.format());
-            for time in 0..frames {
-                for region in &regions {
+        let channels = pyramid.channels();
+        let mut distributions = channels
+            .iter()
+            .map(|info| Distribution::new(info.format()))
+            .collect::<Vec<_>>();
+        for time in 0..frames {
+            for region in &regions {
+                for (channel, distribution) in distributions.iter_mut().enumerate() {
                     let data = self.read_region(time, 0, channel, region, &Warp::IDENTITY)?;
-                    distribution.add(&data, no_data);
+                    distribution.add(&data, channels[channel].no_data());
                 }
             }
-            if distribution.needs_histogram() {
-                distribution.prepare_histogram();
-                for time in 0..frames {
-                    for region in &regions {
+        }
+        let pending = distributions
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(channel, distribution)| {
+                distribution.needs_histogram().then(|| {
+                    distribution.prepare_histogram();
+                    channel
+                })
+            })
+            .collect::<Vec<_>>();
+        if !pending.is_empty() {
+            for time in 0..frames {
+                for region in &regions {
+                    for &channel in &pending {
                         let data = self.read_region(time, 0, channel, region, &Warp::IDENTITY)?;
-                        distribution.add(&data, no_data);
+                        distributions[channel].add(&data, channels[channel].no_data());
                     }
                 }
             }
-            summaries.push(distribution.summary());
         }
-        Ok(summaries)
+        Ok(distributions
+            .into_iter()
+            .map(Distribution::summary)
+            .collect())
     }
 
     pub fn slice_statistics(&self) -> Result<Vec<SliceStatistics>, Error> {
         let pyramid = self.pyramid();
         let extent = pyramid.level(0).extent();
         let frames = pyramid.frame_count();
-        let mut rows =
-            Vec::with_capacity(pyramid.channel_count() * frames as usize * extent.z() as usize);
-        for channel in 0..pyramid.channel_count() {
-            let info = &pyramid.channels()[channel];
-            let no_data = info.no_data();
-            for time in 0..frames {
-                for slice in 0..extent.z() {
-                    let ranges = [0..extent.x(), 0..extent.y(), slice..slice + 1];
+        let channels = pyramid.channels();
+        let mut per_channel = (0..channels.len())
+            .map(|_| Vec::with_capacity(frames as usize * extent.z() as usize))
+            .collect::<Vec<_>>();
+        for time in 0..frames {
+            for slice in 0..extent.z() {
+                let ranges = [0..extent.x(), 0..extent.y(), slice..slice + 1];
+                for (channel, rows) in per_channel.iter_mut().enumerate() {
+                    let info = &channels[channel];
+                    let no_data = info.no_data();
                     let data = self.read_region(time, 0, channel, &ranges, &Warp::IDENTITY)?;
                     let mut distribution = Distribution::new(info.format());
                     distribution.add(&data, no_data);
@@ -137,6 +153,6 @@ impl Image {
                 }
             }
         }
-        Ok(rows)
+        Ok(per_channel.into_iter().flatten().collect())
     }
 }

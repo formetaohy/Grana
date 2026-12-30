@@ -1,8 +1,8 @@
 use grana_base::sync::Cancel;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use grana_core::{
     Calibration, Census, ChannelInfo, Intensity, Measured, NoData, Pyramid, Statistics, VoxelData,
@@ -28,6 +28,7 @@ struct LevelArray {
     array: Arc<Array<dyn ReadableStorageTraits>>,
     layout: Layout,
     unit: [u32; 3],
+    channels: u32,
     no_data: NoData,
 }
 
@@ -109,6 +110,7 @@ pub struct GroupImage {
     intrinsic: Option<String>,
     counters: Counters,
     identity: Option<u64>,
+    cache_identity: OnceLock<Option<u64>>,
     views: Vec<View>,
     element: Element,
     calibration_declared: bool,
@@ -495,9 +497,11 @@ impl GroupImage {
                 }
                 Some(_) => {}
             }
+            let (unit, channels) = unit_shape(&array_path, &array, &layout)?;
             levels.push(LevelArray {
                 path: array_path.clone(),
-                unit: unit_shape(&array_path, &array, &layout)?,
+                unit,
+                channels,
                 array,
                 layout,
                 no_data: level_no_data,
@@ -631,6 +635,7 @@ impl GroupImage {
             intrinsic: metadata.source.name,
             counters,
             identity,
+            cache_identity: OnceLock::new(),
             views,
             element,
             calibration_declared: metadata.calibration.is_some(),
@@ -702,6 +707,21 @@ impl GroupImage {
 
     pub fn identity(&self) -> Option<u64> {
         self.identity
+    }
+
+    fn cache_identity(&self) -> Option<u64> {
+        *self.cache_identity.get_or_init(|| {
+            if self.identity.is_some() {
+                return self.identity;
+            }
+            let digest = dataset_digest(&self.root, &self.levels).ok().flatten()?;
+            let origin = self.root.tag(&self.group);
+            let mut identity = crate::zarr::identity::fold(&origin, digest);
+            if !self.warp.identity() {
+                identity = crate::zarr::witness::mix(identity, &self.warp.digest().to_le_bytes());
+            }
+            Some(identity)
+        })
     }
 
     pub fn stamps(
@@ -932,12 +952,13 @@ impl GroupImage {
         let view = self.views[channel];
         let ranges = [x.clone(), y.clone(), z.clone()];
         let unit = crate::zarr::tile::Unit {
-            identity: self.identity,
+            identity: self.cache_identity(),
             level: index,
             array: &level.array,
             layout: &level.layout,
             path: &level.path,
             shape: level.unit,
+            channels: level.channels,
             no_data: level.no_data,
             element: self.element,
         };
@@ -1195,7 +1216,7 @@ fn unit_shape(
     path: &str,
     array: &Array<dyn ReadableStorageTraits>,
     layout: &Layout,
-) -> Result<[u32; 3], Error> {
+) -> Result<([u32; 3], u32), Error> {
     let shape = if array.is_sharded() {
         array
             .effective_subchunk_shape()
@@ -1217,7 +1238,7 @@ fn unit_shape(
             detail: "the array chunk shape holds an empty side".to_string(),
         });
     }
-    Ok(layout.spatial(&shape))
+    Ok((layout.spatial(&shape), layout.chunk_channels(&shape)))
 }
 
 struct ChannelSet<'a> {
@@ -1390,6 +1411,7 @@ fn sample_range(
         layout: &level.layout,
         path: &level.path,
         shape: level.unit,
+        channels: level.channels,
         no_data: level.no_data,
         element,
     };

@@ -522,6 +522,8 @@ pub(crate) struct ValidateArgs {
         help = "Protocol, OME-Zarr or SpatialData store, project, raw microscopy file or manifest"
     )]
     pub target: PathBuf,
+    #[arg(long, value_name = "GROUP", help = "Explicit zarr group path")]
+    pub group: Option<String>,
     #[arg(
         long = "headers-only",
         help = "Validate headers and structure only, skipping pixel decoding"

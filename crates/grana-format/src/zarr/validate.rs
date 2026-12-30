@@ -306,15 +306,42 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
         }
         _ => false,
     };
-    validate_root(&root, consolidated, false)
+    validate_root(&root, consolidated, false, None)
 }
 
 pub fn validate_url(url: &str) -> Result<Validation, Error> {
     let root = Root::remote(url)?;
-    validate_root(&root, false, false)
+    validate_root(&root, false, false, None)
 }
 
-fn validate_root(root: &Root, consolidated: bool, measured: bool) -> Result<Validation, Error> {
+pub fn validate_group(path: &Path, group: &str) -> Result<Validation, Error> {
+    let root = Root::local(path)?;
+    let consolidated = match root.path() {
+        Some(local) if local.is_dir() => {
+            consolidate::verify(local).map_err(|detail| Error::Metadata {
+                path: root.tag("/"),
+                detail,
+            })?
+        }
+        _ => false,
+    };
+    validate_root(&root, consolidated, false, Some(group))
+}
+
+pub fn validate_url_group(url: &str, group: &str) -> Result<Validation, Error> {
+    let root = Root::remote(url)?;
+    validate_root(&root, false, false, Some(group))
+}
+
+fn validate_root(
+    root: &Root,
+    consolidated: bool,
+    measured: bool,
+    group: Option<&str>,
+) -> Result<Validation, Error> {
+    if let Some(group) = group {
+        return validate_selected(root, consolidated, measured, group);
+    }
     match spatial::Container::of_root(root)? {
         Some(spatial::Container::Storage04 | spatial::Container::Storage05) => {
             return validate_spatial(root, consolidated, measured);
@@ -444,6 +471,75 @@ fn validate_root(root: &Root, consolidated: bool, measured: bool) -> Result<Vali
     }
     let image = open_group_image(root.clone(), "/", measured)?;
     let summary = summarize(&image, &root.tag("/"))?;
+    Ok(Validation {
+        kind: Kind::OmeZarr,
+        version: summary.version,
+        series: 1,
+        levels: summary.levels,
+        extent: summary.extent,
+        spacing: summary.spacing,
+        orientation: summary.orientation,
+        calibration: summary.calibration,
+        frame_interval: summary.frame_interval,
+        channels: summary.channels,
+        frames: summary.frames,
+        images: 1,
+        labels: 0,
+        shapes: 0,
+        points: 0,
+        tables: 0,
+        consolidated,
+        systems: summary.systems,
+        transforms: summary.transforms,
+        scene: image.scene_info(),
+        notices: Vec::new(),
+    })
+}
+
+fn validate_selected(
+    root: &Root,
+    consolidated: bool,
+    measured: bool,
+    group: &str,
+) -> Result<Validation, Error> {
+    let trimmed = group.trim_matches('/');
+    if trimmed.is_empty() {
+        return Err(Error::Metadata {
+            path: root.tag("/"),
+            detail: "the selected zarr group path is empty".to_string(),
+        });
+    }
+    let path = format!("/{trimmed}");
+    if let Some(format) = root.bare_format(trimmed)? {
+        let image = open_group_image(root.clone(), &path, measured)?;
+        let mut summary = summarize(&image, &root.tag(&path))?;
+        summary.version = format!("v{format}");
+        return Ok(Validation {
+            kind: Kind::Array,
+            version: summary.version,
+            series: 1,
+            levels: summary.levels,
+            extent: summary.extent,
+            spacing: summary.spacing,
+            orientation: summary.orientation,
+            calibration: summary.calibration,
+            frame_interval: summary.frame_interval,
+            channels: summary.channels,
+            frames: summary.frames,
+            images: 1,
+            labels: 0,
+            shapes: 0,
+            points: 0,
+            tables: 0,
+            consolidated,
+            systems: 0,
+            transforms: 0,
+            scene: None,
+            notices: Vec::new(),
+        });
+    }
+    let image = open_group_image(root.clone(), &path, measured)?;
+    let summary = summarize(&image, &root.tag(&path))?;
     Ok(Validation {
         kind: Kind::OmeZarr,
         version: summary.version,
@@ -732,6 +828,39 @@ mod tests {
         let data = image.read_region(0, 0, 0, 0..2, 0..2, 0..2).unwrap();
         assert_eq!(data, VoxelData::U8(vec![1, 2, 3, 4, 5, 6, 7, 8]));
         let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn bare_v2_multichannel_array_reads_each_channel_and_validates_group() {
+        let root =
+            std::env::temp_dir().join(format!("grana-zarr-bare-group-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let group = root.join("volumes").join("raw");
+        std::fs::create_dir_all(&group).unwrap();
+        std::fs::write(root.join(".zgroup"), br#"{"zarr_format":2}"#).unwrap();
+        std::fs::write(
+            group.join(".zarray"),
+            br#"{"chunks":[2,2,2,2],"compressor":null,"dtype":"|u1","fill_value":0,"filters":null,"order":"C","shape":[3,2,2,2],"zarr_format":2}"#,
+        )
+        .unwrap();
+        let first = (0u8..8).chain(10u8..18).collect::<Vec<_>>();
+        let second = (20u8..28).chain([0u8; 8]).collect::<Vec<_>>();
+        std::fs::write(group.join("0.0.0.0"), first).unwrap();
+        std::fs::write(group.join("1.0.0.0"), second).unwrap();
+        let report = validate_group(&root, "volumes/raw").unwrap();
+        assert_eq!(report.kind(), Kind::Array);
+        assert_eq!(report.version(), "v2");
+        assert_eq!(report.extent(), [2, 2, 2]);
+        assert_eq!(report.channels(), 3);
+        let image = Image::open_group(&root, "/volumes/raw").unwrap();
+        for channel in 0..3 {
+            let expected = (0u8..8)
+                .map(|index| index + channel as u8 * 10)
+                .collect::<Vec<_>>();
+            let data = image.read_region(0, 0, channel, 0..2, 0..2, 0..2).unwrap();
+            assert_eq!(data, VoxelData::U8(expected));
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

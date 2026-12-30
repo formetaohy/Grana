@@ -1847,6 +1847,8 @@ fn default_axes(dimensions: usize) -> Option<Vec<serde_json::Value>> {
     let names: &[&str] = match dimensions {
         2 => &["y", "x"],
         3 => &["z", "y", "x"],
+        4 => &["c", "z", "y", "x"],
+        5 => &["t", "c", "z", "y", "x"],
         _ => return None,
     };
     Some(names.iter().map(|name| axis_value(name)).collect())

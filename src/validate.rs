@@ -19,6 +19,19 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         "--spacing",
         "pass --spacing 0.2,0.2,1.0",
     )?;
+    let group = match arguments.group.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim().trim_matches('/');
+            if trimmed.is_empty() {
+                return Err(Error::invalid_hint(
+                    "--group needs a zarr group path",
+                    "pass --group volumes/raw",
+                ));
+            }
+            Some(trimmed.to_string())
+        }
+        None => None,
+    };
     if grana_project::is_project(target) {
         if spacing.is_some() {
             return Err(spacing_target());
@@ -28,6 +41,9 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         }
         if arguments.headers_only {
             return Err(headers_only_target());
+        }
+        if group.is_some() {
+            return Err(group_target());
         }
         return validate_project(target);
     }
@@ -44,7 +60,7 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         if arguments.headers_only {
             return Err(headers_only_target());
         }
-        return validate_zarr(Some(remote), target);
+        return validate_zarr(Some(remote), target, group.as_deref());
     }
     if is_zarr(target) {
         if spacing.is_some() {
@@ -56,7 +72,10 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         if arguments.headers_only {
             return Err(headers_only_target());
         }
-        return validate_zarr(None, target);
+        return validate_zarr(None, target, group.as_deref());
+    }
+    if group.is_some() {
+        return Err(group_target());
     }
     if target.exists()
         && let Some(report) = grana_format::validate::check_depth(
@@ -341,6 +360,13 @@ fn time_pages_target() -> Error {
     )
 }
 
+fn group_target() -> Error {
+    Error::invalid_hint(
+        "--group applies to a zarr store",
+        "pass --group with an OME-Zarr or Zarr store",
+    )
+}
+
 fn is_zarr(path: &Path) -> bool {
     let extension = path
         .extension()
@@ -355,10 +381,16 @@ fn is_zarr(path: &Path) -> bool {
             .any(|marker| path.join(marker).is_file())
 }
 
-fn validate_zarr(remote: Option<&str>, target: &Path) -> Result<String, Error> {
-    let held = match remote {
-        Some(url) => grana_format::zarr::validate_remote_store(url),
-        None => grana_format::zarr::validate_store(target),
+fn validate_zarr(
+    remote: Option<&str>,
+    target: &Path,
+    group: Option<&str>,
+) -> Result<String, Error> {
+    let held = match (remote, group) {
+        (Some(url), Some(group)) => grana_format::zarr::validate_remote_group(url, group),
+        (Some(url), None) => grana_format::zarr::validate_remote_store(url),
+        (None, Some(group)) => grana_format::zarr::validate_store_group(target, group),
+        (None, None) => grana_format::zarr::validate_store(target),
     };
     let validation = held.map_err(|error| {
         let detail = error.to_string();
@@ -368,6 +400,9 @@ fn validate_zarr(remote: Option<&str>, target: &Path) -> Result<String, Error> {
     let extent = validation.extent();
     let spacing = validation.spacing();
     let mut output = format!("ok {} {}\n", validation.kind().name(), target.display());
+    if let Some(group) = group {
+        output.push_str(&format!("  group {group}\n"));
+    }
     output.push_str(&format!(
         "  version {}, {} series, {}x{}x{} voxels, spacing {}x{}x{}, {} calibration, dt {}\n",
         validation.version(),

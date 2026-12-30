@@ -76,7 +76,8 @@ pub fn spatial_tables(root: &Root) -> Result<Tables, Error> {
 pub use tile::{Decode, clear as clear_decode_cache, drain as drain_decode};
 pub use validate::{
     Kind as ValidationKind, Validation, calibration_name, validate as validate_store,
-    validate_url as validate_remote_store,
+    validate_group as validate_store_group, validate_url as validate_remote_store,
+    validate_url_group as validate_remote_group,
 };
 pub use write::{
     Resume, resume_chunks, write_image, write_image_budgeted, write_image_resumable,

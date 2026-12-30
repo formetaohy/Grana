@@ -19,7 +19,7 @@ pub struct Neuron {
 }
 
 impl Neuron {
-    pub fn read(path: &Path) -> Result<Self, Error> {
+    pub fn read(path: &Path) -> Result<Vec<Self>, Error> {
         let text = std::fs::read_to_string(path).map_err(|error| Error::ReconstructionRead {
             detail: format!("{}: {error}", path.display()),
         })?;
@@ -31,7 +31,7 @@ impl Neuron {
         })
     }
 
-    pub fn parse(text: &str) -> Result<Self, Error> {
+    pub fn parse(text: &str) -> Result<Vec<Self>, Error> {
         let mut records = Vec::new();
         for (line, source) in text.lines().enumerate() {
             let source = source.trim();
@@ -71,10 +71,10 @@ impl Neuron {
             }
         }
         let mut parents = vec![None; records.len()];
-        let mut roots = Vec::new();
+        let mut root_order = Vec::new();
         for (index, record) in records.iter().enumerate() {
             if record.6 < 0 {
-                roots.push(index as u32);
+                root_order.push(index);
                 continue;
             }
             let parent = slots
@@ -109,62 +109,82 @@ impl Neuron {
                 state[node] = 2;
             }
         }
-        let mut children = vec![0u32; records.len()];
-        let mut edges = Vec::with_capacity(records.len());
-        for (index, parent) in parents.iter().enumerate() {
-            if let Some(parent) = parent {
-                children[*parent] += 1;
-                edges.push([*parent as u32, index as u32]);
+        let mut root_of = vec![0usize; records.len()];
+        for (index, slot) in root_of.iter_mut().enumerate() {
+            let mut cursor = index;
+            while let Some(parent) = parents[cursor] {
+                cursor = parent;
             }
+            *slot = cursor;
         }
-        let nodes = records
-            .iter()
-            .map(|record| {
-                let radius = if record.5.is_finite() && record.5 > 0.0 {
-                    record.5 as f32
-                } else {
-                    0.5
+        let mut groups: HashMap<usize, Vec<usize>> = HashMap::with_capacity(root_order.len());
+        for (index, root) in root_of.iter().copied().enumerate() {
+            groups.entry(root).or_default().push(index);
+        }
+        let mut neurons = Vec::with_capacity(root_order.len());
+        for root in root_order {
+            let members = &groups[&root];
+            let mut local = vec![u32::MAX; records.len()];
+            for (position, member) in members.iter().enumerate() {
+                local[*member] = position as u32;
+            }
+            let nodes = members
+                .iter()
+                .map(|member| {
+                    let record = records[*member];
+                    let radius = if record.5.is_finite() && record.5 > 0.0 {
+                        record.5 as f32
+                    } else {
+                        0.5
+                    };
+                    [record.2 as f32, record.3 as f32, record.4 as f32, radius]
+                })
+                .collect::<Vec<_>>();
+            let root_local = local[root] as usize;
+            let mut children = vec![0u32; members.len()];
+            let mut edges = Vec::new();
+            let mut tips = 0u32;
+            let mut junctions = 0u32;
+            let mut length = 0.0f64;
+            let mut weighted = 0.0f64;
+            for (position, member) in members.iter().copied().enumerate() {
+                let Some(parent) = parents[member] else {
+                    continue;
                 };
-                [record.2 as f32, record.3 as f32, record.4 as f32, radius]
-            })
-            .collect::<Vec<_>>();
-        let mut tips = 0u32;
-        let mut junctions = 0u32;
-        for (index, count) in children.iter().copied().enumerate() {
-            if count == 0 {
-                tips += 1;
-            } else if count >= 2 && parents[index].is_some() {
-                junctions += 1;
+                let parent_local = local[parent];
+                children[parent_local as usize] += 1;
+                edges.push([parent_local, position as u32]);
+                let start = records[parent];
+                let end = records[member];
+                let reach = ((end.2 - start.2).powi(2)
+                    + (end.3 - start.3).powi(2)
+                    + (end.4 - start.4).powi(2))
+                .sqrt();
+                length += reach;
+                weighted += reach * (start.5 + end.5);
             }
+            for (position, count) in children.iter().copied().enumerate() {
+                if count == 0 {
+                    tips += 1;
+                } else if count >= 2 && position != root_local {
+                    junctions += 1;
+                }
+            }
+            let stems = children[root_local].max(1);
+            let diameter = if length > 0.0 { weighted / length } else { 0.0 };
+            neurons.push(Self {
+                skeleton: Skeleton::new(nodes, edges),
+                roots: vec![root_local as u32],
+                length,
+                diameter,
+                nodes: members.len() as u32,
+                tips,
+                branches: tips + junctions,
+                junctions,
+                stems,
+            });
         }
-        let stems = roots
-            .iter()
-            .map(|root| children[*root as usize].max(1))
-            .sum::<u32>();
-        let mut length = 0.0f64;
-        let mut weighted = 0.0f64;
-        for [first, second] in &edges {
-            let first = *first as usize;
-            let second = *second as usize;
-            let a = records[first];
-            let b = records[second];
-            let reach = ((b.2 - a.2).powi(2) + (b.3 - a.3).powi(2) + (b.4 - a.4).powi(2)).sqrt();
-            length += reach;
-            weighted += reach * (a.5 + b.5);
-        }
-        let diameter = if length > 0.0 { weighted / length } else { 0.0 };
-        let skeleton = Skeleton::new(nodes, edges);
-        Ok(Self {
-            skeleton,
-            roots,
-            length,
-            diameter,
-            nodes: records.len() as u32,
-            tips,
-            branches: tips + junctions,
-            junctions,
-            stems,
-        })
+        Ok(neurons)
     }
 
     pub fn skeleton(&self) -> &Skeleton {
@@ -314,17 +334,22 @@ mod tests {
             vec![[0, 1], [1, 2], [2, 0]],
         );
         let text = text(&[fork, cycle]);
-        let neuron = Neuron::parse(&text).unwrap();
-        assert_eq!(neuron.nodes(), 7);
-        assert_eq!(neuron.roots().len(), 2);
-        assert!(neuron.length() > 0.0);
+        let neurons = Neuron::parse(&text).unwrap();
+        assert_eq!(neurons.len(), 2);
+        assert_eq!(neurons[0].nodes(), 4);
+        assert_eq!(neurons[1].nodes(), 3);
+        assert_eq!(neurons[0].roots().len(), 1);
+        assert_eq!(neurons[1].roots().len(), 1);
+        assert!(neurons[0].length() > 0.0);
+        assert!(neurons[1].length() > 0.0);
     }
 
     #[test]
     fn swc_tree_measures_length_and_terminal_tips() {
-        let neuron =
+        let neurons =
             Neuron::parse("1 3 0 0 0 0.5 -1\n2 3 1 0 0 0.5 1\n3 3 2 1 0 0.5 2\n4 3 2 -1 0 0.5 2\n")
                 .unwrap();
+        let neuron = &neurons[0];
         assert_eq!(neuron.nodes(), 4);
         assert_eq!(neuron.stems(), 1);
         assert_eq!(neuron.junctions(), 1);

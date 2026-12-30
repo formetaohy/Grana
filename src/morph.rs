@@ -45,8 +45,9 @@ pub(crate) fn run(arguments: MorphArgs) -> Result<String, Error> {
             .to_string();
         *stem_counts.entry(stem).or_insert(0usize) += 1;
     }
+    let mut rows = 0usize;
     for file in &files {
-        let neuron = grana_interop::Neuron::read(file).map_err(|error| {
+        let neurons = grana_interop::Neuron::read(file).map_err(|error| {
             Error::failed(error.to_string())
                 .coded(Code::Input)
                 .with_hint(Some("check the SWC records and parent links"))
@@ -55,7 +56,7 @@ pub(crate) fn run(arguments: MorphArgs) -> Result<String, Error> {
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or_default();
-        let name = if stem_counts.get(stem).copied().unwrap_or(0) > 1 {
+        let base = if stem_counts.get(stem).copied().unwrap_or(0) > 1 {
             let parent = file
                 .parent()
                 .and_then(Path::file_name)
@@ -65,27 +66,34 @@ pub(crate) fn run(arguments: MorphArgs) -> Result<String, Error> {
         } else {
             stem.to_string()
         };
-        let name = name.as_str();
-        table.push([
-            name.to_string(),
-            neuron.nodes().to_string(),
-            format!("{:.3}", neuron.length()),
-            format!("{:.3}", neuron.diameter()),
-            neuron.tips().to_string(),
-            neuron.branches().to_string(),
-            neuron.junctions().to_string(),
-            neuron.stems().to_string(),
-        ]);
-        csv.push_str(&grana_measure::csv::line(&[
-            name,
-            &neuron.nodes().to_string(),
-            &format!("{:.3}", neuron.length()),
-            &format!("{:.3}", neuron.diameter()),
-            &neuron.tips().to_string(),
-            &neuron.branches().to_string(),
-            &neuron.junctions().to_string(),
-            &neuron.stems().to_string(),
-        ]));
+        for (index, neuron) in neurons.iter().enumerate() {
+            let name = match neurons.len() > 1 {
+                true => format!("{base}#{}", index + 1),
+                false => base.clone(),
+            };
+            let name = name.as_str();
+            table.push([
+                name.to_string(),
+                neuron.nodes().to_string(),
+                format!("{:.3}", neuron.length()),
+                format!("{:.3}", neuron.diameter()),
+                neuron.tips().to_string(),
+                neuron.branches().to_string(),
+                neuron.junctions().to_string(),
+                neuron.stems().to_string(),
+            ]);
+            csv.push_str(&grana_measure::csv::line(&[
+                name,
+                &neuron.nodes().to_string(),
+                &format!("{:.3}", neuron.length()),
+                &format!("{:.3}", neuron.diameter()),
+                &neuron.tips().to_string(),
+                &neuron.branches().to_string(),
+                &neuron.junctions().to_string(),
+                &neuron.stems().to_string(),
+            ]));
+            rows += 1;
+        }
     }
     if let Some(path) = &arguments.csv {
         grana_file::write(path, csv.as_bytes()).map_err(|error| {
@@ -96,7 +104,7 @@ pub(crate) fn run(arguments: MorphArgs) -> Result<String, Error> {
             .coded(Code::Output)
         })?;
     }
-    let noun = crate::format::noun(files.len(), "neuron");
+    let noun = crate::format::noun(rows, "neuron");
     Ok(format!("morph {noun}\n{}", table.render()))
 }
 

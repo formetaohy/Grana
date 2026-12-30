@@ -48,6 +48,17 @@ impl Layout {
         y: Range<u32>,
         z: Range<u32>,
     ) -> Vec<Range<u64>> {
+        self.ranges_channels(time, channel..channel + 1, x, y, z)
+    }
+
+    pub(crate) fn ranges_channels(
+        &self,
+        time: u64,
+        channels: Range<u64>,
+        x: Range<u32>,
+        y: Range<u32>,
+        z: Range<u32>,
+    ) -> Vec<Range<u64>> {
         assert!(
             time < u64::from(self.frames),
             "the frame lies inside the layout"
@@ -58,7 +69,7 @@ impl Layout {
                 if Some(axis) == self.time {
                     time..time + 1
                 } else if Some(axis) == self.channel {
-                    channel..channel + 1
+                    channels.clone()
                 } else if let Some(index) =
                     (0..3).find(|component| self.space[*component] == Some(axis))
                 {
@@ -69,6 +80,22 @@ impl Layout {
                 }
             })
             .collect()
+    }
+
+    pub(crate) fn channel_outer(&self) -> bool {
+        let Some(channel) = self.channel else {
+            return false;
+        };
+        self.space.iter().flatten().all(|space| channel < *space)
+    }
+
+    pub(crate) fn chunk_channels(&self, shape: &[u64]) -> u32 {
+        match self.channel {
+            Some(axis) => u32::try_from(shape[axis])
+                .expect("a chunk shape fits the supported range")
+                .max(1),
+            None => 1,
+        }
     }
 
     pub(crate) fn spatial(&self, shape: &[u64]) -> [u32; 3] {

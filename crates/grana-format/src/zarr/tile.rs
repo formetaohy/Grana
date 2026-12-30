@@ -144,6 +144,7 @@ pub(crate) struct Unit<'a> {
     pub(crate) layout: &'a Layout,
     pub(crate) path: &'a str,
     pub(crate) shape: [u32; 3],
+    pub(crate) channels: u32,
     pub(crate) no_data: NoData,
     pub(crate) element: Element,
 }
@@ -155,7 +156,7 @@ static PAGES: OnceLock<Cache> = OnceLock::new();
 const DECODE_CACHE: u64 = 512 << 20;
 
 fn pages() -> &'static Cache {
-    PAGES.get_or_init(|| Pages::new(DECODE_CACHE, |block: &Block| block.data.bytes()))
+    PAGES.get_or_init(|| Pages::sharded(DECODE_CACHE, |block: &Block| block.data.bytes(), 1))
 }
 
 pub fn clear() -> u64 {
@@ -207,11 +208,21 @@ fn serve(
         detail: "the requested region exceeds the voxel budget".to_string(),
     })?;
     gain.requested += voxels as u64 * format.bytes() as u64;
+    let channels = match unit.channels > 1 && unit.layout.channel_outer() {
+        true => unit.channels,
+        false => 1,
+    };
+    let group = channel / channels;
+    let base = group * channels;
+    let available = u32::try_from(unit.layout.channel_count())
+        .expect("the channel count fits the supported range");
+    let span = channels.min(available - base);
     let mut output = VoxelData::filled(unit.no_data, voxels);
     let cache = pages();
     let shape = unit.shape;
     let sized = grana_core::voxel_count(shape, format.bytes()).is_some_and(|count| {
-        count as u64 * format.bytes() as u64 * element.components() as u64 <= cache.capacity()
+        count as u64 * format.bytes() as u64 * element.components() as u64 * u64::from(channels)
+            <= cache.capacity()
     });
     let identity = unit.identity.filter(|_| sized);
     if identity.is_none() {
@@ -236,12 +247,12 @@ fn serve(
                             identity,
                             level: unit.level as u32,
                             time,
-                            channel,
+                            channel: group,
                             coord,
                         },
-                        || block(unit, time, channel, origin, gain),
+                        || block(unit, time, base, span, origin, gain),
                     )?,
-                    None => Arc::new(block(unit, time, channel, origin, gain)?),
+                    None => Arc::new(block(unit, time, base, span, origin, gain)?),
                 };
                 copy(Stage {
                     block: &block,
@@ -250,6 +261,7 @@ fn serve(
                     ranges,
                     components: element.components(),
                     component: component as usize,
+                    channel: (channel - base) as usize,
                 });
             }
         }
@@ -261,10 +273,11 @@ fn block(
     unit: &Unit<'_>,
     time: u32,
     channel: u32,
+    channels: u32,
     origin: [u32; 3],
     gain: &mut Decode,
 ) -> Result<Block, Error> {
-    let data = decode(unit, time, channel, origin, gain)?;
+    let data = decode(unit, time, channel, channels, origin, gain)?;
     let layout = unit.layout;
     let shape = unit.shape;
     Ok(Block {
@@ -281,6 +294,7 @@ fn decode(
     unit: &Unit<'_>,
     time: u32,
     channel: u32,
+    channels: u32,
     origin: [u32; 3],
     gain: &mut Decode,
 ) -> Result<VoxelData, Error> {
@@ -290,9 +304,9 @@ fn decode(
         let start = origin[axis];
         start..(origin[axis] + unit.shape[axis]).min(limits[axis])
     });
-    let ranges = layout.ranges(
+    let ranges = layout.ranges_channels(
         u64::from(time),
-        u64::from(channel),
+        u64::from(channel)..u64::from(channel) + u64::from(channels),
         ranges[0].clone(),
         ranges[1].clone(),
         ranges[2].clone(),
@@ -313,9 +327,11 @@ struct Stage<'a> {
     ranges: &'a [Range<u32>; 3],
     components: usize,
     component: usize,
+    channel: usize,
 }
 
 struct Span {
+    base: usize,
     extent: [usize; 3],
     origin: [usize; 3],
     length: [usize; 3],
@@ -329,6 +345,7 @@ fn copy(stage: Stage<'_>) {
         ranges,
         components,
         component,
+        channel,
     } = stage;
     let mut source_origin = [0usize; 3];
     let mut target_origin = [0usize; 3];
@@ -343,7 +360,10 @@ fn copy(stage: Stage<'_>) {
         target_origin[axis] = (start - ranges[axis].start) as usize;
         length[axis] = (end - start) as usize;
     }
+    let volume =
+        (block.extent.x() as usize) * (block.extent.y() as usize) * (block.extent.z() as usize);
     let source = Span {
+        base: channel * volume * components,
         extent: [
             block.extent.x() as usize,
             block.extent.y() as usize,
@@ -353,6 +373,7 @@ fn copy(stage: Stage<'_>) {
         length,
     };
     let target = Span {
+        base: 0,
         extent: [
             (ranges[0].end - ranges[0].start) as usize,
             (ranges[1].end - ranges[1].start) as usize,
@@ -427,10 +448,11 @@ fn rows<T: Copy>(
                         + y
                         + target_span.extent[1] * (target_span.origin[2] + z));
             if components == 1 {
-                target[to..to + length[0]].copy_from_slice(&source[at..at + length[0]]);
+                let base = source_span.base + at;
+                target[to..to + length[0]].copy_from_slice(&source[base..base + length[0]]);
             } else {
                 for x in 0..length[0] {
-                    target[to + x] = source[(at + x) * components + component];
+                    target[to + x] = source[source_span.base + (at + x) * components + component];
                 }
             }
         }

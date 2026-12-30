@@ -72,9 +72,14 @@ where
     E: Clone + Send + Sync,
 {
     pub fn new(capacity: u64, size: fn(&V) -> u64) -> Self {
+        Self::sharded(capacity, size, SHARDS)
+    }
+
+    pub fn sharded(capacity: u64, size: fn(&V) -> u64, shards: usize) -> Self {
         assert!(capacity > 0, "a page cache holds at least one byte");
+        assert!(shards > 0, "a page cache holds at least one shard");
         Self {
-            shards: (0..SHARDS)
+            shards: (0..shards)
                 .map(|_| {
                     Shard(Mutex::new(Held {
                         rows: Rows::new(),
@@ -91,10 +96,9 @@ where
     }
 
     pub fn scoped(capacity: u64, scopes: &'static AtomicUsize, size: fn(&V) -> u64) -> Self {
-        Self {
-            scopes: Some(scopes),
-            ..Self::new(capacity, size)
-        }
+        let mut held = Self::new(capacity, size);
+        held.scopes = Some(scopes);
+        held
     }
 
     pub fn capacity(&self) -> u64 {
@@ -108,12 +112,12 @@ where
     }
 
     fn share(&self) -> u64 {
-        (self.capacity() / (SHARDS as u64 * 2)).max(1)
+        (self.capacity() / (self.shards.len() as u64 * 2)).max(1)
     }
 
     fn large_capacity(&self) -> u64 {
         self.capacity()
-            .saturating_sub(self.share().saturating_mul(SHARDS as u64))
+            .saturating_sub(self.share().saturating_mul(self.shards.len() as u64))
             .max(self.share())
     }
 
