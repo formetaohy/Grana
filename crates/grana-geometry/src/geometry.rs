@@ -15,13 +15,17 @@ use crate::reframe::Reframe;
 pub fn write_blob<T: Decode>(stored: &Stored<T>, writer: &mut Encoder<'_>) {
     match stored {
         Stored::Resident(payload) => match usize::try_from(payload.stored_bytes()) {
-            Ok(length) => {
+            Ok(length) if u32::try_from(length).is_ok() => {
                 writer.blob_from_writer(length, &mut |sink| payload.encode_to(sink));
             }
+            Ok(_) => writer.fail("a stored blob holds fewer than four billion bytes"),
             Err(_) => writer.fail("the resident geometry fits in memory"),
         },
         Stored::Paged(page) => match page.source() {
-            Ok(Some((length, mut source))) => writer.blob_from(length as usize, &mut source),
+            Ok(Some((length, mut source))) if u32::try_from(length).is_ok() => {
+                writer.blob_from(length as usize, &mut source);
+            }
+            Ok(Some(_)) => writer.fail("a stored blob holds fewer than four billion bytes"),
             Ok(None) => writer.fail("the paged geometry keeps its bytes"),
             Err(error) => writer.fail(&error.to_string()),
         },

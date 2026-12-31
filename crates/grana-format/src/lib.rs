@@ -19,6 +19,7 @@ pub mod metaimage;
 pub mod mrc;
 pub mod nd2;
 pub mod nifti;
+pub mod nnunet;
 pub mod oif;
 pub mod oir;
 pub mod ome;

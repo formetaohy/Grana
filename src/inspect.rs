@@ -1,4 +1,5 @@
 mod dataset;
+mod nnunet;
 mod plate;
 mod project;
 mod results;
@@ -112,6 +113,22 @@ fn describe(input: &str, options: &Options<'_>) -> Result<String, String> {
             return Err(unsupported("csv table"));
         }
         return csv_summary(path);
+    }
+    if path.is_dir() && grana_format::nnunet::is_dataset(path) {
+        if options.spacing.is_some()
+            || options.series.is_some()
+            || options.group.is_some()
+            || !options.selection.is_empty()
+            || options.time_pages
+        {
+            return Err(
+                "the dataset options apply to a single image, not an nnU-Net folder".to_string(),
+            );
+        }
+        if statistics {
+            return Err(unsupported("nnU-Net folder"));
+        }
+        return nnunet::summary(path);
     }
     if options.series.is_none() && options.group.is_none() && options.selection.is_empty() {
         let source = dataset::source(

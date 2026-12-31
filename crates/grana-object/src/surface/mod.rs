@@ -34,8 +34,8 @@ impl Drop for BuildGuard {
     }
 }
 pub use topology::{
-    Basin, BasinParts, Seam, SurfacePatches, SurfaceTopology, TopologyGeometry, TopologyInfo,
-    TopologyProbe,
+    Basin, BasinParts, Seam, SurfacePatches, SurfaceTopology, TOPOLOGY_BYTES_LIMIT,
+    TopologyGeometry, TopologyInfo, TopologyProbe,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -538,6 +538,13 @@ impl SurfaceSet {
             "a removed surface names the watershed basins of its topology"
         );
         self.topology = Some(topology);
+        self
+    }
+
+    pub fn without_topology(mut self) -> Self {
+        self.topology = None;
+        self.leaves.clear();
+        self.removed.clear();
         self
     }
 

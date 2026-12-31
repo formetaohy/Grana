@@ -664,6 +664,30 @@ impl SurfaceBuilder {
             peak = measured.peak,
             "the surface detection reports its allocation"
         );
+        let bytes = topology.encoded_bytes();
+        let limit = grana_object::TOPOLOGY_BYTES_LIMIT;
+        if bytes > limit {
+            grana_base::warn!(
+                target: "grana::analysis",
+                bytes,
+                limit,
+                "the surface topology exceeds its storage budget and is not kept"
+            );
+            let Some(set) = cut::cut(
+                &topology,
+                self.params.cut(),
+                &[],
+                desired,
+                Some(store),
+                Some(cancel),
+                self.seed_policy == SeedPolicy::Strict,
+            )?
+            else {
+                return Ok(SurfaceScan::Empty);
+            };
+            progress(step, step);
+            return Ok(SurfaceScan::Set(Box::new(set.without_topology())));
+        }
         let topology = TopologyGeometry::paged(store, topology)
             .map_err(|error| Fault::external(error.to_string()))?;
         let loaded = topology

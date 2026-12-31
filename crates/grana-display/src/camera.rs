@@ -4,7 +4,7 @@ use crate::slice::Slice;
 
 const PITCH_LIMIT: f32 = 1.45;
 const GOLDEN_ANGLE: f32 = 2.399_963_2;
-const DISTANCE_LIMIT: f32 = 1.0e7;
+const DISTANCE_LIMIT: f32 = 1.0e9;
 pub const APERTURE_LIMIT: f32 = 1.0e4;
 pub const FOCUS_LIMIT: f32 = DISTANCE_LIMIT;
 pub(crate) const IMAGE_UP: Vec3 = Vec3::NEG_Y;

@@ -432,6 +432,12 @@ pub fn check_depth(path: &Path, depth: Depth, time_pages: bool) -> Result<Option
             "BigDataViewer XML + HDF5 dataset",
             crate::bdv::check(path),
         )
+    } else if crate::nnunet::is_dataset(path) {
+        (
+            crate::nnunet::FORMAT_ID,
+            "nnU-Net 3D dataset",
+            crate::nnunet::check(path, depth),
+        )
     } else {
         return Ok(None);
     };

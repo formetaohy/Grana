@@ -11,6 +11,8 @@ use grana_core::{Basis, Extent, Level, Stretch};
 
 use crate::intensity::{AccumulatorParts, SampleAccumulator};
 
+pub const TOPOLOGY_BYTES_LIMIT: u64 = 1 << 30;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BasinParts {
     pub reach: u32,
@@ -427,6 +429,10 @@ impl SurfaceTopology {
 
     pub fn level(&self) -> usize {
         self.info.resolution()
+    }
+
+    pub fn encoded_bytes(&self) -> u64 {
+        self.stored_bytes() as u64
     }
 
     pub fn basins(&self) -> &[Basin] {

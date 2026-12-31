@@ -32,11 +32,23 @@ impl Labels {
             path: root.tag("/"),
             detail: error.to_string(),
         })?;
-        let names = names(&root.tag("/"), opened.attributes())?;
+        let attributes = opened.attributes();
         let readable = root.readable();
+        if crate::zarr::hcs::fields(attributes).contains_key("image-label") {
+            let name = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("labels");
+            let image = image(&root, "/", name, readable, None)?;
+            return Ok(Self {
+                images: vec![image],
+            });
+        }
+        let names = names(&root.tag("/"), attributes)?;
         let mut images = Vec::with_capacity(names.len());
         for name in names {
-            images.push(image(&root, "/", &name, readable.clone(), None)?);
+            let group = crate::zarr::hcs::join("/", &name);
+            images.push(image(&root, &group, &name, readable.clone(), None)?);
         }
         Ok(Self { images })
     }
@@ -229,13 +241,8 @@ pub(crate) fn read_at(root: &Root, group: &str, frame: &Frame) -> Result<Labels,
     let names = names(&root.tag(&labels_group), opened.attributes())?;
     let mut images = Vec::with_capacity(names.len());
     for name in names {
-        images.push(image(
-            root,
-            &labels_group,
-            &name,
-            readable.clone(),
-            Some(frame),
-        )?);
+        let group = crate::zarr::hcs::join(&labels_group, &name);
+        images.push(image(root, &group, &name, readable.clone(), Some(frame))?);
     }
     Ok(Labels { images })
 }
@@ -325,27 +332,25 @@ pub fn archive_names(root: &Root) -> Result<Vec<String>, Error> {
 
 fn image(
     root: &Root,
-    labels_group: &str,
+    group_path: &str,
     name: &str,
     store: Arc<dyn ReadableStorageTraits>,
     frame: Option<&Frame>,
 ) -> Result<Label, Error> {
-    let group_path = crate::zarr::hcs::join(labels_group, name);
-    let origin = root.tag(&group_path);
-    let group = Group::open(root.listable(), &group_path).map_err(|error| Error::Open {
+    let origin = root.tag(group_path);
+    let group = Group::open(root.listable(), group_path).map_err(|error| Error::Open {
         path: origin.clone(),
         detail: error.to_string(),
     })?;
-    let metadata = metadata::parse(root, &group_path, group.attributes()).map_err(|error| {
-        Error::Metadata {
+    let metadata =
+        metadata::parse(root, group_path, group.attributes()).map_err(|error| Error::Metadata {
             path: origin.clone(),
             detail: error.to_string(),
-        }
-    })?;
+        })?;
     let mut frames = None;
     let mut levels = Vec::with_capacity(metadata.datasets.len());
     for dataset in metadata.datasets.iter() {
-        let opened = crate::zarr::hcs::join(&group_path, &dataset.path);
+        let opened = crate::zarr::hcs::join(group_path, &dataset.path);
         let array = Array::open(store.clone(), &opened).map_err(|error| Error::Open {
             path: origin.clone(),
             detail: error.to_string(),

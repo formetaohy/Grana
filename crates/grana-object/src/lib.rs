@@ -61,8 +61,8 @@ pub use spot_edit::{SpotEdit, SpotEditKind};
 pub use spot_page::SpotPage;
 pub use surface::{
     Basin, BasinParts, Occupancy, Seam, SurfaceEdit, SurfaceEditKind, SurfaceMeasure,
-    SurfacePatches, SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyGeometry, TopologyInfo,
-    TopologyProbe, Truncation,
+    SurfacePatches, SurfaceSet, SurfaceStatistics, SurfaceTopology, TOPOLOGY_BYTES_LIMIT,
+    TopologyGeometry, TopologyInfo, TopologyProbe, Truncation,
 };
 pub use track::{
     Link, LinkConfidence, SolvedConfidence, Track, TrackDetection, TrackLink, TrackNode, TrackSet,
